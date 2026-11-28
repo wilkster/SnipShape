@@ -8,7 +8,6 @@
 #Requires AutoHotkey v2
 #include Settings.ahk2
 #include libMisc.ahk2
-#include clsGuiSnip.ahk2
 #include clsGDIp.ahk2
 #include clsBitmap.ahk2 
 #include clsShapes.ahk2
@@ -929,7 +928,10 @@ Class GuiSnip extends Gui {
       }
       If (toRGB >= 0 AND fromRGB != toRGB) {
          this.PostAction(UnDo.CHANGE_SNIP)
-         hits := BitMap.ReplaceBitmapColor(hBitmap, 0xFF000000 | fromRGB, toRGB, 0, 25)
+         ; Want to only change the full opaque bits
+         hits := BitMap.ReplaceBitmapColor(hBitmap, 0xFF000000 | fromRGB, 0xFF000000 | toRGB, 1, 25)
+         ; This will match any alpha channel with the color, but if color is black then transparent pixels will be matched as well.
+         ; hits := BitMap.ReplaceBitmapColor(hBitmap, 0xFF000000 | fromRGB, toRGB, 0, 25)
          If (hits > 0) {
             ; Replace the picture
             this.SetBase(hBitmap) ; destroys the old master
