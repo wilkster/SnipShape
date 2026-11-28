@@ -182,6 +182,12 @@ reopens with its shapes still editable.
 
 Right-clicking a blank area of a snip shows a menu of various snip actions. Below are some additional hotkeys that work on the active snip surface.
 
+Under **Snip Effects**, three items work on the snip's background color, taken from where you right-clicked:
+**Replace Background Color** (pick the new color on the [color wheel](#color-wheel)), **Pick Background Color** (pick
+it from the screen) and **Make Background Color Transparent** (that color, and colors close to it, become see-through;
+the snip can still be clicked and dragged there). Each is one undo step. A transparent background stays transparent
+when the snip is copied or saved as PNG.
+
 One option is to paste in a small picture from the Stickies subfolder of the distribution, with the toolbar's **Picture Shapes** button (see [Picture shapes](#picture-shapes-stickies)). You can add/remove your own bitmaps in the Stickies folder created during installation.
 
 | **Snip HotKey**          | **Snip Action**                                                                                                          |
@@ -224,6 +230,9 @@ taking a screen capture, so:
   border stay opaque, as they appear on screen.
 - Transparent rounded corners (e.g. from a Windows 11 window capture) stay transparent.
 - Saved snips remember their transparency and restore it when reopened for editing.
+- A snip made from the clipboard (`EditClipboard`), or a picture pasted onto a snip with Ctrl-V, keeps the copied
+  image's transparency: the clipboard's PNG is used first when the copying app (a browser, SnipShape itself) put one
+  there, then its bitmap formats.
 - Copied, dragged and saved pictures record the DPI of the monitor the snip is on, so Office and other apps that use
   it show the picture at the size it appears on screen (including on high-DPI and mixed-DPI setups).
 

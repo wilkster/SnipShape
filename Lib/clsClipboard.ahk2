@@ -49,9 +49,14 @@ Class Clipboard {
       If (!this.OpenClipboard(A_ScriptHwnd))
          Return (0)
       ;------------------------------------------
-      ; DIBV5 is preferred, then DIB, then BITMAP
+      ; PNG is preferred: it keeps transparency. Apps that copy a PNG (browsers, SnipShape
+      ; itself) usually add a DIB without alpha, or a premultiplied one. Then DIBV5, DIB,
+      ; BITMAP.
       ;------------------------------------------
-      If (this.IsClipboardFormatAvailable(CF_DIBV5)) {
+      If (this.IsClipboardFormatAvailable(this.png)
+          AND (hBitmap := this._PNGToHBITMAP(this.GetClipboardData(this.png), &W, &H))) {
+         debug("PNG Cliboard of W=" W ", H=" H)
+      } Else If (this.IsClipboardFormatAvailable(CF_DIBV5)) {
          hGlobal := this.GetClipboardData(CF_DIBV5)
          hBitmap := this.ConvertClipboardDIBToDIBSection(hGlobal, &W, &H)
          debug("CF_DIBV5 Cliboard of W=" W ", H=" H)
@@ -426,6 +431,33 @@ Class Clipboard {
     * @param hGlobal Global handle to a DIB_V5 image
     * @returns hBitmap handle or 0 for error 
     */
+   /**
+    * A clipboard "PNG" (the registered format) as a 32bpp DIB section with straight alpha,
+    * as the DIB paths return it (callers premultiply: Snips.Clipboard2Snip with
+    * NormalizePictureAlpha, BMShape.Init)
+    * @param hGlobal - the clipboard's PNG data (owned by the clipboard, not changed)
+    * @param {VarRef} W - receives the width
+    * @param {VarRef} H - receives the height
+    * @returns {Ptr} hBitmap (caller owns it), 0 if it can't be decoded
+    */
+   Static _PNGToHBITMAP(hGlobal, &W, &H) {
+      W := H := 0
+      If NOT (hGlobal AND (size := this.GlobalSize(hGlobal)) AND (p := this.GlobalLock(hGlobal)))
+         Return 0
+      ; The stream gets its own copy of the bytes, so the clipboard's memory isn't kept
+      pStream := DllCall("Shlwapi\SHCreateMemStream", "Ptr", p, "UInt", size, "Ptr")
+      this.GlobalUnlock(hGlobal)
+      If NOT pStream
+         Return 0
+      pBitmap := GDIp.CreateBitmapFromStream(pStream)
+      ObjRelease(pStream)
+      If NOT pBitmap
+         Return 0
+      GDIp.GetImageDimensions(pBitmap, &W, &H)
+      hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+      GDIp.DisposeImage(pBitmap)
+      Return hBitmap
+   }
    Static ConvertClipboardDIBToDIBSection(hGlobal, &W, &H) {
       Static BI_RGB := 0
       Static BI_BITFIELDS := 3
