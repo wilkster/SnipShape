@@ -1897,6 +1897,10 @@ Class BitMap {
    /**
     * Return a new HBITMAP containing hBitmap's content rescaled to WxH.
     * Caller owns the returned handle (GDI.DeleteObject it when done).
+    * The bitmap is premultiplied ARGB (picture shapes) and so is the result: GDI+ is told so
+    * (PARGB in, PARGB out). Read as straight ARGB, the scaled edges of a picture with
+    * transparency had colors brighter than their alpha: a pale outline when it was shown or
+    * exported at another size.
     * @param hBitmap - Source HBITMAP, left untouched
     * @param W/H - Target pixel dimensions
     * @param Quality - GDI+ InterpolationMode constant
@@ -1907,11 +1911,11 @@ Class BitMap {
          warning("Invalid H or W " W " " H)
          Return 0
       }
-      If !(srcPBitmap := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap)) {
+      If !(srcPBitmap := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap, true, 0xE200B)) {   ; PARGB
          warning("WrapARGBBitmapFromHBITMAP Failed to wrap hBitmap")
          Return 0
       }
-      destPBitmap := GDIp.CreateBitmap(W, H, 0x26200A) ; PixelFormat3PixelFormat32bppArgb, was PARB Premultiplied
+      destPBitmap := GDIp.CreateBitmap(W, H, 0xE200B) ; PixelFormat32bppPARGB, premultiplied
       if (!destPBitmap){
          warning("CreateBitmap Failed to create bitmap")
          GDIp.DisposeImage(srcPBitmap)
@@ -1940,7 +1944,7 @@ Class BitMap {
          warning("Failed to scale image " GDIp.TranslateErrorCode(res))
          hResult := 0
       } Else {
-         hResult := GDIp.CreateARGBHBITMAPFromBitmap(destPBitmap)
+         hResult := GDIp.CreateARGBHBITMAPFromBitmap(destPBitmap, true, 0xE200B)   ; premultiplied out
       }
       GDIp.DisposeImage(destPBitmap)
       GDIp.DisposeImage(srcPBitmap)
