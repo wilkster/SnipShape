@@ -596,6 +596,15 @@ Class ShapeBar extends DrawnBar {
          list.Push({ Text: "Send Backwards (Alt-Click)", Icon: "MoveBack.ico", Action: this._ZOrder.Bind(this, shp, false) })
       If (shp.Source = "File" OR shp.Source = "Clip")
          list.Push({ Text: "Transparent Background", Icon: "screenshot.ico", Action: this._Transparent.Bind(this, shp) })
+      ; Numbered tags: close gaps in the snip's sequence (after deleting one), and the label
+      ; scheme of all its tags (1 2 3 / A B C / a b c / I II III)
+      If (shp.Shape = Shapes.SHAPE_TAG) {
+         list.Push({ Text: "Renumber Tags", Icon: "Tag.cur", Action: this._TagChange.Bind(this, shp, "") })
+         sub := []
+         For scheme in TextShape.TagSchemes
+            sub.Push({ Text: scheme, Checked: shp.TagScheme = scheme, Action: this._TagChange.Bind(this, shp, scheme) })
+         list.Push({ Text: "Tag Scheme", Icon: "Tag.cur", Sub: sub })
+      }
       Return list
    }
    ; Tooltip of the ... button: what is in its menu
@@ -621,7 +630,16 @@ Class ShapeBar extends DrawnBar {
          Return
       M := Menu()
       For a in list {
-         M.Add(a.Text, a.Action)
+         If a.HasOwnProp("Sub") {
+            sm := Menu()
+            For s in a.Sub {
+               sm.Add(s.Text, s.Action)
+               If (s.Checked)
+                  sm.Check(s.Text)
+            }
+            M.Add(a.Text, sm)
+         } Else
+            M.Add(a.Text, a.Action)
          Try M.SetIcon(a.Text, SETTINGS.CursorPath . a.Icon)
       }
       WinGetPos(&wX, &wY,,, this.hWnd)
@@ -1094,6 +1112,17 @@ Class ShapeBar extends DrawnBar {
     * Send the selected shape to the back, or one step back (as the shape menu; no undo yet)
     * @param {Integer} toBottom - true: to the back, false: one step
     */
+   /**
+    * Renumber the snip's tags (scheme "") or give them all a label scheme (own undo)
+    */
+   Static _TagChange(shp, scheme, *) {
+      If (scheme = "")
+         Shapes.RenumberTags(shp.Gui)
+      Else
+         Shapes.SetTagScheme(shp.Gui, scheme)
+      ShapeSelect.SyncBorder()
+      this.Redraw()
+   }
    Static _ZOrder(shp, toBottom, *) {
       If (toBottom)
          shp.PushToBottom()

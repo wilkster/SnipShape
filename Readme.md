@@ -361,6 +361,7 @@ Some defaults are shared by several kinds of shape:
     picture back to its own size, or a text shape back to its original font size. Undo puts it back.
   - **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
     step down (the same as Alt-Click). Undo puts it back where it was.
+  - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
   - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
     transparent. Undo puts it back.
 - **Duplicate** (left of the clipboard icon, for one selected shape): the same as Ctrl-D. The copy is then selected, so
@@ -439,7 +440,7 @@ as rectangles with Roundness 0, and rounded ones with Roundness 2.
 
 | Key        | Action                                                                                   |
 | ---------- | ---------------------------------------------------------------------------------------- |
-| N          | Increasing Numbered tag on click, resets when no text shapes exist, Alt key for 2x size. Hold the button and drag to pull out a callout (the tag stays where you clicked). Labels can be numbers, upper or lower case letters, or Roman numerals (**Tag Number Scheme** on the shape bar while the Tag tool is picked). RMB on a tag > **Renumber Tags** closes gaps after deleting one, **Tag Scheme** changes the scheme |
+| N          | Increasing Numbered tag on click, resets when no text shapes exist, Alt key for 2x size. Hold the button and drag to pull out a callout (the tag stays where you clicked). Labels can be numbers, upper or lower case letters, or Roman numerals (**Tag Number Scheme** on the shape bar while the Tag tool is picked). The selected tag's **⋯** menu on the shape bar: **Renumber Tags** closes gaps after deleting one, **Tag Scheme** changes the scheme |
 | T          | Add Text to cursor location                                                              |
 | U          | Add Outline Text to cursor location                                                      |
 | F          | Add Text with adaptive translucent background to stand out from busy backgrounds         |
@@ -524,16 +525,32 @@ which is remembered.
 
 #### Color menu, LMB to select color, RMB to customize color
 
-![alt text](Snips/colorpicker.png)
+<img src="Snips/colorpicker.png" alt="Color popup" width="182" height="182">
 
 This color popup opens from the **Color** cell of the [shape bar](#shape-bar) (the toolbar no longer has a color
 button). What the color applies to depends on what the bar is showing: the kind of shape being drawn, the selected
 shape, or the selected group (see [Colors](#colors)).
 
 - Left-click a color to use it.
-- Right-click a color to change it with the color dialog, or Ctrl+right-click to pick the new color from the screen.
-  The 36 colors are kept in the settings file (`[User Shape Color]`).
+- The last two cells are the **eyedropper** (pick a color from anywhere on the screen) and the **color wheel** (any
+  color, see below).
+- Right-click a color to change it with the color wheel, or Ctrl+right-click to pick the new color from the screen.
+  The 34 colors are kept in the settings file (`[User Shape Color]`).
 - The ring marks the current color.
+
+#### Color wheel
+
+<img src="Snips/colorwheel.png" alt="Color wheel" width="252" height="296">
+
+Opens from the color popup's last cell (any color), when a color is right-clicked to change it, and from the
+snip menu's **Replace Background Color**.
+
+- Hue runs around the wheel and saturation from the centre (white) out; press and drag on it.
+- The slider on the right sets the brightness.
+- The swatch shows the color it started with on the left and the new one on the right, with its hex value. Click
+  the left half to go back to the starting color.
+- **OK** or Enter takes the color; **Cancel**, Esc or clicking anywhere else leaves it unchanged. Drag the background
+  to move the wheel.
 
 ### Drawing/Resizing Shapes
 
@@ -594,8 +611,7 @@ mouse. Movement snaps to the grid.
   - Blur or pixelation level for obscure shapes
 - Arrow key and scroll wheel changes can be undone. A run of key presses or wheel notches is a single undo step.
 - Everything for one shape is on its [shape bar](#shape-bar): click the shape to select it. Right-clicking a shape
-  only offers what acts on more than that shape: **Renumber Tags** and **Tag Scheme** for tags, and **Clear Shapes**
-  (Shift-Del) when the snip has several. With none of those, there is no menu. You can also use keyboard shortcuts to
+  copies and pastes styles (see [Clicking on Shapes](#clicking-on-shapes)). You can also use keyboard shortcuts to
   perform operations on the shape.
 
 While hovering over a shape, you can also use the hotkeys listed below to perform additional actions.
@@ -652,11 +668,18 @@ The hotkeys while hovering over a shape, or with one selected:
 
 ### Clicking on Shapes
 
-- The right mouse button on a shape brings up a shape-specific menu with additional functions.
-- On a numbered Tag, **Renumber Tags** renumbers the snip's numbered tags 1, 2, 3... in their current order, closing any
+- The right mouse button on a shape copies and pastes styles:
+  - **Copy Style** remembers the shape's color and everything on its shape bar (thickness, opacities, outline, fill,
+    Roundness, arrow Start, fonts...).
+  - **Paste Style (from Arrow)** gives another shape that style, one undo step. Only what the two shapes have in
+    common is changed: an arrow's style on a line sets its color, thickness and opacity; a thickness too large for the
+    shape is set to its largest. Shown once a style is copied and the paste would change something.
+  - With a group selected, the group box's right-click menu has **Paste Style to N Shapes**, one undo step for all.
+  - Pictures have no style to copy; a shape with nothing to copy or paste shows no menu.
+- On a numbered Tag, the shape bar's **⋯** menu has **Renumber Tags**: it renumbers the snip's numbered tags 1, 2, 3... in their current order, closing any
   gaps left by deleted tags. Tags whose text you edited to something else are left alone, each tag stays where it is, the next
   tag you add continues the sequence, and a single undo restores the old numbers.
-- **Tag Scheme** (next to Renumber Tags) switches all of the snip's numbered tags between Numbers (1, 2, 3), Upper
+- **Tag Scheme** (in the same **⋯** menu) switches all of the snip's numbered tags between Numbers (1, 2, 3), Upper
   Case (A, B, C), Lower Case (a, b, c) and Roman (I, II, III). Each tag keeps its place in the order and stays where it
   is, and a single undo changes them back. Letters continue past Z as AA, AB, ... New tags on a snip continue the
   scheme its tags already use. **Tag Number Scheme** on the shape bar while the Tag tool is picked shows that scheme;
@@ -693,7 +716,7 @@ aspect ratio.
 | 1-9 color keys             | Recolors the group                                                                           |
 | Del                        | Deletes the group                                                                            |
 | Ctrl-C                     | Copies the group, with the snip picture under it, to the clipboard                           |
-| RMB on the box             | Menu: copy (with the picture, or the shapes only on a transparent background), delete |
+| RMB on the box             | Menu: copy (with the picture, or the shapes only on a transparent background), paste a copied style, delete |
 | Esc, or click outside the box | Clears the selection                                                                      |
 
 Each of these is a single undo step. Pictures and blur/pixelate shapes are moved, sized and deleted with the group but
@@ -723,7 +746,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 
 - By default a configuration file called SnipShape.ini is created in your local AppData folder.
 - Most of the options are set via the Tray Menu and Toolbar; however, some options can only be changed by editing the file. A restart is required after changing these. You can edit the SnipShape.ini file directly from the tray icon menu `Edit Settings File`.
-  - `[User Shape Color]`, the colors of the color popup, 1 through 36. Named colors or hex RGB (e.g. 0xCE1126) are allowed.
+  - `[User Shape Color]`, the colors of the color popup, 1 through 34 (35 and 36 are the eyedropper and the color
+    wheel; values saved for them are not used). Named colors or hex RGB (e.g. 0xCE1126) are allowed.
   - `[User Snips]`, location of the cursor files, saved snip files and icon clips that are available from the snip menu.
     - `SnipPath` - default is user\Pictures\Screenshots folder
     - `IconPath` - default is Stickies subfolder of installation, these are small images that can be pasted on a snip from the snip menu.

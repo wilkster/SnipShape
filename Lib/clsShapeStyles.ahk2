@@ -230,5 +230,104 @@ Class ShapeStyles {
          Return 1
       Return ShapeObj.DPIFactor * (ShapeObj.Shape = Shapes.SHAPE_TAPARROW ? 2 : 1)
    }
+
+   ;----------------------------------------------------------------------
+   ; Copy and paste a shape's style (shape right-click menu, group box menu)
+   ;----------------------------------------------------------------------
+   ; The copied style: {Name, Color (RGB, -1 = none), Values: Map(Param -> value in the
+   ; units of the default)}, 0 = nothing copied
+   Static Copied := 0
+   ; The properties of a shape type a style is made of (not "new shapes only" or text type)
+   Static _StyleDefs(Shape) {
+      list := []
+      For d in this.DefsFor(Shape)
+         If (d.Prop != "" AND (d.Apply = "Style" OR d.Apply = "Text"))
+            list.Push(d)
+      Return list
+   }
+   /**
+    * True if a shape has a style to copy (pictures have none)
+    */
+   Static CanCopy(ShapeObj) => this._StyleDefs(ShapeObj.Shape).Length > 0 OR ShapeGroup._HasColor(ShapeObj)
+   /**
+    * Remember a shape's style: its color and every style property, in the units of the
+    * defaults (so a paste onto another shape type converts, as the group bar does)
+    */
+   Static CopyStyle(ShapeObj) {
+      vals := Map()
+      For d in this._StyleDefs(ShapeObj.Shape)
+         Try vals[d.Param] := this.GetValue(ShapeObj, d.Key)
+      this.Copied := {
+         Name:   RegExReplace(ShapeObj.ShapeName, "\s*-.*$"),
+         Color:  ShapeGroup._HasColor(ShapeObj) ? RGBval(ShapeObj.Color) : -1,
+         Values: vals
+      }
+   }
+   /**
+    * True if pasting the copied style would change something on a shape
+    */
+   Static CanPaste(ShapeObj) {
+      If NOT this.Copied
+         Return false
+      Return this._PastePlan(ShapeObj, &color).Length > 0 OR color
+   }
+   ; What a paste changes on a shape: [{Prop, Value, Apply}]; color: paste the color too
+   Static _PastePlan(ShapeObj, &color) {
+      c := this.Copied, plan := [], color := false
+      If NOT c
+         Return plan
+      For d in this._StyleDefs(ShapeObj.Shape) {
+         If NOT c.Values.Has(d.Param)
+            Continue
+         v := c.Values[d.Param]
+         ; A value outside this shape's slider range (a thick arrow onto a line): its limit
+         If (IsNumber(v) AND IsObject(d.Range))
+            v := Min(Max(v, d.Range.Min), d.Range.Max)
+         newVal := this.PropValue(ShapeObj, d.Key, v)
+         prop   := d.Prop
+         cur    := ShapeObj.HasProp(prop) ? ShapeObj.%prop% : ""
+         If (cur != newVal)
+            plan.Push({ Prop: prop, Value: newVal, Apply: d.Apply })
+      }
+      color := (c.Color >= 0 AND ShapeGroup._HasColor(ShapeObj) AND RGBval(ShapeObj.Color) != c.Color)
+      Return plan
+   }
+   /**
+    * Give shapes the copied style: every property they share with it (matched by Param, as
+    * the group bar matches them: arrow and line thickness...) and its color. One undo step.
+    * @param {Array} list - shapes (one snip)
+    * @returns {Integer} number of shapes changed
+    */
+   Static PasteStyle(list) {
+      If NOT this.Copied
+         Return 0
+      tag := UnDo.NewTag("PasteStyle"), changed := 0
+      For ShapeObj in list {
+         plan := this._PastePlan(ShapeObj, &color)
+         If NOT (plan.Length OR color)
+            Continue
+         style := false, text := false
+         For p in plan {
+            If (p.Apply = "Text")
+               text := true
+            Else
+               style := true
+         }
+         ; Undo: one entry per kind of change, all with one tag
+         If (style)
+            ShapeObj.PostAction(UnDo.SHAPE_STYLE, tag)
+         If (text)
+            ShapeObj.PostAction(UnDo.TEXT_CHANGE, tag)
+         If (color)
+            ShapeObj.PostAction(UnDo.SHAPE_COLOR, tag)
+         For p in plan
+            ShapeObj.SetStyle(p.Prop, p.Value)
+         If (color)
+            ShapeObj.Color := this.Copied.Color
+         ShapeObj.Refresh()
+         changed++
+      }
+      Return changed
+   }
 }
 logGDI(BFN(Error("", -1).File) " loaded...")

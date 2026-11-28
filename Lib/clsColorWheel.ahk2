@@ -1,0 +1,389 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description ColorWheel: pick any color on a hue/saturation wheel with a brightness
+ * slider, then OK or Cancel. Drawn with GDI+ on one layered window (DrawnBar), no controls.
+ *
+ *   color := ColorWheel.Pick(startColor)   ; 0xRRGGBB, or -1 if cancelled
+ *
+ * Pick blocks until the user is done (as the Windows color dialog it replaces). Used by the
+ * color popup: its color wheel cell (any color) and right-click on a color (change it).
+ *   - wheel: hue around the circle, saturation from the centre out; press and drag
+ *   - slider (right): brightness; press and drag
+ *   - the left half of the swatch is the color it started with: click it to go back
+ *   - OK or Enter: take the color; Cancel, Esc or clicking elsewhere: cancel
+ *   - the background drags the window
+ * The color is kept as H, S, V, so the hue stays when brightness goes to 0, and other
+ * points on the wheel (a tetradic scheme...) can be added later from the same values.
+ * The wheel itself is one GDI+ path gradient (hue colors around a polygon, white in the
+ * centre = HSV at full brightness); brightness is a black circle over it with alpha 1 - V,
+ * which is exactly HSV's value scaling. The window is made on the first Pick and
+ * destroyed by Release (the last snip closed).
+ ***********************************************************************/
+#include clsDrawnBar.ahk2
+Class ColorWheel extends DrawnBar {
+   Static gui       := 0
+   Static hWnd      := 0
+   Static Scale     := activeDPIFactor()
+   Static H         := 0       ; hue 0..360
+   Static S         := 0       ; saturation 0..1
+   Static V         := 1       ; brightness 0..1
+   Static Old       := 0       ; color it started with (RGB)
+   Static _done     := true    ; Pick waits for this
+   Static _result   := -1
+   Static _pressed  := 0       ; button cell held down
+
+   Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
+
+   /**
+    * Show the wheel and wait for OK or Cancel
+    * @param {Integer} color - RGB to start from (also the "original" half of the swatch)
+    * @param {Integer} [X] - screen position of the window (default: at the mouse)
+    * @param {Integer} [Y]
+    * @param {Integer} [owner] - window to own it (stays above it)
+    * @returns {Integer} RGB picked, -1 if cancelled (or already open)
+    */
+   Static Pick(color, X?, Y?, owner := 0) {
+      If (this.IsShown)
+         Return -1
+      this._Build()
+      color := (color >= 0) ? color & 0xFFFFFF : 0x808080
+      this.Old := color
+      this.RgbToHsv(color, &h, &s, &v)
+      this.H := h, this.S := s, this.V := v
+      this._result := -1, this._done := false, this._pressed := 0, this._hover := 0
+      If (owner AND WinExist(owner))
+         this.gui.Opt("+Owner" owner)
+      Else
+         this.gui.Opt("-Owner")
+      If NOT (IsSet(X) AND IsSet(Y)) {
+         cm := CoordMode("Mouse", "Screen")
+         MouseGetPos(&X, &Y)
+         CoordMode("Mouse", cm)
+      }
+      KeepOnMonitor(X, Y, this.BarW, this.BarH, &wX, &wY)
+      this._Render(wX, wY, true, true)
+      WinActivate(this.hWnd)
+      ; Clicks and keys run in their own threads (Click, _Key) and set _done
+      While NOT this._done
+         Sleep(15)
+      this._Hide()
+      Return this._result
+   }
+   /**
+    * Destroy the window (the last snip closed); Pick makes it again
+    */
+   Static Release() {
+      If NOT this.gui
+         Return
+      this._Finish(-1)
+      this._Hide()
+      this._DestroyBar()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Window and layout
+   ;----------------------------------------------------------------------
+   Static _Build() {
+      If this.gui
+         Return
+      ; It takes the focus (keys), and losing it cancels
+      this._InitBar(false)
+      this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
+      ; Enter and Esc while it is the active window (a Gui with no controls doesn't
+      ; reliably get them as key messages). Made once: they stay, tied to this window.
+      HotIfWinActive("ahk_id " this.hWnd)
+      Hotkey("Enter", (*) => this._Finish(this.Color))
+      Hotkey("NumpadEnter", (*) => this._Finish(this.Color))
+      Hotkey("Escape", (*) => this._Finish(-1))
+      HotIfWinActive()
+      this._Layout()
+   }
+   Static _Layout() {
+      m   := this._Px(10)
+      D   := this._Px(200)
+      this.R  := D / 2
+      this.CX := m + this.R, this.CY := m + this.R
+      sw  := this._Px(18)
+      this.Slider := { X: m + D + this._Px(14), Y: m, W: sw, H: D }
+      this.BarW := this.Slider.X + sw + m
+      rowH := this._Px(28), gap := this._Px(8)
+      y1 := m + D + this._Px(12)
+      ; Swatch: original | new, the hex value of the new one beside it
+      half := this._Px(44)
+      this.Swatch := { X: m, Y: y1, W: half * 2, H: rowH }
+      this.HexBox := { X: m + half * 2 + gap, Y: y1, W: this.BarW - m - (m + half * 2 + gap), H: rowH }
+      y2 := y1 + rowH + gap
+      bw := this._Px(72)
+      okX := this.BarW - m - bw
+      this.Items := [
+         { Kind: "Old",    X: m,             Y: y1, W: half, H: rowH, Tip: "The color it started with (click to go back to it)" },
+         { Kind: "Cancel", X: okX - gap - bw, Y: y2, W: bw,   H: rowH, Text: "Cancel" },
+         { Kind: "OK",     X: okX,           Y: y2, W: bw,   H: rowH, Text: "OK" }
+      ]
+      this.BarH := y2 + rowH + m
+   }
+   Static _Hide() {
+      SetTimer(this._hoverTimer, 0)
+      If (this._hover)
+         ToolTip
+      this._hover := 0
+      If (this.gui) {
+         this.gui.Opt("-Owner")
+         this.gui.Hide()
+      }
+   }
+   Static _Finish(result) {
+      this._result := result
+      this._done   := true
+   }
+   ; Losing the focus cancels
+   Static _WM_ACTIVATE(GuiObj, wParam, *) {
+      If ((wParam & 0xFFFF) = 0 AND NOT this._done)
+         this._Finish(-1)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Color
+   ;----------------------------------------------------------------------
+   ; The color picked so far, RGB
+   Static Color => this.HsvToRgb(this.H, this.S, this.V)
+   /**
+    * HSV to RGB
+    * @param h - hue 0..360
+    * @param s - saturation 0..1
+    * @param v - value (brightness) 0..1
+    * @returns {Integer} 0xRRGGBB
+    */
+   Static HsvToRgb(h, s, v) {
+      h := Mod(h, 360), h := (h < 0) ? h + 360 : h
+      c := v * s, x := c * (1 - Abs(Mod(h / 60, 2) - 1)), m := v - c
+      Switch Floor(h / 60) {
+         Case 0:  r := c, g := x, b := 0
+         Case 1:  r := x, g := c, b := 0
+         Case 2:  r := 0, g := c, b := x
+         Case 3:  r := 0, g := x, b := c
+         Case 4:  r := x, g := 0, b := c
+         Default: r := c, g := 0, b := x
+      }
+      Return Round((r + m) * 255) << 16 | Round((g + m) * 255) << 8 | Round((b + m) * 255)
+   }
+   /**
+    * RGB to HSV
+    * @param {Integer} rgb - 0xRRGGBB
+    * @param h - hue 0..360 (0 for grays)
+    * @param s - saturation 0..1
+    * @param v - value 0..1
+    */
+   Static RgbToHsv(rgb, &h, &s, &v) {
+      r := (rgb >> 16 & 0xFF) / 255, g := (rgb >> 8 & 0xFF) / 255, b := (rgb & 0xFF) / 255
+      mx := Max(r, g, b), mn := Min(r, g, b), d := mx - mn
+      v := mx
+      s := mx ? d / mx : 0
+      If (d = 0)
+         h := 0
+      Else If (mx = r)
+         h := 60 * Mod((g - b) / d + 6, 6)
+      Else If (mx = g)
+         h := 60 * ((b - r) / d + 2)
+      Else
+         h := 60 * ((r - g) / d + 4)
+   }
+   ; Point on the wheel (window coordinates) of a hue and saturation. Hue runs counter-
+   ; clockwise from red at the right.
+   Static _WheelPoint(h, s, &x, &y) {
+      a := h * 0.0174532925199433
+      x := this.CX + s * this.R * Cos(a)
+      y := this.CY - s * this.R * Sin(a)
+   }
+   ; Hue and saturation at a point (outside the circle: its edge)
+   Static _SetFromWheel(x, y) {
+      dx := x - this.CX, dy := this.CY - y
+      this.S := Min(Sqrt(dx * dx + dy * dy) / this.R, 1)
+      If (dx OR dy) {
+         h := ATan2(dy, dx) * 57.2957795130823
+         this.H := (h < 0) ? h + 360 : h
+      }
+   }
+   ; Brightness at a height on the slider
+   Static _SetFromSlider(y) {
+      sl := this.Slider
+      this.V := Min(Max(1 - (y - sl.Y) / sl.H, 0), 1)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Mouse
+   ;----------------------------------------------------------------------
+   ; Physical state: the hook's view of the mouse button (tests replace it)
+   Static _ButtonDown() => GetKeyState("LButton", "P")
+   ; Mouse position in window coordinates (tests replace it)
+   Static _MousePos(&x, &y) {
+      this._MouseItem(&x, &y)
+   }
+   /**
+    * Left button pressed on the window (Snips.WM_LBUTTONDOWN): drag on the wheel or the
+    * slider, press a button (acts on release over it), or drag the window
+    */
+   Static Click() {
+      this._MousePos(&x, &y)
+      sl := this.Slider, pad := this._Px(6)
+      If ((x - this.CX) ** 2 + (y - this.CY) ** 2 <= (this.R + pad) ** 2)
+         this._Track(this._SetFromWheel.Bind(this), true)
+      Else If (x >= sl.X - pad AND x < sl.X + sl.W + pad AND y >= sl.Y - pad AND y < sl.Y + sl.H + pad)
+         this._Track(this._SetFromSlider.Bind(this), false)
+      Else If (idx := this.ItemAt(x, y))
+         this._PressItem(idx)
+      Else
+         this._DragBar()
+   }
+   ; Follow the mouse while the button is down, redrawing as the color changes
+   Static _Track(setFn, both) {
+      last := ""
+      Loop {
+         this._MousePos(&x, &y)
+         If both
+            setFn(x, y)
+         Else
+            setFn(y)
+         sig := this.H "|" this.S "|" this.V
+         If (sig != last) {
+            last := sig
+            this.Redraw()
+         }
+         If NOT this._ButtonDown()
+            Break
+         Sleep(10)
+      }
+   }
+   Static _PressItem(idx) {
+      this._pressed := idx
+      this.Redraw()
+      While this._ButtonDown()
+         Sleep(10)
+      this._MousePos(&x, &y)
+      over := (this.ItemAt(x, y) = idx)
+      this._pressed := 0
+      If (over)
+         this._Act(this.Items[idx].Kind)
+      Else
+         this.Redraw()
+   }
+   Static _Act(kind) {
+      Switch kind {
+         Case "OK":     this._Finish(this.Color)
+         Case "Cancel": this._Finish(-1)
+         Case "Old":
+            this.RgbToHsv(this.Old, &h, &s, &v)
+            this.H := h, this.S := s, this.V := v
+            this.Redraw()
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Drawing
+   ;----------------------------------------------------------------------
+   Static Draw() {
+      C    := this.Colors
+      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
+      G    := Surf.G
+      Surf.GraphicsClear(0)
+      GDIp.SetSmoothingMode(G, 4)
+      GDIp.SetPixelOffsetMode(G, 4)
+      GDIpText.SetTextRenderingHint(G, 3)
+      this._DrawBack(G, this._Px(6))
+      cur  := this.Color
+      edge := GDIp.CreatePen(C.Edge, 1)
+
+      ; Wheel at full brightness: hue colors around a polygon a little outside the circle
+      ; (so the circle is covered), white in the centre
+      R := this.R, n := 120, pts := [], clrs := []
+      Loop n {
+         h := (A_Index - 1) * 360 / n, a := h * 0.0174532925199433
+         pts.Push([this.CX + (R + 2) * Cos(a), this.CY - (R + 2) * Sin(a)])
+         clrs.Push(0xFF000000 | this.HsvToRgb(h, 1, 1))
+      }
+      brush := GDIp.CreatePathGradient(pts, clrs, 0xFFFFFFFF)
+      GDIp.FillEllipse(G, brush, this.CX - R, this.CY - R, R * 2, R * 2)
+      GDIp.DeleteBrush(brush)
+      ; Brightness: black over it with alpha 1 - V (HSV value scales every channel)
+      If (this.V < 1) {
+         brush := GDIp.BrushCreateSolid(Round((1 - this.V) * 255) << 24)
+         GDIp.FillEllipse(G, brush, this.CX - R, this.CY - R, R * 2, R * 2)
+         GDIp.DeleteBrush(brush)
+      }
+      GDIp.DrawEllipse(G, edge, this.CX - R, this.CY - R, R * 2, R * 2)
+      this._WheelPoint(this.H, this.S, &mx, &my)
+      this._DrawMarker(G, mx - this._Px(7), my - this._Px(7), this._Px(14), this._Px(14), true)
+
+      ; Brightness slider: this hue and saturation at full brightness down to black
+      sl := this.Slider
+      brush := GDIp.CreateLineBrushFromRect(sl.X, sl.Y, sl.W, sl.H, 0xFF000000 | this.HsvToRgb(this.H, this.S, 1), 0xFF000000, 1)
+      GDIp.FillRoundedRectangle(G, brush, sl.X, sl.Y, sl.W, sl.H, this._Px(4))
+      GDIp.DeleteBrush(brush)
+      GDIp.DrawRoundedRectangle(G, edge, sl.X, sl.Y, sl.W, sl.H, this._Px(4))
+      ky := sl.Y + (1 - this.V) * sl.H, kh := this._Px(8)
+      this._DrawMarker(G, sl.X - this._Px(3), ky - kh / 2, sl.W + this._Px(6), kh, false)
+
+      ; Swatch: original | new
+      sw := this.Swatch, half := sw.W / 2
+      brush := GDIp.BrushCreateSolid(0xFF000000 | this.Old)
+      GDIp.FillRectangle(G, brush, sw.X, sw.Y, half, sw.H)
+      GDIp.SetBrushColor(brush, 0xFF000000 | cur)
+      GDIp.FillRectangle(G, brush, sw.X + half, sw.Y, half, sw.H)
+      GDIp.DeleteBrush(brush)
+      GDIp.DrawRectangle(G, edge, sw.X, sw.Y, sw.W, sw.H)
+      If (this._hover AND this.Items[this._hover].Kind = "Old") {
+         pen := GDIp.CreatePen(C.Value, this._Px(2))
+         GDIp.DrawRectangle(G, pen, sw.X + 1, sw.Y + 1, half - 2, sw.H - 2)
+         GDIp.DeletePen(pen)
+      }
+      GDIp.DeletePen(edge)
+
+      ; Hex value and the buttons
+      family := GDIpText.FontFamilyCreate("Segoe UI")
+      fHex   := GDIpText.FontCreate(family, this._Px(13), 1, 2)   ; bold, pixels
+      fBtn   := GDIpText.FontCreate(family, this._Px(12), 0, 2)
+      fmtC   := GDIpText.StringFormatCreate(0x1000)
+      GDIpText.SetStringFormatAlign(fmtC, 1)
+      GDIpText.GdipSetStringFormatLineAlign(fmtC, 1)
+      brushes := GDIp.Brushes()
+      bValue  := brushes.Add(C.Value)
+      hb := this.HexBox
+      GDIp.CreateRectF(&rc, hb.X, hb.Y, hb.W, hb.H)
+      GDIpText.DrawString(G, Format("#{:06X}", cur), fHex, fmtC, bValue, &rc)
+      For idx, item in this.Items {
+         If (item.Kind != "OK" AND item.Kind != "Cancel")
+            Continue
+         hot := (idx = this._hover OR idx = this._pressed)
+         If (item.Kind = "OK")
+            fill := brushes.Add(this._pressed = idx ? C.Edge : C.Accent), tb := brushes.Add(0xFFFFFFFF)
+         Else
+            fill := brushes.Add(hot ? C.Hover : C.Track), tb := bValue
+         GDIp.FillRoundedRectangle(G, fill, item.X, item.Y, item.W, item.H, this._Px(4))
+         If (hot AND item.Kind = "OK") {
+            pen := GDIp.CreatePen(C.Value, 1)
+            GDIp.DrawRoundedRectangle(G, pen, item.X, item.Y, item.W, item.H, this._Px(4))
+            GDIp.DeletePen(pen)
+         }
+         GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
+         GDIpText.DrawString(G, item.Text, fBtn, fmtC, tb, &rc)
+      }
+      brushes := ""
+      GDIpText.DeleteStringFormat(fmtC)
+      GDIpText.DeleteFont(fHex), GDIpText.DeleteFont(fBtn)
+      GDIpText.DeleteFontFamily(family)
+      Return Surf
+   }
+   ; A marker that shows on any color: white ring inside a dark one
+   Static _DrawMarker(G, x, y, w, h, round) {
+      dark  := GDIp.CreatePen(0xC0000000, this._Px(4))
+      white := GDIp.CreatePen(0xFFFFFFFF, this._Px(2))
+      If (round) {
+         GDIp.DrawEllipse(G, dark, x, y, w, h)
+         GDIp.DrawEllipse(G, white, x, y, w, h)
+      } Else {
+         GDIp.DrawRoundedRectangle(G, dark, x, y, w, h, this._Px(2))
+         GDIp.DrawRoundedRectangle(G, white, x, y, w, h, this._Px(2))
+      }
+      GDIp.DeletePen(dark), GDIp.DeletePen(white)
+   }
+}

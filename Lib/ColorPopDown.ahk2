@@ -5,12 +5,13 @@
  * @date 2026/07/13
  * @version 1.0.0
  *
- * A grid of 36 color circles (the last is the color wheel / screen color picker) drawn with
- * GDI+ on one layered window (DrawnBar), no controls or icons: each redraw paints the
- * circles. The current color is ringed; the one under the mouse is drawn larger.
+ * A grid of 34 saved color circles, then the eyedropper (pick a color from the screen) and
+ * the color wheel (ColorWheel: any color), drawn with GDI+ on one layered window
+ * (DrawnBar), no controls: each redraw paints the cells. The current color is ringed; the
+ * one under the mouse is drawn larger.
  *   - left click (on release, also after pressing elsewhere and dragging onto a color, as in
  *     a menu): pick it
- *   - right click: change that color (color dialog; Ctrl: pick it from the screen)
+ *   - right click on a saved color: change it (color wheel; Ctrl: pick it from the screen)
  * It takes the focus when shown and hides when it loses it. The window exists only while
  * snips are drawn on: Build() when a drawing tool is first chosen (or the popup is first
  * shown), Release() when the last snip closes.
@@ -20,6 +21,7 @@
 #include LibMisc.ahk2    ; custom imagelist
 #include clsShapes.ahk2 ; default colors are shared
 #include clsColorPicker.ahk2
+#include clsColorWheel.ahk2
 Class ColorPopDown extends DrawnBar {
    Static colorNameArray   := Array() ; Index -> name (tool tips only)
    Static colorValArray    := Array() ; Index -> Color value in decimal
@@ -28,10 +30,12 @@ Class ColorPopDown extends DrawnBar {
    Static DPIFactor        := activeDPIFactor()
    Static callback         := 0       ; called with the color picked (ShowColorPopup)
    Static current          := -1      ; color shown ringed
-   Static MaxIndex         := 36
+   Static MaxIndex         := 36      ; the color wheel
+   Static EyeIndex         := 35      ; the eyedropper; saved colors are the ones before it
    Static Cols             := 6
    Static circleSize       := 0
    Static _pos             := 0       ; where it was last shown {X, Y}
+   Static _parent          := 0       ; owner window it was shown for
    Static __New() {
       fontSize := IniReadValue("User Button Bar", "Font Size", 8)
       ; Scale circle size with the size of the font/buttons for the button bar
@@ -103,7 +107,7 @@ Class ColorPopDown extends DrawnBar {
       Loop this.MaxIndex {
          col := Mod(A_Index - 1, this.Cols), row := (A_Index - 1) // this.Cols
          this.Items.Push({ Index: A_Index, X: margin + col * (cs + gap), Y: margin + row * (cs + gap), W: cs, H: cs
-            , Tip: A_Index = this.MaxIndex ? "Color Picker" : "" })
+            , Tip: A_Index = this.MaxIndex ? "Color Wheel (any color)" : A_Index = this.EyeIndex ? "Pick a color from the screen" : "" })
       }
       this.BarW := 2 * margin + this.Cols * cs + (this.Cols - 1) * gap
       this.BarH := 2 * margin + rows * cs + (rows - 1) * gap
@@ -122,7 +126,8 @@ Class ColorPopDown extends DrawnBar {
          this.callback := callback ; used by _colorPicked
       If (IsSet(defColor))
          this.current := defColor
-      ; Attach a parent if needed
+      ; Attach a parent if needed (the color wheel gets it too)
+      this._parent := parent
       if (WinExist(parent))
          this.gui.Opt("+Owner" parent)
       else
@@ -175,17 +180,21 @@ Class ColorPopDown extends DrawnBar {
    ; Pressed on the popup: the color is picked on release (_ButtonUp)
    Static Click() {
    }
-   ; Right click on a color: change it (not the color wheel)
+   ; Right click on a saved color: change it (not the eyedropper or the color wheel)
    Static RightClick() {
-      If ((idx := this._MouseItem(&x, &y)) AND idx < this.MaxIndex)
+      If ((idx := this._MouseItem(&x, &y)) AND idx < this.EyeIndex)
          this._ColorEdit(idx)
    }
    /**
     * Pick a color: hide the popup, call the callback
-    * @param {Integer} Index - cell; the last one runs the screen color picker
+    * @param {Integer} Index - cell; the last two are the color wheel and the eyedropper
     */
    Static _colorPicked(Index, *) {
       If (Index == this.MaxIndex) {
+         ; Shown where the popup is; it takes the focus, which hides the popup
+         pos   := this._pos
+         color := ColorWheel.Pick(this.current, pos ? pos.X : unset, pos ? pos.Y : unset, this._parent)
+      } Else If (Index == this.EyeIndex) {
          color := ColorPicker.Run()
       } Else {
          color := this.colorValArray[Index]
@@ -195,8 +204,8 @@ Class ColorPopDown extends DrawnBar {
          this.callback(color)
    }
    /**
-    * Replace a color with another and update the INI file (color dialog, or the screen
-    * color picker with Ctrl). The dialog takes the focus, which hides the popup: it is
+    * Replace a color with another and update the INI file (color wheel, or the screen
+    * color picker with Ctrl). The wheel takes the focus, which hides the popup: it is
     * shown again where it was.
     * @param {Integer} Index - cell
     */
@@ -207,7 +216,7 @@ Class ColorPopDown extends DrawnBar {
       If (GetKeyState("Ctrl", "P")) {
          NewColor := ColorPicker.Run()
       } Else {
-         NewColor := RGBval(this._PickCustomColor(editColor))
+         NewColor := ColorWheel.Pick(editColor, pos ? pos.X : unset, pos ? pos.Y : unset, this._parent)
       }
       If (NewColor >= 0 AND editColor != RGBval(NewColor)) {
          ; TODO - Create an undo point
@@ -218,19 +227,6 @@ Class ColorPopDown extends DrawnBar {
       }
       If (this.gui AND pos)
          this._ShowAt(pos.X, pos.Y)
-   }
-   /**
-    * Bring up the color chooser with the first 16 colors as pre-sets
-    * @param clr Current color to highlight
-    * @returns {String}
-    */
-   Static _PickCustomColor(clr) {
-      colArray := Array()
-      ; Read up 16 custom colors from the color dialog presets
-      Loop 16 {
-         colArray.push(this.colorValArray[A_Index])
-      }
-      Return ColorSelectDialog(clr, this.hWnd, colArray, 1)
    }
 
    ;----------------------------------------------------------------------
@@ -249,8 +245,16 @@ Class ColorPopDown extends DrawnBar {
       GDIp.SetPixelOffsetMode(G, 4)
       this._DrawBack(G, this._Px(4))
       For idx, item in this.Items {
+         If (idx = this.EyeIndex) {
+            ; Eyedropper picture, a little larger under the mouse
+            If (pB := this._Image(SETTINGS.CursorPath "EyeDropper.png")) {
+               sz := this.circleSize * (idx = this._hover ? 0.9 : 0.72), off := (this.circleSize - sz) / 2
+               GDIp.DrawImageRect(G, pB, item.X + off, item.Y + off, sz, sz)
+            }
+            Continue
+         }
          clr   := (idx = this.MaxIndex) ? -1 : this.colorValArray[idx]
-         style := (this.colorValArray[idx] = this.current) ? 2 : (idx = this._hover ? 3 : 1)
+         style := (idx < this.EyeIndex AND this.colorValArray[idx] = this.current) ? 2 : (idx = this._hover ? 3 : 1)
          this._DrawCircle(G, item.X, item.Y, clr, style)
       }
       Return Surf

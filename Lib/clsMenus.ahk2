@@ -312,8 +312,8 @@ Class SnipMenus {
 Class ShapeMenus {
    /**
     * Build and display the right-click context menu for a shape control: only what the
-    * shape bar doesn't have (tag numbering and scheme, clear all shapes). Nothing is shown
-    * when none of it applies.
+    * shape bar doesn't have (copy its style, paste a copied one). Nothing is shown when
+    * none of it applies.
     * @param {Object} ShapeObj - The shape object that received the right-click
     * @param {Integer} Item - Item index (unused)
     * @param {Integer} IsRightClick - Non-zero if triggered by a right-click
@@ -322,41 +322,21 @@ Class ShapeMenus {
     */
    Static ShapeRMB(ShapeObj, Item, IsRightClick, menuX, menuY) {
       Static shapeMenu   := Menu()
-      Static schemeMenu  := Menu()
       shapeMenu.Delete()
-      schemeMenu.Delete()
-      PC := PeerCount(ShapeObj)
       ; Everything about the shape itself is on the shape bar (click the shape): properties,
-      ; Edit, rotate/flip, Duplicate, Copy, Delete, and in its ... menu reset, z-order and
-      ; transparent background. What is left here acts on more than the one shape.
-      ; Numbered tags: close gaps in the sequence (e.g. after deleting one), label scheme of
-      ; the snip's numbered tags (1 2 3 / A B C / a b c / I II III)
-      If (ShapeObj.Shape = Shapes.SHAPE_TAG) {
-         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Renumber Tags", "Tag.cur")
-         shapeMenu.Add("Tag Scheme", schemeMenu)
-         shapeMenu.SetIcon("Tag Scheme", SETTINGS.CursorPath . "Tag.cur")
-         For scheme in TextShape.TagSchemes {
-            schemeMenu.Add(scheme, TagScheme.Bind(scheme))
-            If (ShapeObj.TagScheme = scheme)
-               schemeMenu.Check(scheme)
-         }
-      }
-      If (PC > 1)
-         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Clear " PC " Shapes (Shift-Del)", "Clear.ico")
-      ; Nothing left for this shape: no menu
+      ; Edit, rotate/flip, Duplicate, Copy, Delete, and in its ... menu reset, z-order,
+      ; transparent background and the tag numbering. Here: copy its style to paste onto
+      ; other shapes (or a group, from the group box's menu).
+      If ShapeStyles.CanCopy(ShapeObj)
+         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Copy Style", "colors.ico")
+      If ShapeStyles.CanPaste(ShapeObj)
+         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Paste Style (from " ShapeStyles.Copied.Name ")", "Paste.ico")
+      ; Nothing for this shape: no menu
       If (DllCall("GetMenuItemCount", "Ptr", shapeMenu.Handle) <= 0)
          Return
       ; Blocks here
       shapeMenu.Show()
       shapeMenu.Delete()
-      schemeMenu.Delete()
-
-      Return
-
-      TagScheme(scheme,*) {
-         Shapes.SetTagScheme(ShapeObj.Gui, scheme)
-         focusBorder.Sync(ShapeObj)
-      }
    }
    /**
     * Add a menu entry with an optional icon to a shape context menu
@@ -365,6 +345,28 @@ Class ShapeMenus {
     * @param {String} title - Display text for the new menu item
     * @param {String} [icon=""] - Icon filename (relative to SETTINGS.CursorPath\) to display; omit for no icon
     */
+   /**
+    * Paste the copied style onto shapes of a snip (ShapeStyles.PasteStyle), then what any
+    * change of shapes needs: the selection's border or group box, the shape bar's values,
+    * the snip marked changed, the auto clipboard copy
+    * @param {GuiSnip} snip
+    * @param {Array} list - shapes on it
+    */
+   Static PasteStyle(snip, list) {
+      If NOT ShapeStyles.PasteStyle(list)
+         Return
+      If (ShapeGroup.Active AND ShapeGroup.SnipObj = snip) {
+         ShapeGroup._Changed()
+      } Else {
+         ShapeSelect.SyncBorder()
+         snip.Dirty++
+         If (Snips.UpdateClipboard) {
+            snip.Snip2Clipboard(Snips.borderWithCopy)
+            snip.flashBorder()
+         }
+      }
+      ShapeBar.Redraw()
+   }
    Static AddEntry(Menu, shapeObj, title, icon:="") {
       Menu.Add(Title, ShapeMenus.ContextShapeMenu_Handler.bind(this, shapeObj))    ;1
       if (icon)
@@ -379,11 +381,12 @@ Class ShapeMenus {
     */
    Static ContextShapeMenu_Handler(shapeObj, ItemName, ItemPos, MyMenu) {
       Switch {
-         Case ItemName = "Renumber Tags":
-            Shapes.RenumberTags(shapeObj.Gui)
-         Case ItemName ~= "Clear":
-            shapeObj.GUI.PostClearAllShapes()
-            shapeObj.GUI.ClearAllShapes(true) ; no Undo, done above
+         Case ItemName = "Copy Style":
+            ShapeStyles.CopyStyle(shapeObj)
+            ToolTip("Style copied: right-click another shape (or a group) to paste it")
+            SetTimer(ToolTip, -2000)
+         Case ItemName ~= "^Paste Style":
+            ShapeMenus.PasteStyle(shapeObj.Gui, [shapeObj])
          Default:
       }
       MyMenu.delete()

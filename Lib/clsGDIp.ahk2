@@ -3338,6 +3338,49 @@ Class GDIp {
       Return pBrush
    }
    /**
+    * Create a path gradient brush over a polygon: each point has its own color (surround
+    * colors), blended towards one center color at the centroid. Delete it with DeleteBrush.
+    * @param {Array} points - [[x, y], ...] (float)
+    * @param {Array} colors - ARGB per point (same count)
+    * @param {Integer} centerARGB - color at the center
+    * @returns {Ptr} brush, 0 on failure
+    */
+   Static CreatePathGradient(points, colors, centerARGB) {
+      n   := points.Length
+      pts := Buffer(n * 8), clr := Buffer(n * 4)
+      For P in points
+         NumPut("Float", P[1], "Float", P[2], pts, (A_Index - 1) * 8)
+      For c in colors
+         NumPut("UInt", c, clr, (A_Index - 1) * 4)
+      ; WrapModeClamp = 4
+      If (res := DllCall("gdiplus\GdipCreatePathGradient", "Ptr", pts, "Int", n, "Int", 4, "Ptr*", &pBrush := 0)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return 0
+      }
+      DllCall("gdiplus\GdipSetPathGradientCenterColor", "Ptr", pBrush, "UInt", centerARGB)
+      cnt := n
+      DllCall("gdiplus\GdipSetPathGradientSurroundColorsWithCount", "Ptr", pBrush, "Ptr", clr, "Int*", &cnt)
+      Return pBrush
+   }
+   /**
+    * Create a linear gradient brush over a rectangle. Delete it with DeleteBrush.
+    * @param x, y, w, h - the rectangle the gradient spans
+    * @param ARGB1 - color at the start
+    * @param ARGB2 - color at the end
+    * @param {Integer} [mode=0] - 0 left to right, 1 top to bottom, 2/3 diagonals
+    * @returns {Ptr} brush, 0 on failure
+    */
+   Static CreateLineBrushFromRect(x, y, w, h, ARGB1, ARGB2, mode := 0) {
+      rc := Buffer(16)
+      NumPut("Float", x, "Float", y, "Float", w, "Float", h, rc)
+      ; WrapModeTileFlipXY = 3: no seam at the ends
+      If (res := DllCall("gdiplus\GdipCreateLineBrushFromRect", "Ptr", rc, "UInt", ARGB1, "UInt", ARGB2, "Int", mode, "Int", 3, "Ptr*", &pBrush := 0)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return 0
+      }
+      Return pBrush
+   }
+   /**
     * Translate (offset) the transform of a texture brush
     * @param tBrush Handle to the texture brush
     * @param dx X translation offset
