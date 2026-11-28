@@ -149,11 +149,16 @@ ClipActiveWindow(*) {
 Hotkey(IniReadValue("HotKey", "ClipActiveWindow", "+PrintScreen"), ClipActiveWindow.Bind())
 
 /**
- * Snips the bounding area of the active window and optionally saves/copies it.
+ * Snips the bounding area of the active/under mouse window and optionally saves/copies it.
  * @param {*} * - Unused hotkey parameter.
  */
-SnipActiveWindow(*) {
-   if( hWnd := WinExist("A") ) {
+SnipActiveWindow(how:=1,*) {
+   if (how)
+      hWnd := WinExist("A")
+   else
+      MouseGetPos(,,&hWnd)
+
+   if(hWnd) {
       Area := getWindowArea(hWnd)
       If (SnipObj := Snips.SnipArea(Area, Snips.UpdateClipboard, Snips.autoSaveToFile, true)) {
          SnipObj.RoundSnipCorners(BitMap.WindowCornerRadius(hWnd))
@@ -165,7 +170,8 @@ SnipActiveWindow(*) {
       qTrayTip("Did not find an active window")
    }
 }
-Hotkey(IniReadValue("HotKey", "SnipActiveWindow", "!PrintScreen"), SnipActiveWindow.Bind())
+Hotkey(IniReadValue("HotKey", "SnipActiveWindow", "!PrintScreen"), SnipActiveWindow.Bind(1))
+Hotkey(IniReadValue("HotKey", "SnipOverWindow", "!^PrintScreen"), SnipActiveWindow.Bind(0))
 
 /**
  * Captures the entire active monitor as a snip without placing it on the clipboard.

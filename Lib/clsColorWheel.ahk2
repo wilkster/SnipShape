@@ -10,6 +10,10 @@
  *   - wheel: hue around the circle, saturation from the centre out; press and drag
  *   - slider (right): brightness; press and drag
  *   - the left half of the swatch is the color it started with: click it to go back
+ *   - the hex box: click it (or just type hex digits) to enter a color; it applies at 6
+ *     digits (or 3 + Enter), Enter ends the entry, Esc undoes it, Backspace deletes, Ctrl+V
+ *     pastes #RRGGBB / 0xRRGGBB / RRGGBB. A drawn field: a layered window can't show an
+ *     Edit control, so the keys are hotkeys while the wheel is the active window.
  *   - OK or Enter: take the color; Cancel, Esc or clicking elsewhere: cancel
  *   - the background drags the window
  * The color is kept as H, S, V, so the hue stays when brightness goes to 0, and other
@@ -31,6 +35,9 @@ Class ColorWheel extends DrawnBar {
    Static _done     := true    ; Pick waits for this
    Static _result   := -1
    Static _pressed  := 0       ; button cell held down
+   Static _editing  := false   ; the hex box is taking keys
+   Static _edit     := ""      ; hex digits typed so far
+   Static _editHSV  := 0       ; color when the entry started (Esc goes back to it)
 
    Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
 
@@ -51,6 +58,7 @@ Class ColorWheel extends DrawnBar {
       this.RgbToHsv(color, &h, &s, &v)
       this.H := h, this.S := s, this.V := v
       this._result := -1, this._done := false, this._pressed := 0, this._hover := 0
+      this._editing := false, this._edit := ""
       If (owner AND WinExist(owner))
          this.gui.Opt("+Owner" owner)
       Else
@@ -89,12 +97,22 @@ Class ColorWheel extends DrawnBar {
       ; It takes the focus (keys), and losing it cancels
       this._InitBar(false)
       this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
-      ; Enter and Esc while it is the active window (a Gui with no controls doesn't
-      ; reliably get them as key messages). Made once: they stay, tied to this window.
+      ; Keys while it is the active window (a Gui with no controls doesn't reliably get
+      ; them as key messages). Made once: they stay, tied to this window.
+      ; Enter / Esc: end or undo a hex entry, else OK / Cancel
       HotIfWinActive("ahk_id " this.hWnd)
-      Hotkey("Enter", (*) => this._Finish(this.Color))
-      Hotkey("NumpadEnter", (*) => this._Finish(this.Color))
-      Hotkey("Escape", (*) => this._Finish(-1))
+      Hotkey("Enter", this._Enter.Bind(this))
+      Hotkey("NumpadEnter", this._Enter.Bind(this))
+      Hotkey("Escape", this._Escape.Bind(this))
+      ; Hex entry
+      For ch in StrSplit("0123456789abcdef")
+         Hotkey(ch, this._HexKey.Bind(this, ch))
+      For ch in StrSplit("abcdef")
+         Hotkey("+" ch, this._HexKey.Bind(this, ch))
+      Loop 10
+         Hotkey("Numpad" (A_Index - 1), this._HexKey.Bind(this, String(A_Index - 1)))
+      Hotkey("Backspace", this._HexBack.Bind(this))
+      Hotkey("^v", this._HexPaste.Bind(this))
       HotIfWinActive()
       this._Layout()
    }
@@ -118,7 +136,8 @@ Class ColorWheel extends DrawnBar {
       this.Items := [
          { Kind: "Old",    X: m,             Y: y1, W: half, H: rowH, Tip: "The color it started with (click to go back to it)" },
          { Kind: "Cancel", X: okX - gap - bw, Y: y2, W: bw,   H: rowH, Text: "Cancel" },
-         { Kind: "OK",     X: okX,           Y: y2, W: bw,   H: rowH, Text: "OK" }
+         { Kind: "OK",     X: okX,           Y: y2, W: bw,   H: rowH, Text: "OK" },
+         { Kind: "Hex",    X: this.HexBox.X, Y: y1, W: this.HexBox.W, H: rowH, Tip: "Type a hex color (Enter ends, Esc undoes, Ctrl+V pastes)" }
       ]
       this.BarH := y2 + rowH + m
    }
@@ -226,6 +245,16 @@ Class ColorWheel extends DrawnBar {
    Static Click() {
       this._MousePos(&x, &y)
       sl := this.Slider, pad := this._Px(6)
+      idx := this.ItemAt(x, y)
+      onHex := (idx AND this.Items[idx].Kind = "Hex")
+      ; A click anywhere else ends a hex entry (as Enter)
+      If (this._editing AND NOT onHex)
+         this._HexEnd(true)
+      If (onHex) {
+         If NOT this._editing
+            this._HexStart()
+         Return
+      }
       If ((x - this.CX) ** 2 + (y - this.CY) ** 2 <= (this.R + pad) ** 2)
          this._Track(this._SetFromWheel.Bind(this), true)
       Else If (x >= sl.X - pad AND x < sl.X + sl.W + pad AND y >= sl.Y - pad AND y < sl.Y + sl.H + pad)
@@ -272,10 +301,96 @@ Class ColorWheel extends DrawnBar {
          Case "OK":     this._Finish(this.Color)
          Case "Cancel": this._Finish(-1)
          Case "Old":
-            this.RgbToHsv(this.Old, &h, &s, &v)
-            this.H := h, this.S := s, this.V := v
+            this._SetRGB(this.Old)
             this.Redraw()
       }
+   }
+   ; Set the color from RGB
+   Static _SetRGB(rgb) {
+      this.RgbToHsv(rgb, &h, &s, &v)
+      this.H := h, this.S := s, this.V := v
+   }
+
+   ;----------------------------------------------------------------------
+   ; Hex entry (keys are hotkeys made in _Build)
+   ;----------------------------------------------------------------------
+   ; Enter: ends a hex entry, else OK. (Named methods: a fat-arrow "a ? f() : g()" needs a
+   ; value, and these return none: "No value was returned".)
+   Static _Enter(*) {
+      Critical   ; keys typed quickly are handled one at a time, in order
+      If (this._editing)
+         this._HexEnd(true)
+      Else
+         this._Finish(this.Color)
+   }
+   ; Esc: undoes a hex entry, else Cancel
+   Static _Escape(*) {
+      Critical
+      If (this._editing)
+         this._HexEnd(false)
+      Else
+         this._Finish(-1)
+   }
+   Static _HexStart() {
+      this._editing := true, this._edit := "", this._editHSV := [this.H, this.S, this.V]
+      this.Redraw()
+   }
+   ; A hex digit: starts an entry if none; at 6 digits the color is applied at once
+   Static _HexKey(ch, *) {
+      Critical   ; a key pressed during the redraw waits for this one
+      If NOT this._editing
+         this._HexStart()
+      If (StrLen(this._edit) < 6) {
+         this._edit .= StrUpper(ch)
+         this._HexApply(false)
+      }
+      this.Redraw()
+   }
+   ; Backspace: deletes the last digit; with no entry, starts one from the current color
+   Static _HexBack(*) {
+      Critical
+      If NOT this._editing {
+         this._HexStart()
+         this._edit := Format("{:06X}", this.Color)
+      }
+      this._edit := SubStr(this._edit, 1, -1)
+      this.Redraw()
+   }
+   ; Ctrl+V: a hex color on the clipboard (#RRGGBB, 0xRRGGBB, RRGGBB or 3 digits)
+   Static _HexPaste(*) {
+      Critical
+      If NOT RegExMatch(A_Clipboard, "i)^\s*(?:#|0x)?([0-9a-f]{6}|[0-9a-f]{3})\s*$", &m)
+         Return
+      If NOT this._editing
+         this._HexStart()
+      this._edit := StrUpper(m[1])
+      this._HexEnd(true)
+   }
+   /**
+    * Apply the typed digits if they make a color: 6 digits, or 3 (#F80 = #FF8800) when the
+    * entry ends
+    * @returns {Integer} true if applied
+    */
+   Static _HexApply(final) {
+      e := this._edit
+      If (final AND StrLen(e) = 3)
+         e := SubStr(e, 1, 1) SubStr(e, 1, 1) SubStr(e, 2, 1) SubStr(e, 2, 1) SubStr(e, 3, 1) SubStr(e, 3, 1)
+      If (StrLen(e) != 6)
+         Return false
+      this._SetRGB(Integer("0x" e))
+      Return true
+   }
+   /**
+    * End the entry. commit (Enter, a click elsewhere): keep a complete color, else go back to
+    * the one before the entry. Not commit (Esc): go back.
+    */
+   Static _HexEnd(commit) {
+      If NOT this._editing
+         Return
+      If NOT (commit AND this._HexApply(true))
+         this.H := this._editHSV[1], this.S := this._editHSV[2], this.V := this._editHSV[3]
+      this._editing := false, this._edit := ""
+      this.Redraw()
    }
 
    ;----------------------------------------------------------------------
@@ -347,9 +462,17 @@ Class ColorWheel extends DrawnBar {
       GDIpText.GdipSetStringFormatLineAlign(fmtC, 1)
       brushes := GDIp.Brushes()
       bValue  := brushes.Add(C.Value)
-      hb := this.HexBox
+      ; The hex box looks like an input field: an edge always, a fill when hovered, the
+      ; accent color and a cursor while typing
+      hb := this.HexBox, ins := this._Px(6)
+      hexHot := (this._hover AND this.Items[this._hover].Kind = "Hex")
+      If (hexHot AND NOT this._editing)
+         GDIp.FillRoundedRectangle(G, brushes.Add(C.Hover), hb.X + ins, hb.Y, hb.W - 2 * ins, hb.H, this._Px(4))
+      pen := GDIp.CreatePen(this._editing ? C.Accent : C.Edge, this._editing ? this._Px(2) : 1)
+      GDIp.DrawRoundedRectangle(G, pen, hb.X + ins, hb.Y, hb.W - 2 * ins, hb.H, this._Px(4))
+      GDIp.DeletePen(pen)
       GDIp.CreateRectF(&rc, hb.X, hb.Y, hb.W, hb.H)
-      GDIpText.DrawString(G, Format("#{:06X}", cur), fHex, fmtC, bValue, &rc)
+      GDIpText.DrawString(G, this._editing ? "#" this._edit "|" : Format("#{:06X}", cur), fHex, fmtC, bValue, &rc)
       For idx, item in this.Items {
          If (item.Kind != "OK" AND item.Kind != "Cancel")
             Continue

@@ -2,7 +2,7 @@
 
 **SnipShape** is a lightweight screen-capture utility written in
 **AutoHotkey 2.1**. It provides an alternative to the Windows Snipping Tool while
-using far fewer system resources (~2MB when idle).
+using far fewer system resources (~3MB working set when idle).
 
 The tool captures a screen region and immediately displays it as an **overlay
 GUI positioned directly over the captured area**. This overlay can be edited in
@@ -98,7 +98,7 @@ Additional contributors are referenced in the source code.
 
 ## Requirements
 
-- **AutoHotkey 2.1 Alpha 29** or later (some 2.1 features are used, including **structures**)
+- **AutoHotkey 2.1 Alpha 28** or later (some 2.1 features are used, including **structures**)
 - **Windows 8 or later** to support child layered windows
 
 ## Installation
@@ -194,7 +194,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | Ctrl-C                   | Copy the snip and shapes to the clipboard (minimizing snip), see [Copying and saving](#copying-and-saving)              |
 | Ctrl-X                   | Cut the snip and shapes to the clipboard (closing snip)                                                                  |
-| Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder                                                              |
+| Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it |
 | Ctrl-J                   | Save the snip to both the clipboard and Screenshot folder                                                                |
 | Ctrl-V                   | Try to paste a new picture shape from the clipboard as either a bitmap (if available), or text (if bitmap not available) |
 | Ctrl-P                   | Open a dialog box to add a picture from a file as a new shape                                                            |
@@ -213,8 +213,10 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-Z                   | Undo the last snip action                                                                                                |
 | Ctrl-Y                   | Redo the last undo action on the snip                                                                                    |
 | Ctrl-Down                | Minimize all Snips                                                                                                       |
+| Ctrl-Up                  | Restore the other snips                                                                                                  |
+| Ctrl-E                   | Open a saved snip or screenshot (shapes saved with it are editable again)                                               |
 | **Snip HotKey**          | **Scaling Action**                                                                                                       |
-| = / -                    | Zoom in or out of Snip to enlarge/reduce its size                                                                        |
+| = / - (or Numpad + / -)  | Zoom in or out of Snip to enlarge/reduce its size                                                                        |
 | Ctrl-Scroll Wheel        | Zoom in or out of Snip to enlarge/reduce its size                                                                        |
 | Alt-Scroll Wheel         | Adjust the transparency (Alpha) of the visible snip bitmap. It is kept when copying/saving and restored when a saved snip is reopened |
 | RMB (Right Mouse Button) | Brings up a menu with additional options for the snip                                                                    |
@@ -254,14 +256,14 @@ itself stays where it is; only the cursor moves, with a small picture of the sni
 
 <table>
   <tr>
-    <td rowspan="6" valign="top"><img src="Snips/toolbar.png" alt="Toolbar" width="33" height="396"></td>
-    <td><img src="Snips/ArrowBar.png" alt="Shape bar for arrows" width="714" height="46"></td>
+    <td rowspan="6" valign="top"><img src="Snips/toolbar.png" alt="Toolbar" width="33" height="400"></td>
+    <td><img src="Snips/ArrowBar.png" alt="Shape bar for arrows" width="778" height="46"></td>
   </tr>
-  <tr><td><img src="Snips/BodyBar.png" alt="Shape bar for rectangles and ellipses" width="844" height="46"></td></tr>
+  <tr><td><img src="Snips/BodyBar.png" alt="Shape bar for rectangles and ellipses" width="544" height="86"></td></tr>
   <tr><td><img src="Snips/PenBar.png" alt="Shape bar for pens" width="434" height="46"></td></tr>
   <tr><td><img src="Snips/TextBar.png" alt="Shape bar for text" width="766" height="86"></td></tr>
-  <tr><td><img src="Snips/BlurBar.png" alt="Shape bar for blur" width="280" height="46"></td></tr>
-  <tr><td><img src="Snips/PictureBar.png" alt="Shape bar for pictures" width="366" height="46"></td></tr>
+  <tr><td><img src="Snips/BlurBar.png" alt="Shape bar for blur" width="284" height="46"></td></tr>
+  <tr><td><img src="Snips/PictureBar.png" alt="Shape bar for pictures" width="266" height="46"></td></tr>
 </table>
 
 A toolbar can appear to the left of each active snip to provide quick access to common actions and annotation tools.
@@ -329,7 +331,8 @@ the bar has the copy and delete buttons, you are changing selected shapes.
   to the top by clicking it). Undo does not change a default back.
 - The last shape drawn is no longer changed once you pick another tool, leave drawing mode, or delete or undo it. Text
   shapes other than tags leave drawing mode when you enter the text, so select those to change them.
-- Smoothing and Numbering only apply to new shapes.
+- Smoothing only applies to new shapes. **Tag Number Scheme** (Tag tool) is the scheme for new tags, and changing it
+  also relabels the tags already on the snip.
 - A group shows the properties that all its shapes share. A change sets every shape to the same value in one undo step.
   *Mixed* means the shapes have different values. Shapes with nothing in common show only copy, delete and, if any of
   them has one, the color.
@@ -415,11 +418,11 @@ can be changed); plain arrows still open and can be edited.
 | R   | Creates an outlined rectangle, shift to keep square. Set its corners with **Roundness** on the shape bar |
 | E   | Creates an outlined ellipse/circle, shift to keep a circle, draws from center out |
 | [   | Creates a connector line (vert/horz segments only)                                |
+| ]   | Creates a bracket/brace                                                           |
 
 There is one rectangle. Its **Roundness** (0 to 10) sets the corners: 0 is square, 2 is the look of the old rounded
 rectangle, 10 gives fully round ends. The separate rounded rectangle (D) is gone. Square rectangles in saved snips open
 as rectangles with Roundness 0, and rounded ones with Roundness 2.
-| ]   | Creates a bracket/brace                                                           |
 
 ## Freehand drawing
 
@@ -535,7 +538,7 @@ which is remembered.
 
 #### Color menu, LMB to select color, RMB to customize color
 
-<img src="Snips/colorpicker.png" alt="Color popup" width="182" height="182">
+<img src="Snips/colorpicker.png" alt="Color popup" width="158" height="158">
 
 This color popup opens from the **Color** cell of the [shape bar](#shape-bar) (the toolbar no longer has a color
 button). What the color applies to depends on what the bar is showing: the kind of shape being drawn, the selected
@@ -559,6 +562,9 @@ snip menu's **Replace Background Color**.
 - The slider on the right sets the brightness.
 - The swatch shows the color it started with on the left and the new one on the right, with its hex value. Click
   the left half to go back to the starting color.
+- To enter a color by its hex value, click the hex box (or just start typing hex digits). The color changes as soon
+  as six digits are in; three digits (`F80` = `FF8800`) apply on Enter. Enter ends the entry, Esc undoes it,
+  Backspace deletes a digit, and Ctrl+V pastes a value copied as `#FF8800`, `0xFF8800` or `FF8800`.
 - **OK** or Enter takes the color; **Cancel**, Esc or clicking anywhere else leaves it unchanged. Drag the background
   to move the wheel.
 
@@ -598,8 +604,8 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 
 <table>
    <tr>
-      <td align="center"><img width="75%" alt="image" src="https://github.com/user-attachments/assets/c210a753-5c76-45e0-9754-aece56219494"/></td>
-      <td align="center"><img width="75%" alt="image" src="https://github.com/user-attachments/assets/c1b2f31a-0c17-43dd-8fee-4bc3beef80f1"/></td>
+      <td align="center"><img width="75%" alt="Body Shape Example" src="Snips/BodyShapeExample.png"/></td>
+      <td align="center"><img width="75%" alt="Line Shape Example" src="Snips/LineShapeExample.png"/></td>
    </tr>
    <tr>
       <td align="center">Body Shapes</td>
@@ -697,7 +703,7 @@ The hotkeys while hovering over a shape, or with one selected:
   Renumber Tags keeps each tag's scheme.
 - Thickness, blur amount, opacities and outline are on the [shape bar](#shape-bar): click the shape to select it. You can
   also use the mouse wheel (when hovering), or the Up/Down keys while dragging a resize handle.
-- Ctrl-click to clone a copy of the object (except for freehand shapes), or press Ctrl-D on a shape
+- Ctrl-click to clone a copy of the object, or press Ctrl-D on a shape
 - Shift-click to add the shape to the group selection (starting one if needed), or to take it out of the group
 - Alt-click a text shape to edit its text (Alt-click on any other shape pushes it down one level)
 - OCR - Uses Descolada's OCR engine to read text from a snip
@@ -744,9 +750,11 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Dim Screen When Selecting - similar to the built-in snipping tool (toggle)
 - Show snip guides when selecting (toggle)
 - Snips Always On Top (toggle)
-- Confirm Snip Close if it has Shapes (toggle)
+- Minimize Snip After Capture (toggle)
 - Auto Update Clipboard on snip (toggle)
 - Auto Save clips to the screenshot folder on snip (toggle)
+- Allow Edits to Saved Snips (toggle): saves the shapes with the PNG so a reopened snip can still be edited
+- Confirm Snip Close if it has Shapes (toggle)
 - Include Border With Clipboard Copy (toggle)
 - Include Border With File Save (toggle)
 - Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened
@@ -758,9 +766,9 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Most of the options are set via the Tray Menu and Toolbar; however, some options can only be changed by editing the file. A restart is required after changing these. You can edit the SnipShape.ini file directly from the tray icon menu `Edit Settings File`.
   - `[User Shape Color]`, the colors of the color popup, 1 through 34 (35 and 36 are the eyedropper and the color
     wheel; values saved for them are not used). Named colors or hex RGB (e.g. 0xCE1126) are allowed.
-  - `[User Snips]`, location of the cursor files, saved snip files and icon clips that are available from the snip menu.
+  - `[User Snips]`, location of the cursor files, saved snip files and the picture shapes (stickies).
     - `SnipPath` - default is user\Pictures\Screenshots folder
-    - `IconPath` - default is Stickies subfolder of installation, these are small images that can be pasted on a snip from the snip menu.
+    - `IconPath` - default is Stickies subfolder of installation, these are small images that can be placed on a snip with the toolbar's [Picture Shapes](#picture-shapes-stickies) button.
     - `CursorPath` - default is the Cursors subfolder of the installation, these are used as icons & cursors throughout the program.
     - `Border Width` is used to adjust width of snip borders. Fractional sizes are allowed. Default is 2.0.
     - `Vertical Sync on Select` - Set to 1 to prevent rectangle artifacts when drawing. Only needed if they appear on your system. Default is 0.
@@ -779,6 +787,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 | -------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `ClipActiveWindow=+PrintScreen`  | Copy the active window to the clipboard.                                                            |
 | `SnipActiveWindow=!PrintScreen`  | Create a snip of the active window.                                                                 |
+| `SnipOverWindow=^!PrintScreen`   | Create a snip of the window under the mouse cursor.                                                 |
 | `SnipActiveMonitor=^PrintScreen` | Create a snip of the active screen                                                                  |
 | `EditClipboard=+#e`              | Create a snip of the clipboard image, or of each image file copied to the clipboard                 |
 | `SnipAndEditClipboard=+#c`       | If there is an active selection, copy it and create a snip of it (an image or selected image files) |

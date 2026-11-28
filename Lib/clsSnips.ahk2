@@ -754,6 +754,28 @@ Class Snips {
     * @param {Number} [dpi] - DPI to store in the file (0 = the snip's monitor, or system DPI without a snip)
     * @returns {String} Full path of the saved file, or empty string on failure
     */
+   /**
+    * Full path a snip is saved to (Ctrl-S): a snip opened from a file (dropped, opened, or
+    * saved earlier under another name) goes back to that file's folder and name, keeping its
+    * image type when GDI+ can write it; any other snip goes to SavePath, named by BaseName,
+    * with the default image type. SaveHBitMapFile asks before replacing an existing file.
+    * @param {GuiSnip} SnipObj
+    * @param {String} SavePath - default folder, with a trailing backslash
+    * @returns {String}
+    */
+   Static SaveTarget(SnipObj, SavePath) {
+      ext := SETTINGS.SavePath_Image_Ext
+      If (SnipObj.FileName) {
+         SplitPath(SnipObj.FileName, , &dir, &fExt, &baseName)
+         If (dir)
+            SavePath := dir "\"
+         ; A saved snip's sidecar (.json) or an image type GDI+ can't encode: the default type
+         If (fExt ~= "i)^(png|jpe?g|bmp|gif|tiff?)$")
+            ext := fExt
+         Return SavePath . baseName . "." . ext
+      }
+      Return SavePath . SnipObj.BaseName . "." . ext
+   }
    Static SaveHBitMapFile(hBitmap, SavePath, SnipObj?, dpi := 0) {
       try {
          pBitmap := Gdip.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
@@ -762,13 +784,12 @@ Class Snips {
             GDIp.BitmapSetResolution(pBitmap, dpi)
          If IsSet(SnipObj) {
             hook := PreDialog(SnipObj)
-            baseName := SnipObj.BaseName
+            FileName := this.SaveTarget(SnipObj, SavePath)
          } else {
             hook := FileDialogHook() ; Needed for tray launch in some cases
             GDIp.GetImageDimensions(pBitmap, &W, &H)
-            baseName := Snips.timeTag . ' (' W 'x' H ')'
+            FileName := SavePath . Snips.timeTag . ' (' W 'x' H ')' . "." . SETTINGS.SavePath_Image_Ext
          }
-         FileName := SavePath . baseName . "." . SETTINGS.SavePath_Image_Ext
          If FileExist(FileName) {
             Switch MsgBox("The File Exists, do you want to replace it (Yes), Save as new (No), Skip (Cancel)?", FileName, 0x1033) {
                Case "Yes":
