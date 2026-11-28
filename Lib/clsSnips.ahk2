@@ -641,7 +641,7 @@ Class Snips {
     * @param {Integer} [CreateSnip=true] - Create a static GUI window to display the snip
     * @param {GuiSnip} [SnipObj=false] - Existing GuiSnip object to reuse instead of creating a new one
     */
-   Static SnipArea(Area, SetClipboard := false, SaveFile := false, CreateSnip := true, SnipObj := false) {
+   Static SnipArea(Area, SetClipboard := false, SaveFile := false, CreateSnip := true, SnipObj := false, Radius?) {
       If (Area.W > 15 and Area.H > 15) {
 
          ; hBitmap will be the responsibility for the clipboard/gui to clean up
@@ -664,6 +664,11 @@ Class Snips {
             ; Shadow(SnipObj.hwnd)
 
             SnipObj.Show('x' Area.X - BW ' y' Area.Y - BW) ; NA -> want active
+            ; Rounded corners, before any save or copy: a window's own radius (window snips
+            ; pass it, 0 = square), else the default [User Snips] Rounded Corner
+            radius := Radius ?? Settings.CornerRadiusAt(Area.X + Area.W // 2, Area.Y + Area.H // 2)
+            If (radius > 0)
+               SnipObj.RoundSnipCorners(radius)
             If (SaveFile) {
                SnipObj.Snip2File(SETTINGS.SavePath_Image, Snips.borderWithSave)
                SnipObj.flashBorder()

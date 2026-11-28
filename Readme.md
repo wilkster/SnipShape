@@ -771,6 +771,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
     - `IconPath` - default is Stickies subfolder of installation, these are small images that can be placed on a snip with the toolbar's [Picture Shapes](#picture-shapes-stickies) button.
     - `CursorPath` - default is the Cursors subfolder of the installation, these are used as icons & cursors throughout the program.
     - `Border Width` is used to adjust width of snip borders. Fractional sizes are allowed. Default is 2.0.
+    - `Rounded Corner` - corner radius of new snips, in pixels at 100% scaling (it grows with the monitor's scaling).
+      Default is 0 (square). Window snips (Alt-PrtScn, Ctrl-Alt-PrtScn) use the window's own corners instead.
     - `Vertical Sync on Select` - Set to 1 to prevent rectangle artifacts when drawing. Only needed if they appear on your system. Default is 0.
   - `[User Shapes]`, Shape related settings.
     - `ScaleFreehand` - Set to 1 to also scale line width when scaling a line based shape. Default is 0 for no scaling.
