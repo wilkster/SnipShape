@@ -289,7 +289,7 @@ Class ShapeBar extends DrawnBar {
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipVert.png", Tip: "Flip top/bottom", Action: this._RotateFlip.Bind(this, shp, 0, 1) })
          }
          If ((more := this._MoreActions(shp)).Length)
-            cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, more) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, shp) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Duplicate.ico", Tip: "Duplicate selected shape (Ctrl-D)", Action: this._Duplicate.Bind(this, shp) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape", Action: (*) => ShapeGroup.CopyShapes(shp.Gui, [shp]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shape (Del)", Action: (*) => ShapeSelect.Delete() })
@@ -616,11 +616,14 @@ Class ShapeBar extends DrawnBar {
    }
    /**
     * The ... menu under its button (shown as the value lists are: the snip ignores the
-    * menu's activation)
-    * @param {Array} list - from _MoreActions
+    * menu's activation). Built when it opens, not at layout: the tag scheme check mark and
+    * the z-order items follow changes made since the bar was laid out.
+    * @param {commonShape} shp - the selected shape
     */
-   Static ShowMore(list, *) {
+   Static ShowMore(shp, *) {
       If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
+         Return
+      If NOT (list := this._MoreActions(shp)).Length
          Return
       item := 0
       For cell in this.Items
@@ -1003,7 +1006,7 @@ Class ShapeBar extends DrawnBar {
                   If (this.Single) {
                      If (this.Shape <= 0) {
                         sz := this._Px(26)
-                        this._DrawIcon(Surf, this._Icon("Shapes.ico", sz), item.X + (item.W - sz) // 2, item.Y + (item.H - sz) // 2, sz)
+                        this._DrawPicture(Surf, "Shapes.ico", item.X + (item.W - sz) // 2, item.Y + (item.H - sz) // 2, sz)
                      }
                      Continue
                   }
@@ -1087,13 +1090,7 @@ Class ShapeBar extends DrawnBar {
          GDIpText.DeleteFontFamily(family)
          Return
       }
-      If (item.File ~= "i)\.png$") {
-         ; GDI+ keeps a png's alpha (an icon needs GDI, _DrawIcon)
-         If (pB := this._Image(SETTINGS.CursorPath . item.File))
-            GDIp.DrawImageRect(Surf.G, pB, item.X + (item.W - sz) // 2, item.Y + (item.H - sz) // 2, sz, sz)
-         Return
-      }
-      this._DrawIcon(Surf, this._Icon(item.File, sz), item.X + (item.W - sz) // 2, item.Y + (item.H - sz) // 2, sz)
+      this._DrawPicture(Surf, item.File, item.X + (item.W - sz) // 2, item.Y + (item.H - sz) // 2, sz)
    }
    /**
     * Rotate or flip a selected picture shape (BMShape.Rotate/Flip post their own undo)

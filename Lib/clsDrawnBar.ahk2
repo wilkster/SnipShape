@@ -254,6 +254,34 @@ Class DrawnBar {
       fade := ""
    }
    /**
+    * Draw a picture from the cursor folder at a size. A .png of the same name is used when
+    * there is one (GDI+: alpha kept, scales down cleanly from 128 px), else the file itself
+    * (an icon, _DrawIcon). So a bar button gets a sharper picture by adding Name.png next to
+    * Name.ico; menus keep the .ico (Menu.SetIcon shows a png's transparent pixels black).
+    * @param {String} file - name in the cursor folder (Close.ico, rotateLeft.png...)
+    * @param {Integer} [alpha=255] - less than 255 fades it (disabled look)
+    */
+   Static _DrawPicture(Surf, file, X, Y, size, alpha := 255) {
+      If (pB := this._Image(SETTINGS.CursorPath . RegExReplace(file, "i)\.\w+$", ".png"))) {
+         If (alpha >= 255) {
+            GDIp.DrawImageRect(Surf.G, pB, X, Y, size, size)
+            Return
+         }
+         ; Faded as _DrawIcon fades: full strength on its own surface, then blended at alpha.
+         ; (A color matrix fades too little: shrinking thin lines overshoots, and that only
+         ; shows once it is below 255.)
+         GDIp.Flush(Surf.G)
+         fade := DIBSurface(size, size)
+         fade.GraphicsClear(0)
+         GDIp.DrawImageRect(fade.G, pB, 0, 0, size, size)
+         GDIp.Flush(fade.G)
+         GDI.AlphaBlend(Surf.ihdc, X, Y, size, size, fade.ihdc, 0, 0, alpha)
+         fade := ""
+         Return
+      }
+      this._DrawIcon(Surf, this._Icon(file, size), X, Y, size, alpha)
+   }
+   /**
     * GDI+ bitmap of a picture file (png...: alpha kept, unlike an icon drawn with GDI+),
     * loaded once (ReleaseIcons frees them)
     * @param {String} file - full path

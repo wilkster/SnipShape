@@ -65,6 +65,7 @@ mark up the snip.
       - [Text shapes (text/tag/fill/outline/arrow text), Text entered via a dialog box.](#text-shapes-texttagfilloutlinearrow-text-text-entered-via-a-dialog-box)
       - [Tool menu](#tool-menu)
       - [Color menu, LMB to select color, RMB to customize color](#color-menu-lmb-to-select-color-rmb-to-customize-color)
+      - [Color wheel](#color-wheel)
     - [Drawing/Resizing Shapes](#drawingresizing-shapes)
     - [Reshaping shapes (control points)](#reshaping-shapes-control-points)
   - [Hovering and Focus Rectangle](#hovering-and-focus-rectangle)
