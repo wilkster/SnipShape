@@ -289,7 +289,7 @@ Pressing the **Picture Shapes** button (between Text and Tool) opens a bar of sm
 Stickies folder (`IconPath` in the settings file). The folder is read each time the bar opens, so pictures you add
 or remove show up at once.
 
-<img src="Snips/StickyBar.png" alt="Picture shapes bar" width="256" height="132">
+<img src="Snips/StickyBar.png" alt="Picture shapes bar" width="256">
 
 - Pick a picture as you would a color: keep the mouse button down after pressing Picture Shapes, slide onto a picture
   and let go. Or click the button and then click a picture. Letting go anywhere else leaves the bar open.
@@ -510,35 +510,35 @@ which is remembered.
 
 #### Arrow Shapes
 
-![alt text](Snips/arrowmenu.png)
+<img src="Snips/arrowmenu.png" alt="Arrow Menu" width="200">
 
 #### Line/Connector/Rectangle/Ellipse Shapes/Bracket
 
-![alt text](Snips/shapemenu.png)
+<img src="Snips/shapemenu.png" alt="Shape Menu" width="200">
 
 #### Free pen shapes
 
-![alt text](Snips/penmenu.png)
+<img src="Snips/penmenu.png" alt="Pen Menu" width="200">
 
 #### Highlighter shapes
 
-![alt text](Snips/highlightmenu.png)
+<img src="Snips/highlightmenu.png" alt="Highlight Menu" width="200">
 
 #### Redact/Obfuscate shapes
 
-![alt text](Snips/redactmenu.png)
+<img src="Snips/redactmenu.png" alt="Redact Menu" width="200">
 
 #### Text shapes (text/tag/fill/outline/arrow text), Text entered via a dialog box.
 
-![alt text](Snips/textmenu.png)
+<img src="Snips/textmenu.png" alt="Text Menu" width="200">
 
 #### Tool menu
 
-![alt text](Snips/toolmenu.png)
+<img src="Snips/toolmenu.png" alt="Tool Menu" width="200">
 
 #### Color menu, LMB to select color, RMB to customize color
 
-<img src="Snips/colorpicker.png" alt="Color popup" width="158" height="158">
+<img src="Snips/colorpicker.png" alt="Color popup" width="200">
 
 This color popup opens from the **Color** cell of the [shape bar](#shape-bar) (the toolbar no longer has a color
 button). What the color applies to depends on what the bar is showing: the kind of shape being drawn, the selected
@@ -553,7 +553,7 @@ shape, or the selected group (see [Colors](#colors)).
 
 #### Color wheel
 
-<img src="Snips/colorwheel.png" alt="Color wheel" width="252" height="296">
+<img src="Snips/colorwheel.png" alt="Color wheel" width="252">
 
 Opens from the color popup's last cell (any color), when a color is right-clicked to change it, and from the
 snip menu's **Replace Background Color**.
@@ -742,7 +742,7 @@ keep their own colors.
 
 Left-clicking the SnipShape tray icon brings up the following choices:
 
-![alt text](Snips/traymenu.png)
+<img src="Snips/traymenu.png" alt="Tray Icon Menu" width="300">
 
 - Initiate snip or clipboard selection
 - OCR selection to clipboard (Words, Lines or Table)

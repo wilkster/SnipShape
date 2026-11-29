@@ -32,81 +32,58 @@ Class SnipMenus {
     * and register the tray message handler
     */
    Static __New() {
-      this.AddEntry('Copy Snip to Clipboard (Ctrl-C)', "Clipboard.ico")
-      this.AddEntry('Cut Snip to Clipboard (Ctrl-X)', "SnipShape.ico")
-      this.AddEntry("Duplicate Snip (Ctrl-D)", "Duplicate.ico")
-      this.AddEntry('Edit:', "Edit.ico")
-      this.AddEntry('Save: (Ctrl-S)', "SaveAs.ico")
-      this.AddEntry('Export Snip', "SaveAs.ico")
+      handler := this.ContextSnipMenu_Handler.bind(this)   ; one handler for all the snip menu items
+      this.csMenu.AddEntry('Copy Snip to Clipboard (Ctrl-C)', handler, "Clipboard.ico")
+      this.csMenu.AddEntry('Cut Snip to Clipboard (Ctrl-X)', handler, "SnipShape.ico")
+      this.csMenu.AddEntry("Duplicate Snip (Ctrl-D)", handler, "Duplicate.ico")
+      this.csMenu.AddEntry('Edit:', handler, "Edit.ico")
+      this.csMenu.AddEntry('Save: (Ctrl-S)', handler, "SaveAs.ico")
+      this.csMenu.AddEntry('Export Snip', handler, "SaveAs.ico")
       this.csMenu.Add()
-      this.csMenu.Add("OCR Text",this.OCRMenu)
-      this.csMenu.SetIcon("OCR Text", SETTINGS.CursorPath . "OCR.ico")
 
-      this.OCRMenu.Add('OCR Text Lines to Clipboard (Ctrl-O)', this.ContextSnipMenu_Handler.bind(this))
-      this.OCRMenu.SetIcon('OCR Text Lines to Clipboard (Ctrl-O)', SETTINGS.CursorPath . "Ocr.ico")
+      this.csMenu.AddEntry("OCR Text", this.OCRMenu, "OCR.ico")
+      this.OCRMenu.AddEntry('OCR Text Lines to Clipboard (Ctrl-O)', handler, "Ocr.ico")
+      this.OCRMenu.AddEntry('OCR Text Words to Clipboard', handler, "Ocr.ico")
+      this.OCRMenu.AddEntry('OCR Text Table to Clipboard (Ctrl-T)', handler, "Ocr.ico")
 
-      this.OCRMenu.Add('OCR Text Words to Clipboard', this.ContextSnipMenu_Handler.bind(this))
-      this.OCRMenu.SetIcon('OCR Text Words to Clipboard', SETTINGS.CursorPath . "Ocr.ico")
-
-      this.OCRMenu.Add('OCR Text Table to Clipboard (Ctrl-T)', this.ContextSnipMenu_Handler.bind(this))
-      this.OCRMenu.SetIcon('OCR Text Table to Clipboard (Ctrl-T)', SETTINGS.CursorPath . "Ocr.ico")
-
-      this.csMenu.Add("Snip Effects",this.BitmapMenu)
-      this.csMenu.SetIcon("Snip Effects", SETTINGS.CursorPath . "screenshot.ico")
-
-      this.BitmapMenu.Add("↻ Rotate +90", this.ContextSnipMenu_Handler.bind(this)) ;  
-      this.BitmapMenu.Add("↺ Rotate -90", this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.Add("Flip ⟺", this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.Add("Flip ⇕", this.ContextSnipMenu_Handler.bind(this))
+      this.csMenu.AddEntry("Snip Effects", this.BitmapMenu, "screenshot.ico")
+      this.BitmapMenu.AddEntry("Rotate +90", handler, "rotateRight.ico") ;
+      this.BitmapMenu.AddEntry("Rotate -90", handler, "RotateLeft.ico")
+      this.BitmapMenu.AddEntry("Flip Horizontal", handler, "flipHorz.ico")
+      this.BitmapMenu.AddEntry("Flip Vertical", handler, "flipVert.ico")
       this.BitmapMenu.Add()
 
-      this.BitmapMenu.Add('Invert Snip (Ctrl-I)', this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.SetIcon("Invert Snip (Ctrl-I)", SETTINGS.CursorPath . "screenshot.ico")
-
-      this.BitmapMenu.Add('Grayscale Snip (Ctrl-G)', this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.SetIcon("Grayscale Snip (Ctrl-G)", SETTINGS.CursorPath . "screenshot.ico")
-
-      this.BitmapMenu.Add('B&W Snip (Ctrl-B)', this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.SetIcon("B&W Snip (Ctrl-B)", SETTINGS.CursorPath . "screenshot.ico")
-
-      this.BitmapMenu.Add('Stretch Contrast (Ctrl-l)', this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.SetIcon("Stretch Contrast (Ctrl-l)", SETTINGS.CursorPath . "screenshot.ico")
-
-      this.BitmapMenu.Add('Replace Background Color', this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.SetIcon("Replace Background Color", SETTINGS.CursorPath . "colors.ico")
-      this.BitmapMenu.Add("Pick Background Color", this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.SetIcon("Pick Background Color", SETTINGS.CursorPath . "EyeDropper.ico") ; 
-      this.BitmapMenu.Add("Make Background Color Transparent", this.ContextSnipMenu_Handler.bind(this))
-      this.BitmapMenu.SetIcon("Make Background Color Transparent", SETTINGS.CursorPath . "Transparent.ico")
+      this.BitmapMenu.AddEntry('Invert Snip (Ctrl-I)', handler, "screenshot.ico")
+      this.BitmapMenu.AddEntry('Grayscale Snip (Ctrl-G)', handler, "screenshot.ico")
+      this.BitmapMenu.AddEntry('B&W Snip (Ctrl-B)', handler, "screenshot.ico")
+      this.BitmapMenu.AddEntry('Stretch Contrast (Ctrl-l)', handler, "screenshot.ico")
+      this.BitmapMenu.AddEntry('Replace Background Color', handler, "colors.ico")
+      this.BitmapMenu.AddEntry("Pick Background Color", handler, "EyeDropper.ico") ; 
+      this.BitmapMenu.AddEntry("Make Background Color Transparent", handler, "Transparent.ico")
 
       ; Note, these two are renamed with current file name in Post
-      this.csMenu.Add("Resize Snip",this.ResizeMenu)
-      this.csMenu.SetIcon("Resize Snip", SETTINGS.CursorPath . "Resize.ico")
+      this.csMenu.AddEntry("Resize Snip", this.ResizeMenu, "Resize.ico")
       ; Resize Submenu
       For Val in [0.23, 0.28, 0.33, 0.4, 0.5, 0.6, 0.70, 0.80, 1.0, 1.20, 1.4, 1.7, 2.0, 2.4, 2.9, 3.5, 4.2] {
          this.ResizeMenu.Add(round(val*100) . "%", this.rescale.bind(this,val))
       }       this.csMenu.Add()
       ; this.csMenu.Add() ;14
-      this.AddEntry("Minimize This Snip", "Minimize.ico")
-      this.AddEntry("Minimize All Snips (Ctrl-Down)", "Minimize.ico")
-      this.AddEntry("Restore Other Snips (Ctrl-Up)", "Restore.ico")
+      this.csMenu.AddEntry("Minimize This Snip", handler, "Minimize.ico")
+      this.csMenu.AddEntry("Minimize All Snips (Ctrl-Down)", handler, "Minimize.ico")
+      this.csMenu.AddEntry("Restore Other Snips (Ctrl-Up)", handler, "Restore.ico")
       this.csMenu.Add() ;12
-      this.AddEntry("Clear all Shapes (Shift-Del)", "Clear.ico")
+      this.csMenu.AddEntry("Clear all Shapes (Shift-Del)", handler, "Clear.ico")
       ; Don't rename this ust here
-      this.AddEntry("Button Bar (F1)", "BBClose.ico") ;15
+      this.csMenu.AddEntry("Button Bar (F1)", handler, "BBClose.ico") ;15
       ; Submenus
       this.csMenu.Add() ;16
       ; IDEA - Can we inhibit paste text/bitmap if none is available on the clipboard     
-      ; this.AddEntry("Paste Shape from Clipboard (Ctrl-V)","Paste.ico")
+      ; this.csMenu.AddEntry("Paste Shape from Clipboard (Ctrl-V)", handler, "Paste.ico")
       ; Picture shapes (stickies) are on the toolbar (StickyBar); Ctrl-P opens the file dialog
-      this.csMenu.Add("Open Saved Snips (Ctrl-E)",Snips.OpenSnipDialog.Bind(this))
-      this.csMenu.SetIcon("Open Saved Snips (Ctrl-E)", SETTINGS.CursorPath . "Edit.ico")
-
-     
-
+      this.csMenu.AddEntry("Open Saved Snips (Ctrl-E)", Snips.OpenSnipDialog.Bind(this), "Edit.ico")
       this.csMenu.Add('')
-      this.AddEntry("Close This Snip (Esc)", "Close.ico") ;17
-      this.AddEntry("&Close All Snips", "Close.ico") ;18
+      this.csMenu.AddEntry("Close This Snip (Esc)", handler, "Close.ico") ;17
+      this.csMenu.AddEntry("&Close All Snips", handler, "Close.ico") ;18
       logGDI("Completed Loading Snip Menus")
       ; Handle tray clicks
       OnMessage(0x404, this.TrayMessage.Bind(this)) ; NOTIFY_ICON
@@ -128,10 +105,10 @@ Class SnipMenus {
                Snips.Close(SnipObj, 0)
             }
 
-         Case ItemName ~= "Flip ⟺": SnipObj.RotateFlipSnip(0, 2)
-         Case ItemName ~= "Flip ⇕": SnipObj.RotateFlipSnip(0, 1)
-         Case ItemName = "↻ Rotate +90": SnipObj.RotateFlipSnip(90, 0)
-         Case ItemName = "↺ Rotate -90": SnipObj.RotateFlipSnip(-90, 0)
+         Case ItemName ~= "Flip Horizontal": SnipObj.RotateFlipSnip(0, 2)
+         Case ItemName ~= "Flip Vertical": SnipObj.RotateFlipSnip(0, 1)
+         Case ItemName = "Rotate +90": SnipObj.RotateFlipSnip(90, 0)
+         Case ItemName = "Rotate -90": SnipObj.RotateFlipSnip(-90, 0)
 
          Case ItemName ~= "Invert Snip": SnipObj.TransformSnip(1)
          Case ItemName ~= "Grayscale Snip": SnipObj.TransformSnip(2)
@@ -207,15 +184,6 @@ Class SnipMenus {
       ; Show the menu
       this.csMenu.Show()
       ; Blocks here
-   }
-   /**
-    * Add a single entry to the main context menu with its associated icon
-    * @param {String} title - Display text for the new menu item
-    * @param {String} icon - Icon filename (relative to SETTINGS.CursorPath) to display beside the item
-    */
-   Static AddEntry(title, icon) {
-      this.csMenu.Add(Title, this.ContextSnipMenu_Handler.bind(this))    ;1
-      this.csMenu.SetIcon(title, SETTINGS.CursorPath . icon)
    }
    /**
     * Synchronize the Button Bar menu item checkmark with the current ButtonBar enabled state
@@ -370,9 +338,7 @@ Class ShapeMenus {
       ShapeBar.Redraw()
    }
    Static AddEntry(Menu, shapeObj, title, icon:="") {
-      Menu.Add(Title, ShapeMenus.ContextShapeMenu_Handler.bind(this, shapeObj))    ;1
-      if (icon)
-         Menu.SetIcon(title, SETTINGS.CursorPath . "\" . icon)
+      Menu.AddEntry(title, ShapeMenus.ContextShapeMenu_Handler.bind(this, shapeObj), icon)
    }
    /**
     * Dispatch shape context menu selections to the appropriate shape action
