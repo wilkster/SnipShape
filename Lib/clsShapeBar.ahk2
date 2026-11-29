@@ -72,6 +72,8 @@ Class ShapeBar extends DrawnBar {
     * @param {Integer} [Y]
     */
    Static Update(SnipObj, X?, Y?) {
+      If NOT IsObject(SnipObj)   ; no snip (the bar was hidden by another thread)
+         Return
       hwnd    := SnipObj.hWnd
       ; Only for the active snip: a snip being left can report after the next one
       current := (NOT ButtonBar.SnipObj OR ButtonBar.SnipObj = SnipObj)
@@ -206,10 +208,15 @@ Class ShapeBar extends DrawnBar {
     * type changed, or values changed by other means (undo, wheel, menus, color keys)
     */
    Static SyncGroup() {
-      If (NOT this.Group OR NOT this.snipHwnd OR this.Dragging)
+      ; A local copy: another thread (e.g. the snip deactivated by a MsgBox) can Hide() the
+      ; bar meanwhile, which sets SnipObj to 0
+      snip := this.SnipObj
+      If (NOT this.Group OR NOT this.snipHwnd OR this.Dragging OR NOT IsObject(snip))
          Return
-      If (NOT (content := this._Content(this.SnipObj)) OR content.Sig != this._sig)
-         this.Update(this.SnipObj)
+      If (NOT (content := this._Content(snip)) OR content.Sig != this._sig) {
+         If (this.SnipObj = snip)   ; still shown for it
+            this.Update(snip)
+      }
       Else If (this._ValueSig() != this._valSig)
          this.Redraw()
    }
