@@ -462,7 +462,7 @@ as rectangles with Roundness 0, and rounded ones with Roundness 2.
 
 ### Callouts
 
-<!-- Screenshot: a Tag, a bordered fill text and a plain text, each with a callout pointing at something -->
+<img src="Snips/CalloutExample.png" alt="Example Callouts" width="300">
 
 Text shapes (Tag, Text, Outline Text and Fill Text) can point at something with a callout. Arrow text does not
 have one, since it already points.
