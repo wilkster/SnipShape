@@ -75,17 +75,17 @@ Class ButtonBar extends DrawnBar {
       o  := Round(2 * this.DPIFactor)   ; spacing
       cells := []
       cells.Push({ Gap: this.Margin * 3, Size: bs, File: "Close.ico", Tip: "Close Active Snip (Esc)", Action: this.CloseSnip.Bind(this) })
-      for cat in ["Arrows", "Shapes", "Free Hand", "Highlighters", "Redact", "Text", "Tool"] {
-         ; Picture shapes (stickies) between Text and Tool
-         If (cat = "Tool") {
-            cells.Push(sticky := { Gap: o, Size: bs, File: "Shapes.ico", Tip: "Picture Shapes" })
-            ; Opens on press, so a picture can be picked in one sweep (as the color popup)
+      for cat in ["Arrows", "Shapes", "Free Hand", "Highlighters", "Redact", "Text", "Stickies", "Tool"] {
+         If (cat = "Stickies") {
+            ; Picture shapes, not a shape list: opens the sticky bar on press, so a picture
+            ; can be picked in one sweep (as the color popup)
+            cells.Push(sticky := { Gap: o, Size: bs, File: Shapes.ShapeImage(Shapes.SHAPE_FILE), Tip: "Picture Shapes" })
             sticky.Press := StickyBar.PressOpen.Bind(StickyBar, sticky)
+            Continue
          }
-         cells.Push({ Gap: o, Size: bs, Image: SETTINGS.CursorPath . "Menu\" . cat . ".png", Tip: cat " Menu"
+         cells.Push({ Gap: o, Size: bs, File: "Menu\" cat ".png", Tip: cat " Menu"
             , Kind: "Menu", Cat: cat, Sub: Shapes.ShapeCat[cat] })
       }
-      padded := round(cH * .7)
       cells.Push({ Gap: o * 3, Size: bs, File: "Clipboard.ico", Tip: "Clipboard Snip (Ctrl-C)", Action: this.ClipSnip.Bind(this) })
       cells.Push({ Gap: o, Size: bs, File: "SaveAs.ico", Tip: "Save Snip to file (Ctrl-S)", Action: this.SaveSnip.Bind(this) })
       cells.Push(this._undo := { Gap: o * 3, Size: bs, File: "Undo.ico", Tip: "Undo (Ctrl-Z)", Action: this.Undo.Bind(this), Disabled: true })
@@ -190,13 +190,9 @@ Class ButtonBar extends DrawnBar {
          If (NOT cell.Disabled AND (pressed OR idx = this._hover))
             GDIp.FillRoundedRectangle(G, brush, cell.X, cell.Y, cell.W, cell.H, cell.H / 8)
          off := pressed ? 1 : 0
-         If (cell.HasOwnProp("Image")) {
-            If (pB := this._Image(cell.Image))
-               GDIp.DrawImageRect(G, pB, cell.X + off, cell.Y + off, cell.W, cell.H)
-         } Else {
-            file := (cell = this._pin) ? (this.Pinned ? "Pin.png" : "UnPin.png") : cell.File
-            this._DrawPicture(Surf, file, cell.X + off, cell.Y + off, cell.W, cell.Disabled ? 70 : 255)
-         }
+         ; File: a name in the cursor folder (categories: "Menu\<cat>.png")
+         file := (cell = this._pin) ? (this.Pinned ? "Pin.png" : "UnPin.png") : cell.File
+         this._DrawPicture(Surf, file, cell.X + off, cell.Y + off, cell.W, cell.Disabled ? 70 : 255)
       }
       GDIp.DeleteBrush(brush)
       Return Surf

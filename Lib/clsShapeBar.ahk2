@@ -1004,19 +1004,14 @@ Class ShapeBar extends DrawnBar {
             GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, this._Px(4))
          Switch item.Kind {
             Case "Icon":
-               If (this.Shape > 0)
+               If (this.Shape != 0)   ; one type (pictures are negative)
                   this._DrawShapeIcon(Surf, item)
                If (this.Group) {
                   ; number of shapes: under the icon, or alone for different types.
-                  ; A single selected shape has just the icon (pictures: Shapes.ico)
-                  If (this.Single) {
-                     If (this.Shape <= 0) {
-                        sz := this._Px(26)
-                        this._DrawPicture(Surf, "Shapes.ico", item.X + (item.W - sz) // 2, item.Y + (item.H - sz) // 2, sz)
-                     }
+                  ; A single selected shape has just the icon
+                  If (this.Single)
                      Continue
-                  }
-                  alone := (this.Shape <= 0)
+                  alone := (this.Shape = 0)
                   GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(alone ? 4 : 23), item.W, this._Px(17))
                   GDIpText.DrawString(G, String(this.Count), alone ? fList : fValue, fmtC, bValue, &rc)
                   If (alone) {
@@ -1068,16 +1063,42 @@ Class ShapeBar extends DrawnBar {
       GDIpText.DeleteFontFamily(family)
       Return Surf
    }
-   ; Icon of the shape type (the button bar's menu icons); smaller with a group's count
+   /**
+    * Draw the icon of the shape type the bar is for (this.Shape) in the "Icon" cell:
+    * 26 px and centred, or 20 px at the top when a group's count goes under it.
+    * Drawing tools use their menu icon (ButtonBar.ShapeIcon, made from the tool's .cur
+    * file); types without a tool (pictures) use their png from Shapes.ShapeImage.
+    * Draws nothing when the type has neither.
+    * @param {DIBSurface} Surf - the bar's surface (Draw)
+    * @param {Object} item - the Icon cell {X, Y, W, H}, bar coordinates
+    */
    Static _DrawShapeIcon(Surf, item) {
+      sz := this._Px(this.Count ? 20 : 26)
+      X  := item.X + (item.W - sz) // 2
+      Y  := item.Y + (this.Count ? this._Px(3) : (item.H - sz) // 2)
+      ; Types without a drawing tool (pictures) have a picture of their own
+      If (file := Shapes.ShapeImage(this.Shape)) {
+         this._DrawPicture(Surf, file, X, Y, sz)
+         Return
+      }
+      If NOT Shapes.ShapeName.Has(this.Shape)
+         Return
       sna  := StrSplit(Shapes.ShapeName[this.Shape], " - ")
       icon := ButtonBar.ShapeIcon(sna[1] " (" sna[2] ")")   ; a copy, ours to destroy
       If NOT icon
          Return
-      sz := this._Px(this.Count ? 20 : 26)
-      this._DrawIcon(Surf, icon, item.X + (item.W - sz) // 2, item.Y + (this.Count ? this._Px(3) : (item.H - sz) // 2), sz)
+      this._DrawIcon(Surf, icon, X, Y, sz)
       GDI.DestroyIcon(icon)
    }
+   /**
+    * Draw an action button's face in its cell (the hover highlight is drawn by Draw):
+    * a text glyph (the ⋯ More button) in the theme's value color, else the cell's
+    * picture at 18 px, centred (DrawnBar._DrawPicture: Name.png when present, else the
+    * icon file).
+    * @param {DIBSurface} Surf - the bar's surface (Draw)
+    * @param {Object} item - the Button cell {X, Y, W, H} with File (picture in the cursor
+    *   folder) or Glyph (text)
+    */
    Static _DrawButton(Surf, item) {
       sz := this._Px(18)
       If (item.HasOwnProp("Glyph")) {
