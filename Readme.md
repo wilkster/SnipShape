@@ -647,7 +647,8 @@ While hovering over a shape, you can also use the hotkeys listed below to perfor
 ### Selecting a shape
 
 Clicking, moving or resizing a shape in select mode also selects it. Its focus rectangle and handles then stay on when the
-mouse moves away, and the [shape bar](#shape-bar) shows its properties.
+mouse moves away, and the [shape bar](#shape-bar) shows its properties. The selected shape's focus rectangle has longer
+dashes than the one on a shape the mouse is only over.
 
 - You can still hover over any other shape to move or resize it without selecting it first. The focus rectangle goes to
   the shape under the mouse and returns to the selected shape afterwards; pressing the mouse on a shape selects that one.
