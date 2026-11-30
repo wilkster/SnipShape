@@ -363,6 +363,47 @@ Class ShapeGroup {
    }
 
    /**
+    * Align the shapes to one edge or center line of the group, one undo step. Uses each
+    * shape's own rectangle (padding left out), so the drawn edges line up. Callout tips
+    * move with their text.
+    * @param {String} how - Left, Center (centers on one vertical line), Right, Top,
+    *                       Middle (centers on one horizontal line), Bottom
+    */
+   Static Align(how, *) {
+      If (NOT this.Active OR this.List.Length < 2)
+         Return
+      ; Each shape's rectangle, and the line to align to
+      rects := [], x1 := y1 := 1e9, x2 := y2 := -1e9
+      For ShapeObj in this.List {
+         ShapeObj.GetPos(&X, &Y, &W, &H)
+         rects.Push({ X: X, Y: Y, W: W, H: H })
+         x1 := Min(x1, X), y1 := Min(y1, Y), x2 := Max(x2, X + W), y2 := Max(y2, Y + H)
+      }
+      tag := UnDo.NewTag("GroupAlign")
+      For idx, ShapeObj in this.List {
+         r := rects[idx]
+         Switch how {
+            Case "Left":   dX := x1 - r.X,                     dY := 0
+            Case "Center": dX := (x1 + x2) / 2 - (r.X + r.W / 2), dY := 0
+            Case "Right":  dX := x2 - (r.X + r.W),             dY := 0
+            Case "Top":    dX := 0, dY := y1 - r.Y
+            Case "Middle": dX := 0, dY := (y1 + y2) / 2 - (r.Y + r.H / 2)
+            Case "Bottom": dX := 0, dY := y2 - (r.Y + r.H)
+            Default:       Return
+         }
+         dX := Round(dX), dY := Round(dY)
+         If (dX = 0 AND dY = 0)
+            Continue
+         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+         If (ShapeObj.Source = "Text" AND ShapeObj.HasProp("Tip") AND IsObject(ShapeObj.Tip))
+            ShapeObj.Tip := { X: ShapeObj.Tip.X + dX, Y: ShapeObj.Tip.Y + dY }
+         ShapeObj.Move(r.X + dX, r.Y + dY)
+      }
+      this._resizePosted := false
+      this._Changed()
+   }
+
+   /**
     * Color every shape that has a color (not pictures or blur/pixelate), one undo step
     * @param {Integer} color - RGB
     */
@@ -435,8 +476,18 @@ Class ShapeGroup {
     */
    Static ShowMenu() {
       Static grpMenu := Menu()
+      Static alignMenu := 0
       If NOT this.Active
          Return
+      If NOT alignMenu {
+         alignMenu := Menu()
+         For item in [["Left", "AlignLeft.ico"], ["Center", "AlignCenterVertical.ico"], ["Right", "AlignRight.ico"]
+                    , ["Top", "AlignTop.ico"], ["Middle", "AlignCenterHorizontal.ico"], ["Bottom", "AlignBottom.ico"]] {
+            If (A_Index = 4)
+               alignMenu.Add()
+            alignMenu.AddEntry("Align " item[1], ObjBindMethod(this, "Align", item[1]), item[2])
+         }
+      }
       grpMenu.Delete()
       n := this.List.Length
       title := n " Shape" (n = 1 ? "" : "s")
@@ -453,6 +504,8 @@ Class ShapeGroup {
             grpMenu.AddEntry(item, (*) => ShapeMenus.PasteStyle(snip, list), "Paste.ico")
          }
       }
+      If (n >= 2)
+         grpMenu.AddEntry("Align " title, alignMenu, "AlignLeft.ico")
       grpMenu.Add()
       grpMenu.AddEntry("Delete " title " (Del)", (*) => this.Delete(), "Close.ico")
       ; Blocks here

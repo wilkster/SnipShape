@@ -740,11 +740,26 @@ aspect ratio.
 | 1-9 color keys             | Recolors the group                                                                           |
 | Del                        | Deletes the group                                                                            |
 | Ctrl-C                     | Copies the group, with the snip picture under it, to the clipboard                           |
-| RMB on the box             | Menu: copy (with the picture, or the shapes only on a transparent background), paste a copied style, delete |
+| RMB on the box             | Menu: copy (with the picture, or the shapes only on a transparent background), paste a copied style, align, delete |
 | Esc, or click outside the box | Clears the selection                                                                      |
 
 Each of these is a single undo step. Pictures and blur/pixelate shapes are moved, sized and deleted with the group but
 keep their own colors.
+
+With two or more shapes, the box's right-click menu has an **Align** submenu. It moves the shapes so their edges or
+centers line up with the group's outer edge or center line:
+
+| Align  | Lines up                                              |
+|--------|-------------------------------------------------------|
+| Left   | Left edges, with the leftmost shape                   |
+| Center | Centers, on the group's vertical center line          |
+| Right  | Right edges, with the rightmost shape                 |
+| Top    | Top edges, with the highest shape                     |
+| Middle | Centers, on the group's horizontal center line        |
+| Bottom | Bottom edges, with the lowest shape                   |
+
+Alignment uses each shape's own outline (not the space around it), callout tips move with their text, and it is one
+undo step.
 
 ## Tray Menu options
 
