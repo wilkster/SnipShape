@@ -713,6 +713,10 @@ Class Snips {
          lastFolder := IniReadValue("Snips", "Last Export Folder", "")
          FileName := lastFolder ? lastFolder . "\Image.png" : "Image.png"
          If (FileName := FileSelect("S", FileName, "Save Snip","Image (*.png; *.bmp; *.jpg;*.tif)")) {
+            ; No extension, or one GDI+ can't write (SaveBitmapToFile would skip it): add .png
+            SplitPath(FileName, , , &ext)
+            If !RegExMatch(ext, "^(?i:BMP|DIB|RLE|JPG|JPEG|JPE|JFIF|GIF|TIF|TIFF|PNG)$")
+               FileName .= ".png"
             pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
             If (dpi)
                GDIp.BitmapSetResolution(pBitmap, dpi)
