@@ -62,6 +62,11 @@ Class GuiSnip extends Gui {
       super.OnEvent("DropFiles", Snips.DropFiles.Bind(Snips))
       super.OnMessage(0x0216, this.WM_SIZEEMOVE_GUI.Bind(this))
       super.OnMessage(0x0231, this.WM_SIZEEMOVE_GUI.Bind(this))
+      super.OnMessage(0x0232, this.WM_SIZEEMOVE_GUI.Bind(this))
+      ; Caption drag above the monitor top: put back what Windows corrects (see WM_SIZEEMOVE_GUI)
+      this._dragging := false
+      this._wantPos  := 0
+      super.OnMessage(0x0046, this.WM_WINDOWPOSCHANGING_GUI.Bind(this))
       super.OnMessage(0x006, this.WM_ACTIVATE_GUI.Bind(this))
    }
    /**
@@ -841,26 +846,48 @@ Class GuiSnip extends Gui {
       Return { Area: { X: X, Y: Y, W: W, H: H } }
    }
    /**
-    * Callback when the user drags the snip, move the button bar along with it
+    * Callback when the user drags the snip (Windows' caption-drag move loop), move the
+    * button bar along with it.
+    * When the drag ends, Windows moves a caption-dragged window whose top is above the
+    * monitor back down to the top (seen: y -400 -> 0). The drag itself isn't limited, so
+    * the last WM_MOVING position is kept and WM_WINDOWPOSCHANGING_GUI puts it back.
     * @returns 1
     */
    WM_SIZEEMOVE_GUI(snipObj, wParam, lParam, msg) {
       Switch msg {
          Case 0x231: ; start dragging Snip
             ; snipObj.PostAction(UnDo.MOVE_SNIP) ; may not be a good idea
+            this._dragging := true
+            this._wantPos  := 0
          Case 0x216: ; dragging
             ; lParam is pointer to a rect structure of new position
             ; better than WinGetPos while dragging
-            X := NumGet(lParam,0,"Int")
-            Y := NumGet(lParam,4,"Int")
+            X := NumGet(lParam, 0, "Int"), Y := NumGet(lParam, 4, "Int")
+            If (this._dragging)
+               this._wantPos := { X: X, Y: Y }
             ButtonBar.Show(snipObj.hWnd, , X, Y)
          Case 0x232: ; done dragging
-
+            this._dragging := false
+            ; keep the position a little longer: the push-back comes as the loop ends
+            SetTimer(() => this._wantPos := 0, -300)
          Default:
 
       }
       return 1
-   }      
+   }
+   /**
+    * WM_WINDOWPOSCHANGING: while a caption drag is running (or just ended), keep the
+    * snip where it was dragged if Windows moves it somewhere else, i.e. back below the
+    * monitor's top (see WM_SIZEEMOVE_GUI). WINDOWPOS (64 bit): x at 16, y at 20, flags at 32.
+    */
+   WM_WINDOWPOSCHANGING_GUI(snipObj, wParam, lParam, msg) {
+      If NOT (want := this._wantPos)
+         Return
+      If (NumGet(lParam, 32, "UInt") & 0x2)   ; SWP_NOMOVE
+         Return
+      If (NumGet(lParam, 16, "Int") != want.X OR NumGet(lParam, 20, "Int") != want.Y)
+         NumPut("Int", want.X, "Int", want.Y, lParam, 16)
+   }
    /**
     * WM_ACTIVATE message handler — updates the snip border color and draw mode
     * when a snip window gains or loses focus, and shows or hides the button bar accordingly

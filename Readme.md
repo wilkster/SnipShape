@@ -205,6 +205,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-D                   | Clone the current snip and shapes if on the snip background; if focus is on a shape, duplicate the shape                 |
 | Shift-Del                | Remove all the shapes on a snip                                                                                          |
 | Ctrl-A                   | Select all the shapes on the snip as a group, see [Selecting a group of shapes](#selecting-a-group-of-shapes)            |
+| Drag                     | Move the snip (select mode, on the snip background). It can go partly above the top of the screen, e.g. to see the lower part of a tall snip |
 | Shift-Drag               | Select the shapes inside the dragged rectangle as a group (Ctrl+Shift-Drag in a drawing mode)                            |
 | Shift-Click on a shape   | Add the shape to the group, or take it out if it is already in                                                           |
 | Ctrl-Drag                | Drag a copy of the snip and shapes into another app (Explorer, Word, a browser upload box...), see [Dragging a snip into another app](#dragging-a-snip-into-another-app) |
