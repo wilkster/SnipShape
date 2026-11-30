@@ -454,6 +454,7 @@ Class ShapeBar extends DrawnBar {
       knob   := this._KnobX(item, start)
       grab   := (y < T.Y - T.R * 1.5 OR Abs(x - knob) <= T.R * 1.3) ? x - knob : 0
       snip   := this.SnipObj
+      isGroup := this.Group AND NOT this.Single
       last   := start
       posted := 0
       this.Dragging := true
@@ -489,7 +490,7 @@ Class ShapeBar extends DrawnBar {
          this.Dragging := false
       }
       If (posted)
-         this._Finish()
+         this._Finish(snip, isGroup)
    }
    ; Esc while dragging a slider (hotkey, so it doesn't clear the group or leave draw mode)
    Static CancelDrag() {
@@ -715,7 +716,7 @@ Class ShapeBar extends DrawnBar {
             this.Single.PostAction(UnDo.SHAPE_COLOR)
             this.Single.Color := clr
             this.Single.Refresh()
-            this._Finish()
+            this._Finish(snip, false)
          }
       } Else If (this.Group) {
          ShapeGroup.SetColor(clr)
@@ -729,7 +730,7 @@ Class ShapeBar extends DrawnBar {
          ShapeObj.PostAction(UnDo.SHAPE_COLOR)
          ShapeObj.Color := clr
          ShapeObj.Refresh()
-         this._Finish()
+         this._Finish(snip, false)
       }
       this.Redraw()
       If (snip)
@@ -890,13 +891,22 @@ Class ShapeBar extends DrawnBar {
       ShapeGroup._resizePosted := false
       Return list.Length
    }
-   ; Shapes were changed: mark the snip, auto clipboard
-   Static _Finish() {
-      If (this.Group AND NOT this.Single) {
+   /**
+    * Shapes were changed: mark the snip, auto clipboard.
+    * @param {GuiSnip} [snip] - the snip they are on; a caller that ran a loop passes the one
+    *        it started with: a timer (ShapeSelect.Sync) can Hide() the bar meanwhile, which
+    *        sets SnipObj to 0
+    * @param {Integer} [isGroup] - the bar showed a group (not one selected shape) then
+    */
+   Static _Finish(snip?, isGroup?) {
+      isGroup := isGroup ?? (this.Group AND NOT this.Single)
+      snip    := snip ?? this.SnipObj
+      If NOT IsObject(snip)
+         Return
+      If (isGroup AND ShapeGroup.Active AND ShapeGroup.SnipObj = snip) {
          ShapeGroup._Changed()
          Return
       }
-      snip := this.SnipObj
       snip.Dirty++
       If (Snips.UpdateClipboard) {
          snip.Snip2Clipboard(Snips.borderWithCopy)
@@ -1078,8 +1088,8 @@ Class ShapeBar extends DrawnBar {
       X  := item.X + (item.W - sz) // 2
       Y  := item.Y + (this.Count ? this._Px(3) : (item.H - sz) // 2)
       ; Types without a drawing tool (pictures) have a picture of their own
-      If (file := Shapes.ShapeImage(this.Shape)) {
-         this._DrawPicture(Surf, file, X, Y, sz)
+      If (fileName := Shapes.ShapeImage(this.Shape)) {
+         this._DrawPicture(Surf, fileName, X, Y, sz)
          Return
       }
       If NOT Shapes.ShapeName.Has(this.Shape)
