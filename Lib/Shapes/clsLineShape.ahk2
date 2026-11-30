@@ -76,9 +76,7 @@ Class LineShape extends commonShape {
             ; ("Square", the default) or rounded ("Round", as the old plain arrow).
             ; The outline is the widened pen path, so it follows the caps.
             start := (this.shape = Shapes.SHAPE_ODARROW) ? "Arrow" : (this.ArrowStart ?? "Square")
-            GDIp.CustomArrowCap(this.pPrime, 5, 4, 1, 1, start = "Arrow")
-            If (start = "Round")
-               GDIp.SetPenStartCap(this.pPrime, 2)
+            this.SetArrowCaps(this.pPrime, start)
             ; GDIp.CustomArrowCap(this.pOutline, 5, 4, 1, 1, this.shape = Shapes.SHAPE_ODARROW) ; This isn't necessary since we are drawing along a path
 
          Case Shapes.SHAPE_BRACKET:
@@ -124,7 +122,9 @@ Class LineShape extends commonShape {
     * @param {Any} value
     */
    SetStyle(prop, value) {
-      If ((prop = "ConnectStart" OR prop = "ConnectEnd") AND value = "Arrow" AND this.%prop% != "Arrow") {
+      ; (also an Arrow's start: a second head or a circle)
+      If ((((prop = "ConnectStart" OR prop = "ConnectEnd") AND value = "Arrow")
+          OR (prop = "ArrowStart" AND (value = "Arrow" OR value = "Circle"))) AND this.%prop% != value) {
          g := Ceil(this.shapeThickness * 3) + 2
          P := this.sPad
          this.sPad := { L: P.L + g, T: P.T + g, R: P.R + g, B: P.B + g }

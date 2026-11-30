@@ -45,6 +45,7 @@ Class FreeHandShape extends commonShape {
             this.smoothFactor       := Shapes.ArrowSmoothFactor
             this.outlineColor       := Shapes.outlineColor
             this.outlineThickFactor := Shapes.outlineThickFactor
+            this.ArrowStart         := Shapes.ArrowStart   ; shared with the Arrow
          Case Shapes.SHAPE_HILITER:
             this.shapeThickness := Shapes.highLightThickness * this.DPIFactor * this.Factor
             this.shapeOpacity   := Shapes.highlightOpacity
@@ -101,8 +102,8 @@ Class FreeHandShape extends commonShape {
                      this.createImageBrush()
             }
          Case Shapes.SHAPE_ARCARROW:
-            GDIp.CustomArrowCap(this.pPrime, 5, 4, 1, 1)
-            GDIp.SetPenStartCap(this.pPrime, 3) ; triangle
+            ; Start end as the Arrow's (commonShape.SetArrowCaps)
+            this.SetArrowCaps(this.pPrime, this.ArrowStart ?? "Square")
             this.pOutline := this.OutlinePen(3) ; Grey thickness/color of the outer border, 0 = none
             this.OkToClose := false
          Case Shapes.SHAPE_PEN, Shapes.SHAPE_WIDEPEN:
@@ -205,6 +206,22 @@ Class FreeHandShape extends commonShape {
             super.SetColor(newColor)
          }
       }
+   }
+
+   /**
+    * Set a style property (shape bar). A second arrowhead or a circle at the start is
+    * wider than the line: make room for it first, RefillFace only measures the padding it
+    * needs for the next redraw.
+    * @param {String} prop
+    * @param {Any} value
+    */
+   SetStyle(prop, value) {
+      If (prop = "ArrowStart" AND (value = "Arrow" OR value = "Circle") AND this.%prop% != value) {
+         g := Ceil(this.shapeThickness * 3) + 2
+         P := this.sPad
+         this.sPad := { L: P.L + g, T: P.T + g, R: P.R + g, B: P.B + g }
+      }
+      super.SetStyle(prop, value)
    }
 
    /**

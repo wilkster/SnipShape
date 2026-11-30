@@ -355,7 +355,7 @@ Some defaults are shared by several kinds of shape:
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (on light backgrounds only: a highlight over a dark background is always full strength) |
 | Outline opacity and width  | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline) |
-| Start                      | Arrow only: the start end is a second arrowhead, square (flat) or round              |
+| Start                      | Arrow and arc arrow: the start end is a second arrowhead, square (flat), round, a circle or pointed |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Blur amount                | Blur, Gaussian Blur and Smudge                                                       |
 | Roundness                  | Rectangles only                                                                      |
@@ -413,7 +413,10 @@ While drawing, the cursor changes to the selected shape and the snip border indi
 | J     | Creates a freehand outlined arc arrow (with slow bends) |
 
 The Arrow's **Start** on the shape bar sets the end it is drawn from: **Arrow** (a second arrowhead, a double arrow),
-**Square** (flat, the default) or **Round**. The arrowhead end has no choice. The outline follows the ends.
+**Square** (flat, the default), **Round**, **Circle** (a dot wider than the line, to mark where the arrow comes from)
+or **Pointed** (a short tip). The arrowhead end has no choice. The outline follows the ends. The arc arrow (J) has the
+same **Start**, and shares its default with the Arrow. Arc arrows in older saved snips open with a Pointed start, the
+look they had.
 
 The plain (never outlined) arrow that V used to draw and the double arrow that / drew are gone: use Arrow with an
 outline width of 0, or Start set to Arrow. Double arrows in saved snips open as Arrows with an arrow start (so Start
