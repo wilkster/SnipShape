@@ -356,6 +356,7 @@ Some defaults are shared by several kinds of shape:
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (on light backgrounds only: a highlight over a dark background is always full strength) |
 | Outline opacity and width  | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline) |
 | Start                      | Arrow only: the start end is a second arrowhead, square (flat) or round              |
+| Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Blur amount                | Blur, Gaussian Blur and Smudge                                                       |
 | Roundness                  | Rectangles only                                                                      |
 | Font, size, style, alignment | Text, Fill Text and Arrow Text. Outline Text and Tags have their own               |
@@ -431,6 +432,9 @@ can be changed); plain arrows still open and can be edited.
 There is one rectangle. Its **Roundness** (0 to 10) sets the corners: 0 is square, 2 is the look of the old rounded
 rectangle, 10 gives fully round ends. The separate rounded rectangle (D) is gone. Square rectangles in saved snips open
 as rectangles with Roundness 0, and rounded ones with Roundness 2.
+
+A connector's **Start** and **End** on the shape bar set each of its ends to an **Arrow** (the same head as the arrow's)
+or a **Circle** (the default). Connectors in older saved snips open with circles at both ends.
 
 ## Freehand drawing
 

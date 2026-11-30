@@ -38,6 +38,8 @@ Class LineShape extends commonShape {
                this.ArrowStart := Shapes.ArrowStart
          Case Shapes.SHAPE_LINE, Shapes.SHAPE_BRACKET, Shapes.SHAPE_CONNECT:
             this.shapeThickness := Shapes.rawLineThickness * this.Factor * this.DPIFactor
+            If (this.Shape = Shapes.SHAPE_CONNECT)
+               this.ConnectStart := Shapes.ConnectStart, this.ConnectEnd := Shapes.ConnectEnd
          Default:
       }
    }
@@ -90,7 +92,13 @@ Class LineShape extends commonShape {
          Case Shapes.SHAPE_CONNECT:
             GDIp.SetPenLineJoin(this.pPrime, 2)  ;1=bevel, 2=rounded
             GDIp.SetPenAlignment(this.pPrime, 0) ; doesn't matter
-            GDIp.SetPenLineCaps(this.pPrime, 0x12, 0x12) ; triangles
+            ; Ends: circles (round anchors), or an arrow head the same as the arrow's.
+            ; A custom cap replaces the round anchor at its end.
+            GDIp.SetPenLineCaps(this.pPrime, 0x12, 0x12)
+            atStart := (this.ConnectStart ?? "Circle") = "Arrow"
+            atEnd   := (this.ConnectEnd ?? "Circle") = "Arrow"
+            If (atStart OR atEnd)
+               GDIp.CustomArrowCap(this.pPrime, 5, 4, 1, 1, atStart, atEnd)
             ; Fraction of the way along the run where the middle segment sits.
             ; Startup runs on every redraw, so keep a value the user has dragged.
             If (NOT this.HasOwnProp("MidPos") OR this.MidPos = "")
@@ -107,6 +115,21 @@ Class LineShape extends commonShape {
       If (this.HasProp("fBrush")) { ; highlight/redact brush
           GDIp.SetBrushColor(this.fBrush, this.shapeOpacity << 24 | newColor)
       }
+   }
+
+   /**
+    * Set a style property (shape bar). An arrow head on a connector end is wider than
+    * the circle: make room for it first, since Refresh only trims padding it doesn't need.
+    * @param {String} prop
+    * @param {Any} value
+    */
+   SetStyle(prop, value) {
+      If ((prop = "ConnectStart" OR prop = "ConnectEnd") AND value = "Arrow" AND this.%prop% != "Arrow") {
+         g := Ceil(this.shapeThickness * 3) + 2
+         P := this.sPad
+         this.sPad := { L: P.L + g, T: P.T + g, R: P.R + g, B: P.B + g }
+      }
+      super.SetStyle(prop, value)
    }
 
    /**
@@ -209,9 +232,17 @@ Class LineShape extends commonShape {
                 Y50 := Y1 + (Y2 - Y1) * this.MidPos
                 pArray := [[X1, Y1], [X1, Y50], [X2, Y50], [X2, Y2]]
             }
+            ; Drop repeated points (middle segment dragged to an end): an end segment of
+            ; length 0 has no direction for an arrow head to point along
+            pts := [pArray[1]]
+            For pt in pArray
+               If (Abs(pt[1] - pts[pts.Length][1]) >= 0.5 OR Abs(pt[2] - pts[pts.Length][2]) >= 0.5)
+                  pts.Push(pt)
+            If (pts.Length < 2)
+               pts.Push(pArray[4])
             oPath := GDIp.Path(G)
-            oPath.AddPathArray(pArray, 0)
-            oPath.DrawPath(this.pPrime) 
+            oPath.AddPathArray(pts, 0)
+            oPath.DrawPath(this.pPrime)
             oPath := ""
 
          Case Shapes.SHAPE_BRACKET:
