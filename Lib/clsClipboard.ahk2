@@ -458,6 +458,13 @@ Class Clipboard {
       GDIp.DisposeImage(pBitmap)
       Return hBitmap
    }
+   /**
+    * Convert a clipboard handle to a 32 bit DIB Section
+    * @param hGlobal Handle to clipboard data
+    * @param W Width
+    * @param H Height
+    * @returns {Integer | Float | String} 
+    */
    Static ConvertClipboardDIBToDIBSection(hGlobal, &W, &H) {
       Static BI_RGB := 0
       Static BI_BITFIELDS := 3
@@ -550,6 +557,38 @@ Class Clipboard {
             Return 0
          }
          SizeImage := SrcBytes
+      }
+
+      ;------------------------------------
+      ; Not 32 bits (e.g. 24 bit DIBs, some apps put only those on the clipboard):
+      ; snip pictures are 32bpp ARGB, and a 24 bit section has no alpha to normalize,
+      ; so it showed fully transparent. Let GDI convert it (palette, bit fields and
+      ; row order included) into a 32bpp section and make that opaque.
+      ;------------------------------------
+      If (BitCount != 32) {
+         hDIB := 0
+         If (SrcBytes >= DestBytes) {
+            hdc  := GDI.CreateCompatibleDC(0)
+            hDIB := GDI.CreateDIBSection(Width, Height, hdc, 32, &ppvBits := 0)
+            If (hDIB) {
+               obm := GDI.SelectObject(hdc, hDIB)
+               ; pHeader is a packed DIB: header, masks and palette as a BITMAPINFO
+               lines := GDI.StretchDIBits(hdc, 0, 0, Width, Height, 0, 0, Width, Height, pBits, pHeader, 0, 0xCC0020) ; SRCCOPY
+               GDI.SelectObject(hdc, obm)
+               If (lines > 0) {
+                  BitMap.SetAlphaChannel(hDIB, 0xFF)
+               } Else {
+                  GDI.DeleteObject(hDIB)
+                  hDIB := 0
+               }
+            }
+            GDI.DeleteDC(hdc)
+         } Else
+            warning("Clipboard: DIB data truncated, need " DestBytes " bytes, have " SrcBytes)
+         this.GlobalUnlock(hGlobal)
+         If (hDIB)
+            W := Width, H := Height
+         Return hDIB
       }
 
       ;------------------------------------
