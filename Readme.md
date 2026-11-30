@@ -4,7 +4,7 @@
 **AutoHotkey 2.1**. It provides an alternative to the Windows Snipping Tool while
 using far fewer system resources (~3MB working set when idle).
 
-The tool captures a screen region and immediately displays it as an **overlay
+The tool captures a screen region, and immediately displays it as an **overlay
 GUI positioned directly over the captured area**. This overlay can be edited in
 place using annotation and shape tools, allowing you to quickly highlight or
 mark up the captured content without opening additional windows.
@@ -15,7 +15,9 @@ clicking on it first.
 
 It has full Undo/Redo, and saves PNG files with sidecar data to allow round-trip
 editing, while still preserving the normal PNG screenshot/annotation data for use
-in other applications.
+in other applications. Snips can also be exported at various sizes for pure
+bitmap files (png, bmp, jpg, tif). Snips can be dragged into other apps for
+immediate embedding.
 
 SnipShape was originally based on the AutoHotkey **Snipper** concept of keeping
 the editing surface directly on the screen rather than moving the image to a
@@ -37,6 +39,7 @@ mark up the snip.
     - [Hotkeys on Snip Surface](#hotkeys-on-snip-surface)
       - [Copying and saving](#copying-and-saving)
       - [Dragging a snip into another app](#dragging-a-snip-into-another-app)
+      - [Snip Right Mouse Button menu](#snip-right-mouse-button-menu)
   - [Toolbar - F1 to toggle while snip active, Sample ShapeBars shown on right](#toolbar---f1-to-toggle-while-snip-active-sample-shapebars-shown-on-right)
     - [Show or hide the toolbar](#show-or-hide-the-toolbar)
     - [Use toolbar buttons](#use-toolbar-buttons)
@@ -130,8 +133,8 @@ Additional tray icon options are shown in [Tray Menu Options](#tray-menu-options
 ## Snipping Overview
 
 ### Snip Annotation Examples
-![alt text](Snips/Example1.png)
 
+<img src="Snips/Example1.png" alt="Example with various shapes" width="900">
 ![image](https://github.com/user-attachments/assets/fd92e254-630b-4a71-8e19-38bf83763307)
 
 ![image](https://github.com/user-attachments/assets/5735443f-1795-4545-ac45-db7e03526897)
@@ -170,7 +173,8 @@ Current key assignments for screen selection (can be modified in the `SnipShape.
 | **Global HotKey** | **Action**                                                                                                                                                                                       |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Shift-PrtScn      | To capture the current window to the clipboard (Windows 11 rounded corners are transparent)                                                                                                      |
-| Alt-PrtScn        | To create a snip of the current window (Windows 11 rounded corners are kept and the snip border follows them)                                                                                    |
+| Alt-PrtScn        | To create a snip of the active window (Windows 11 rounded corners are kept and the snip border follows them)                                                                                     |
+| Ctrl-Alt-PrtScn   | To create a snip of the window under mouse cursor (Windows 11 rounded corners are kept and the snip border follows them)                                                                         |
 | Ctrl-PrtScn       | To create a snip of the current monitor screen                                                                                                                                                   |
 | Shift-Win-e       | To create a snip of the current clipboard: its image, or if there is none, each image file copied to the clipboard (e.g. Ctrl-C on picture files in Explorer)                                    |
 | Shift-Win-c       | To copy the selection to the clipboard and create a snip of it: an image, or the selected image files (e.g. in Explorer). The original clipboard is restored unless Auto Update Clipboard is on. |
@@ -252,18 +256,22 @@ itself stays where it is; only the cursor moves, with a small picture of the sni
 - Apps running as administrator won't accept drops from SnipShape unless it runs as administrator too (a Windows rule).
 - Ctrl-click on a shape still duplicates the shape, and Ctrl+Shift-drag still selects a group in a drawing mode.
 
+#### Snip Right Mouse Button menu
+
+<img src="Snips/Snipmenu.png" alt="Snip Right Mouse Button Menu" width="300">
+
 ## Toolbar - F1 to toggle while snip active, Sample ShapeBars shown on right
 
 <table>
   <tr>
-    <td rowspan="6" valign="top"><img src="Snips/toolbar.png" alt="Toolbar" width="33" height="400"></td>
-    <td><img src="Snips/ArrowBar.png" alt="Shape bar for arrows" width="778" height="46"></td>
+    <td rowspan="6" valign="top"><img src="Snips/toolbar.png" alt="Toolbar" height="430"></td>
+    <td><img src="Snips/ArrowBar.png" alt="Shape bar for arrows" height="46"></td>
   </tr>
-  <tr><td><img src="Snips/BodyBar.png" alt="Shape bar for rectangles and ellipses" width="544" height="86"></td></tr>
-  <tr><td><img src="Snips/PenBar.png" alt="Shape bar for pens" width="434" height="46"></td></tr>
-  <tr><td><img src="Snips/TextBar.png" alt="Shape bar for text" width="766" height="86"></td></tr>
-  <tr><td><img src="Snips/BlurBar.png" alt="Shape bar for blur" width="284" height="46"></td></tr>
-  <tr><td><img src="Snips/PictureBar.png" alt="Shape bar for pictures" width="266" height="46"></td></tr>
+  <tr><td><img src="Snips/BodyBar.png" alt="Shape bar for rectangles and ellipses" height="86"></td></tr>
+  <tr><td><img src="Snips/PenBar.png" alt="Shape bar for pens"  height="46"></td></tr>
+  <tr><td><img src="Snips/TextBar.png" alt="Shape bar for text"  height="86"></td></tr>
+  <tr><td><img src="Snips/BlurBar.png" alt="Shape bar for blur"  height="46"></td></tr>
+  <tr><td><img src="Snips/PictureBar.png" alt="Shape bar for pictures" height="46"></td></tr>
 </table>
 
 A toolbar can appear to the left of each active snip to provide quick access to common actions and annotation tools.
