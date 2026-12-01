@@ -706,6 +706,123 @@ Complementary(rgb, satFactor := 0.3) {
    Return a | r << 16 | g << 8 | b
 }
 /**
+ * Color themes: OKLCH, Oklab (B. Ottosson) in polar form. L lightness 0..1, C chroma (0 to
+ * about 0.37), H hue in degrees. Equal steps look equal, so colors of the same L and C at
+ * different hues have the same visual weight (in HSV a yellow and a blue of the same S and V
+ * look far apart in brightness). Used to fill a row of the color popup with colors that go
+ * with one (ColorWheel: Set Theme).
+ */
+Class ColorTheme {
+   ; Schemes for Colors(), in menu order (ColorWheel's Set Theme menu)
+   Static Schemes := ["Analogous + Accent", "Triadic + Tints", "Split Complementary + Tints", "Monochrome", "Hexadic"]
+   /**
+    * sRGB to OKLCH
+    * @param {Integer} rgb - 0xRRGGBB
+    * @param {VarRef} L - lightness 0..1
+    * @param {VarRef} C - chroma (0 for greys)
+    * @param {VarRef} H - hue in degrees 0..360 (0 for greys)
+    */
+   Static ToOklch(rgb, &L, &C, &H) {
+      r  := this._SrgbToLinear((rgb >> 16 & 0xFF) / 255)
+      g  := this._SrgbToLinear((rgb >> 8 & 0xFF) / 255)
+      b  := this._SrgbToLinear((rgb & 0xFF) / 255)
+      lc := (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+      mc := (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+      sc := (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+      L  := 0.2104542553 * lc + 0.7936177850 * mc - 0.0040720468 * sc
+      oa := 1.9779984951 * lc - 2.4285922050 * mc + 0.4505937099 * sc
+      ob := 0.0259040371 * lc + 0.7827717662 * mc - 0.8086757660 * sc
+      C  := Sqrt(oa * oa + ob * ob)
+      H  := (C < 0.000001) ? 0 : this._Atan2Deg(ob, oa)
+   }
+   /**
+    * OKLCH to sRGB. A color the screen can't show (too much chroma for that lightness and
+    * hue) gets the most chroma that fits, keeping its lightness and hue.
+    * @returns {Integer} 0xRRGGBB
+    */
+   Static FromOklch(L, C, H) {
+      L := Constrain(0, 1, L), C := Max(0, C)
+      If this._Fits(L, C, H, &rgb)
+         Return rgb
+      lo := 0, hi := C
+      Loop 20 {
+         mid := (lo + hi) / 2
+         If this._Fits(L, mid, H, &rgb)
+            lo := mid
+         Else
+            hi := mid
+      }
+      this._Fits(L, lo, H, &rgb)
+      Return rgb
+   }
+   /**
+    * Five colors that go with one. Built in OKLCH from the color's lightness, chroma and hue,
+    * so they have the same visual weight; "Tints" are a lighter step (darker if the color is
+    * already light). A grey has no hue, so every scheme gives lightness steps for it.
+    * @param {Integer} rgb - 0xRRGGBB, the color kept
+    * @param {String} scheme - one of Schemes
+    * @returns {Array} 5 colors, 0xRRGGBB
+    */
+   Static Colors(rgb, scheme) {
+      this.ToOklch(rgb, &L, &C, &H)
+      t := (L > 0.7) ? L - 0.18 : L + 0.18   ; the tint's lightness
+      If (C < 0.03 OR scheme = "Monochrome") {
+         ; Six even lightness steps; the one nearest the color is the color itself
+         steps := [], near := 1
+         Loop 6
+            steps.Push(0.30 + (A_Index - 1) * 0.124)
+         For i, s in steps
+            near := (Abs(s - L) < Abs(steps[near] - L)) ? i : near
+         steps.RemoveAt(near)
+         list := []
+         For s in steps
+            list.Push([s, C, H])
+      } Else {
+         Switch scheme {
+            Case "Triadic + Tints":
+               list := [[L, C, H + 120], [L, C, H + 240], [t, C, H], [t, C, H + 120], [t, C, H + 240]]
+            Case "Split Complementary + Tints":
+               list := [[L, C, H + 150], [L, C, H + 210], [t, C, H], [t, C, H + 150], [t, C, H + 210]]
+            Case "Hexadic":
+               list := [[L, C, H + 60], [L, C, H + 120], [L, C, H + 180], [L, C, H + 240], [L, C, H + 300]]
+            Default:   ; "Analogous + Accent"
+               list := [[L, C, H - 60], [L, C, H - 30], [L, C, H + 30], [L, C, H + 60], [L, C, H + 180]]
+         }
+      }
+      out := []
+      For lch in list
+         out.Push(this.FromOklch(lch[1], lch[2], Mod(lch[3] + 360, 360)))
+      Return out
+   }
+   ; True if the OKLCH color is inside sRGB; rgb gets it (clamped)
+   Static _Fits(L, C, H, &rgb) {
+      rad := H * 0.017453292519943295
+      oa  := C * Cos(rad), ob := C * Sin(rad)
+      lc  := L + 0.3963377774 * oa + 0.2158037573 * ob
+      mc  := L - 0.1055613458 * oa - 0.0638541728 * ob
+      sc  := L - 0.0894841775 * oa - 1.2914855480 * ob
+      lc  := lc * lc * lc, mc := mc * mc * mc, sc := sc * sc * sc
+      r   :=  4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc
+      g   := -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
+      b   := -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc
+      e   := 0.0005
+      rgb := this._LinearToByte(r) << 16 | this._LinearToByte(g) << 8 | this._LinearToByte(b)
+      Return (r >= -e AND r <= 1 + e AND g >= -e AND g <= 1 + e AND b >= -e AND b <= 1 + e)
+   }
+   Static _SrgbToLinear(x) => (x <= 0.04045) ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+   Static _LinearToByte(x) {
+      x := Constrain(0, 1, x)
+      Return Round(255 * ((x <= 0.0031308) ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055))
+   }
+   ; Angle of (x, y) in degrees, 0..360
+   Static _Atan2Deg(y, x) {
+      a := (x = 0) ? ((y >= 0) ? 90 : -90) : ATan(y / x) * 57.29577951308232
+      If (x < 0)
+         a += 180
+      Return Mod(a + 360, 360)
+   }
+}
+/**
  * Return HSL object from an RGB input
  * @param rgb RGB Input value
  * @returns {Object} Containing H/S/L properties 

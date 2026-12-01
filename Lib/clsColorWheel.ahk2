@@ -15,6 +15,8 @@
  *     pastes #RRGGBB / 0xRRGGBB / RRGGBB. A drawn field: a layered window can't show an
  *     Edit control, so the keys are hotkeys while the wheel is the active window.
  *   - OK or Enter: take the color; Cancel, Esc or clicking elsewhere: cancel
+ *   - Set Theme (only with Pick(..., theme := true), the color popup's rows): a menu of
+ *     schemes; picking one takes the color and leaves the scheme in ColorWheel.ThemeScheme
  *   - the background drags the window
  * The color is kept as H, S, V, so the hue stays when brightness goes to 0, and other
  * points on the wheel (a tetradic scheme...) can be added later from the same values.
@@ -27,6 +29,11 @@
 Class ColorWheel extends DrawnBar {
    Static gui       := 0
    Static hWnd      := 0
+   ; Set Theme (Pick with theme): a scheme from this menu fills the rest of a color popup
+   ; row with colors that go with the one picked (ColorTheme in libMisc: its Schemes)
+   Static ThemeScheme  := ""      ; scheme chosen with Set Theme in the last Pick, else ""
+   Static _theme       := false   ; this Pick shows Set Theme
+   Static _menuOpen    := false   ; the scheme menu has the focus: don't cancel
    Static Scale     := activeDPIFactor()
    Static H         := 0       ; hue 0..360
    Static S         := 0       ; saturation 0..1
@@ -49,10 +56,13 @@ Class ColorWheel extends DrawnBar {
     * @param {Integer} [owner] - window to own it (stays above it)
     * @returns {Integer} RGB picked, -1 if cancelled (or already open)
     */
-   Static Pick(color, X?, Y?, owner := 0) {
+   Static Pick(color, X?, Y?, owner := 0, theme := false) {
       If (this.IsShown)
          Return -1
+      ; Set Theme button (the color popup's rows): its scheme is in ThemeScheme afterwards
+      this._theme := theme, this.ThemeScheme := ""
       this._Build()
+      this._Layout()   ; with or without the Set Theme button
       color := (color >= 0) ? color & 0xFFFFFF : 0x808080
       this.Old := color
       this.RgbToHsv(color, &h, &s, &v)
@@ -139,6 +149,9 @@ Class ColorWheel extends DrawnBar {
          { Kind: "OK",     X: okX,           Y: y2, W: bw,   H: rowH, Text: "OK" },
          { Kind: "Hex",    X: this.HexBox.X, Y: y1, W: this.HexBox.W, H: rowH, Tip: "Type a hex color (Enter ends, Esc undoes, Ctrl+V pastes)" }
       ]
+      If (this._theme)
+         this.Items.Push({ Kind: "Theme", X: m, Y: y2, W: bw, H: rowH, Text: "Set Theme",
+            Tip: "Take this color and fill the rest of its row with colors that go with it" })
       this.BarH := y2 + rowH + m
    }
    Static _Hide() {
@@ -157,7 +170,7 @@ Class ColorWheel extends DrawnBar {
    }
    ; Losing the focus cancels
    Static _WM_ACTIVATE(GuiObj, wParam, *) {
-      If ((wParam & 0xFFFF) = 0 AND NOT this._done)
+      If ((wParam & 0xFFFF) = 0 AND NOT this._done AND NOT this._menuOpen)
          this._Finish(-1)
    }
 
@@ -300,10 +313,43 @@ Class ColorWheel extends DrawnBar {
       Switch kind {
          Case "OK":     this._Finish(this.Color)
          Case "Cancel": this._Finish(-1)
+         Case "Theme":  this._ThemeMenu()
          Case "Old":
             this._SetRGB(this.Old)
             this.Redraw()
       }
+   }
+   /**
+    * Set Theme: a menu of the schemes under the button. Picking one takes the color (as
+    * OK) and leaves the scheme in ThemeScheme. The menu takes the focus, which would
+    * otherwise cancel the wheel; dismissed, the wheel is active again.
+    */
+   Static _ThemeMenu() {
+      For it in this.Items
+         If (it.Kind = "Theme")
+            item := it
+      M := Menu()
+      For name in ColorTheme.Schemes
+         M.Add(name, this._ThemePicked.Bind(this, name))
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      this._menuOpen := true
+      cm := CoordMode("Menu", "Screen")
+      Try
+         M.Show(wX + item.X, wY + item.Y + item.H)   ; blocks here
+      Finally
+         CoordMode("Menu", cm)
+      this._menuOpen := false
+      ; No scheme picked (the item's thread may still be on its way): back to the wheel
+      SetTimer(this._BackToWheel.Bind(this), -100)
+   }
+   Static _BackToWheel() {
+      If (NOT this._done AND this.hWnd)
+         WinActivate(this.hWnd)
+   }
+   Static _ThemePicked(name, *) {
+      this._menuOpen := false
+      this.ThemeScheme := name
+      this._Finish(this.Color)
    }
    ; Set the color from RGB
    Static _SetRGB(rgb) {
@@ -474,7 +520,7 @@ Class ColorWheel extends DrawnBar {
       GDIp.CreateRectF(&rc, hb.X, hb.Y, hb.W, hb.H)
       GDIpText.DrawString(G, this._editing ? "#" this._edit "|" : Format("#{:06X}", cur), fHex, fmtC, bValue, &rc)
       For idx, item in this.Items {
-         If (item.Kind != "OK" AND item.Kind != "Cancel")
+         If (item.Kind != "OK" AND item.Kind != "Cancel" AND item.Kind != "Theme")
             Continue
          hot := (idx = this._hover OR idx = this._pressed)
          If (item.Kind = "OK")

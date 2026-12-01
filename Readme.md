@@ -587,6 +587,12 @@ shape, or the selected group (see [Colors](#colors)).
   color, see below).
 - Right-click a color to change it with the color wheel, or Ctrl+right-click to pick the new color from the screen.
   The 34 colors are kept in the settings file (`[User Shape Color]`).
+- **Themes**: for a color in the first five rows the color wheel also has **Set Theme**. It takes the color and fills
+  the other five colors of that row with ones that go with it, from a menu of schemes: **Analogous + Accent**
+  (neighbouring hues and the opposite one), **Triadic + Tints**, **Split Complementary + Tints**, **Monochrome**
+  (lighter and darker steps of one hue) or **Hexadic** (six hues evenly around the wheel). The colors are worked out
+  in OKLCH, so they look equally bright and strong; a grey gives lightness steps. The color you edited stays in its
+  cell. The row's old colors are replaced (no undo), and colors 1-9 are also the number keys' colors.
 - The ring marks the current color.
 
 #### Color wheel

@@ -11,7 +11,9 @@
  * one under the mouse is drawn larger.
  *   - left click (on release, also after pressing elsewhere and dragging onto a color, as in
  *     a menu): pick it
- *   - right click on a saved color: change it (color wheel; Ctrl: pick it from the screen)
+ *   - right click on a saved color: change it (color wheel; Ctrl: pick it from the screen).
+ *     In rows 1-5 the wheel has Set Theme: the color stays in its cell and the other five
+ *     of the row become a scheme of colors that go with it (OKLCH, ColorTheme in libMisc)
  * It takes the focus when shown and hides when it loses it. The window exists only while
  * snips are drawn on: Build() when a drawing tool is first chosen (or the popup is first
  * shown), Release() when the last snip closes.
@@ -212,21 +214,39 @@ Class ColorPopDown extends DrawnBar {
    Static _ColorEdit(Index) {
       editColor := this.colorValArray[Index]
       pos := this._pos
+      scheme := ""
       ; Ctrl down uses color picker
       If (GetKeyState("Ctrl", "P")) {
          NewColor := ColorPicker.Run()
       } Else {
-         NewColor := ColorWheel.Pick(editColor, pos ? pos.X : unset, pos ? pos.Y : unset, this._parent)
+         ; Rows 1-5 (full rows of saved colors) get Set Theme on the wheel
+         theme    := (Index <= this.ThemeRows * this.Cols)
+         NewColor := ColorWheel.Pick(editColor, pos ? pos.X : unset, pos ? pos.Y : unset, this._parent, theme)
+         scheme   := theme ? ColorWheel.ThemeScheme : ""
       }
-      If (NewColor >= 0 AND editColor != RGBval(NewColor)) {
+      If (NewColor >= 0 AND (editColor != RGBval(NewColor) OR scheme != "")) {
          ; TODO - Create an undo point
          NewColor := RGBval(NewColor)
-         this.colorNameArray[Index] := "Set " hex(NewColor) . (Index < 10 ? " color (" . Index . ")" :  " color " Index)
-         IniWrite(hex(NewColor), Settings.File, "User Shape Color", "Color " Index)
-         this.colorValArray[Index] := NewColor
+         this._SetSaved(Index, NewColor)
+         ; Set Theme: the other cells of the row, left to right, get the scheme's colors
+         If (scheme != "") {
+            row := (Index - 1) // this.Cols, col := Mod(Index - 1, this.Cols)
+            others := ColorTheme.Colors(NewColor, scheme), k := 0
+            Loop this.Cols
+               If (A_Index - 1 != col)
+                  this._SetSaved(row * this.Cols + A_Index, others[++k])
+         }
       }
       If (this.gui AND pos)
          this._ShowAt(pos.X, pos.Y)
+   }
+   ; Rows of saved colors that Set Theme fills (the last row also has the eyedropper and wheel)
+   Static ThemeRows := 5
+   ; Replace a saved color and write it to the INI file
+   Static _SetSaved(Index, color) {
+      this.colorNameArray[Index] := "Set " hex(color) . (Index < 10 ? " color (" . Index . ")" :  " color " Index)
+      IniWrite(hex(color), Settings.File, "User Shape Color", "Color " Index)
+      this.colorValArray[Index] := color
    }
 
    ;----------------------------------------------------------------------
