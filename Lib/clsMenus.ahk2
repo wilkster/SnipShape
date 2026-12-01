@@ -292,6 +292,21 @@ Class ShapeMenus {
     */
    Static ShapeRMB(ShapeObj, Item, IsRightClick, menuX, menuY) {
       Static shapeMenu   := Menu()
+      ; AutoHotkey picks the control by its rectangle, but Windows' hit test (as for a
+      ; left click) skips a layered shape's clear pixels: ask it what is really under the
+      ; mouse. Another shape there gets the menu; the bare snip gets the snip menu.
+      If (IsRightClick) {
+         pt := Buffer(8)
+         DllCall("GetCursorPos", "Ptr", pt)
+         hit := GuiCtrlFromHwnd(DllCall("WindowFromPoint", "Int64", NumGet(pt, "Int64"), "Ptr")) ?? 0
+         If (hit != ShapeObj) {
+            If NOT (hit AND hit.HasProp("Shape") AND hit.Gui = ShapeObj.Gui) {
+               SnipMenus.Post(ShapeObj.Gui, 0, Item, IsRightClick, menuX, menuY)
+               Return
+            }
+            ShapeObj := hit
+         }
+      }
       shapeMenu.Delete()
       ; Everything about the shape itself is on the shape bar (click the shape): properties,
       ; Edit, rotate/flip, Duplicate, Copy, Delete, and in its ... menu reset, z-order,
