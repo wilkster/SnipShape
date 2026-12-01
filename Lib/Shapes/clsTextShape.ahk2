@@ -966,7 +966,7 @@ Class TextShape extends CommonShape {
       C := this.shapeCoord
       this.PostAction(UnDo.TEXT_CHANGE)
       hook := PreDialog(this.Gui)   ; owns dialogs until it goes out of scope
-      Obj := TextInputBox(this, "Edit Text (Ctrl-Enter to Accept), Resize to set wrapping in shape", "Snip Text", this.text)
+      Obj := TextInputBox(this, "Edit Text (Enter to Accept, Shift+Enter for a New Line), Resize to set wrapping in shape", "Snip Text", this.text)
       If (Obj.Result = "OK") {
          this.Shape := Obj.Shape
          this.ShapeName := TextShape.TypeName(this.Shape)
@@ -1734,21 +1734,27 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
    oCancel.OnEvent('Click', InputBox_Close.Bind(Data, false))
    oAccept.OnEvent('Click', InputBox_Close.Bind(Data, true))
    oDefaults.OnEvent('Click', InputBox_SetDefults.Bind(Data, true))
-   ; Bind ^Enter to accept input
+   ; Enter and Ctrl+Enter accept, Shift+Enter starts a new line in the text.
    ; Registered once with a fixed criterion so repeated calls don't accumulate
    ; #HotIf criteria / hotkey variants (which can't be deleted in AHK v2)
-   static activeHwnd := 0, activeCb := 0, registered := false
+   static activeHwnd := 0, activeCb := 0, activeEdit := 0, registered := false
    If !registered {
       HotIf((*) => activeHwnd && WinActive("ahk_id " activeHwnd))
       Hotkey("^Enter", (*) => activeCb && activeCb())
+      Hotkey("+Enter", (*) => NewLine())
+      HotIf()
+      ; Plain Enter steps aside while a drop-down list is open (Enter picks its item)
+      HotIf((*) => activeHwnd && WinActive("ahk_id " activeHwnd) && NOT ListOpen())
+      Hotkey("Enter", (*) => activeCb && activeCb())
       HotIf()
       registered := true
    }
    activeHwnd := textGui.hWnd
    activeCb   := InputBox_Close.Bind(Data, true)
+   activeEdit := oEdit
    ControlFocus(oEdit)
    WinWaitClose(textGui.hWnd)
-   activeHwnd := 0, activeCb := 0   ; release closure over this dialog's state
+   activeHwnd := 0, activeCb := 0, activeEdit := 0   ; release closure over this dialog's state
    Try WinActivate(Owner)
 
    Return Data
@@ -1877,6 +1883,22 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
     */
    TypeChange(*) {
       ShapeObj.Shape := typeMap[oType.text]
+   }
+   ; Shift+Enter: a line break at the caret (replacing a selection), in the text box.
+   ; Statics only: the hotkeys are registered once and outlive this call.
+   NewLine() {
+      If NOT activeEdit
+         Return
+      ControlFocus(activeEdit)
+      EditPaste("`r`n", activeEdit)
+   }
+   ; A drop-down list of the dialog (font, style, alignment...) is open
+   ListOpen() {
+      Try {
+         h := ControlGetFocus("ahk_id " activeHwnd)
+         Return (h AND WinGetClass(h) = "ComboBox" AND SendMessage(0x157, 0, 0, h))   ; CB_GETDROPPEDSTATE
+      }
+      Return false
    }
    /**
     * Apply the selected style string to the edit control's font

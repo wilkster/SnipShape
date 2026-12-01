@@ -495,6 +495,9 @@ or a **Circle** (the default). Connectors in older saved snips open with circles
 | <          | Text inside a left-pointing arrow                                                        |
 | >          | Text inside a right-pointing arrow                                                       |
 
+In the text dialog, **Enter** accepts the text (as does Ctrl+Enter) and **Shift+Enter** starts a new line. While a
+drop-down list (font, style, alignment) is open, Enter picks its item. Esc cancels.
+
 ### Callouts
 
 <img src="Snips/CalloutExample.png" alt="Example Callouts" width="300">
