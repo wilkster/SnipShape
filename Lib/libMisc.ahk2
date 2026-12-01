@@ -714,7 +714,8 @@ Complementary(rgb, satFactor := 0.3) {
  */
 Class ColorTheme {
    ; Schemes for Colors(), in menu order (ColorWheel's Set Theme menu)
-   Static Schemes := ["Analogous + Accent", "Triadic + Tints", "Split Complementary + Tints", "Monochrome", "Hexadic"]
+   Static Schemes := ["Analogous + Accent", "Triadic + Tints", "Split Complementary + Tints", "Monochrome", "Hexadic", "Harmonized"]
+
    /**
     * sRGB to OKLCH
     * @param {Integer} rgb - 0xRRGGBB
@@ -765,6 +766,15 @@ Class ColorTheme {
     */
    Static Colors(rgb, scheme) {
       this.ToOklch(rgb, &L, &C, &H)
+
+      ; Harmonized can create a colorful theme from a neutral starting color.
+      ; White/grey has no meaningful hue, so use blue as the default hue and
+      ; a modest chroma for this scheme only.
+      If (C < 0.03 AND scheme = "Harmonized") {
+         H := 210
+         C := 0.11
+      }
+
       t := (L > 0.7) ? L - 0.18 : L + 0.18   ; the tint's lightness
       If (C < 0.03 OR scheme = "Monochrome") {
          ; Six even lightness steps; the one nearest the color is the color itself
@@ -780,13 +790,45 @@ Class ColorTheme {
       } Else {
          Switch scheme {
             Case "Triadic + Tints":
-               list := [[L, C, H + 120], [L, C, H + 240], [t, C, H], [t, C, H + 120], [t, C, H + 240]]
+               list := [[L, C, H + 120]
+                      , [L, C, H + 240]
+                      , [t, C, H]
+                      , [t, C, H + 120]
+                      , [t, C, H + 240]]
             Case "Split Complementary + Tints":
-               list := [[L, C, H + 150], [L, C, H + 210], [t, C, H], [t, C, H + 150], [t, C, H + 210]]
+               list := [[L, C, H + 150]
+                      , [L, C, H + 210]
+                      , [t, C, H]
+                      , [t, C, H + 150]
+                      , [t, C, H + 210]]
             Case "Hexadic":
-               list := [[L, C, H + 60], [L, C, H + 120], [L, C, H + 180], [L, C, H + 240], [L, C, H + 300]]
+               list := [[L, C, H + 60]
+                      , [L, C, H + 120]
+                      , [L, C, H + 180]
+                      , [L, C, H + 240]
+                      , [L, C, H + 300]]
+
+            Case "Harmonized":
+               ; Six-color theme:
+               ;   H - 30, H, H + 30
+               ;   H + 150, H + 180, H + 210
+               ;
+               ; The base color is kept separately by the caller.
+               ; Nearby colors use 70% chroma, while the complementary
+               ; family is slightly more muted. The direct complement
+               ; gets somewhat more chroma so it can serve as an accent.
+               list := [[L, C * 0.70, H - 30]
+                      , [L, C * 0.70, H + 30]
+                      , [L, C * 0.55, H + 150]
+                      , [L, C * 0.80, H + 180]
+                      , [L, C * 0.55, H + 210]]
+
             Default:   ; "Analogous + Accent"
-               list := [[L, C, H - 60], [L, C, H - 30], [L, C, H + 30], [L, C, H + 60], [L, C, H + 180]]
+               list := [[L, C, H - 60]
+                      , [L, C, H - 30]
+                      , [L, C, H + 30]
+                      , [L, C, H + 60]
+                      , [L, C, H + 180]]
          }
       }
       out := []
@@ -801,22 +843,33 @@ Class ColorTheme {
       lc  := L + 0.3963377774 * oa + 0.2158037573 * ob
       mc  := L - 0.1055613458 * oa - 0.0638541728 * ob
       sc  := L - 0.0894841775 * oa - 1.2914855480 * ob
-      lc  := lc * lc * lc, mc := mc * mc * mc, sc := sc * sc * sc
+      lc  := lc * lc * lc
+      mc  := mc * mc * mc
+      sc  := sc * sc * sc
       r   :=  4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc
       g   := -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
       b   := -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc
       e   := 0.0005
-      rgb := this._LinearToByte(r) << 16 | this._LinearToByte(g) << 8 | this._LinearToByte(b)
-      Return (r >= -e AND r <= 1 + e AND g >= -e AND g <= 1 + e AND b >= -e AND b <= 1 + e)
+      rgb := this._LinearToByte(r) << 16
+         | this._LinearToByte(g) << 8
+         | this._LinearToByte(b)
+      Return (r >= -e AND r <= 1 + e
+           AND g >= -e AND g <= 1 + e
+           AND b >= -e AND b <= 1 + e)
    }
-   Static _SrgbToLinear(x) => (x <= 0.04045) ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+   Static _SrgbToLinear(x) =>
+      (x <= 0.04045) ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
    Static _LinearToByte(x) {
       x := Constrain(0, 1, x)
-      Return Round(255 * ((x <= 0.0031308) ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055))
+      Return Round(255 * ((x <= 0.0031308)
+         ? 12.92 * x
+         : 1.055 * x ** (1 / 2.4) - 0.055))
    }
    ; Angle of (x, y) in degrees, 0..360
    Static _Atan2Deg(y, x) {
-      a := (x = 0) ? ((y >= 0) ? 90 : -90) : ATan(y / x) * 57.29577951308232
+      a := (x = 0)
+         ? ((y >= 0) ? 90 : -90)
+         : ATan(y / x) * 57.29577951308232
       If (x < 0)
          a += 180
       Return Mod(a + 360, 360)
