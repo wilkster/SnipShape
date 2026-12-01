@@ -381,6 +381,9 @@ Some defaults are shared by several kinds of shape:
   drawing it is the color of that kind of shape, see [Colors](#colors). Several dots mean the selected shapes have
   different colors. Right-click it and choose **Use This Color for All New Shapes** to make the color shown the default
   for every kind of shape except highlighters (not offered when it shows several colors).
+- **BD Color** (Fill Text and Left/Right Arrow Text, next to Color): the color of the border. Click to choose it from
+  the color popup. It follows the text color until one is chosen; right-click and choose **Same as Text Color** to go
+  back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings.
 - **Sliders**: drag the knob, click the track, or turn the mouse wheel over it. Press `Esc` while dragging to put the old
   value back. Right-click for a list of preset values.
 - **Lists** (font, style, alignment, ...): click to choose, or turn the mouse wheel over it.

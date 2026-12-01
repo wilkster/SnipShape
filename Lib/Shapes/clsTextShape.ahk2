@@ -39,6 +39,8 @@ Class TextShape extends CommonShape {
    ; from the text to the outer edge of the border (independent of each other)
    Static FTOLFactor      := IniReadValue("Text", "Fill Text Border Percent", 15)
    Static FTPadding       := IniReadValue("Text", "Fill Text Padding Percent", 45)
+   ; Border color of fill and arrow text (RGB); -1 = the text color
+   Static BDColor         := IniReadValue("Text", "Fill Text Border Color", -1)
 
    Static OLFontName      := IniReadValue("Text", "Outline Font Name", "Verdana")
    Static OLFontStyle     := IniReadValue("Text", "Outline Font Style", "Bold")
@@ -71,6 +73,7 @@ Class TextShape extends CommonShape {
       this.FillOutline          := TextShape.FillOutline
       this.FTPadding            := TextShape.FTPadding
       this.FTOLFactor           := TextShape.FTOLFactor
+      this.BDColor              := TextShape.BDColor
       this.FTOLOpacity          := TextShape.FTOLOpacity
       this.OLOpacity            := TextShape.OLOpacity
       this.OLFillThickness      := TextShape.OLFillThickness
@@ -815,7 +818,7 @@ Class TextShape extends CommonShape {
             oPath.FillPath(fillBrush)
             GDIp.DeleteBrush(fillBrush)
             ; Draw the shape outline
-            outlinePen := GDIp.CreatePen(outlineOpacity | this.Color, outlineThickness)
+            outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
             GDIp.SetPenLineJoin(outlinePen, 2) ; gives a rounded curve to the inset only
             GDIp.SetPenAlignment(outlinePen, 1)
             oPath.DrawPath(outlinePen)
@@ -838,7 +841,7 @@ Class TextShape extends CommonShape {
                ; The union outline runs along the border's centre line, half a pen width
                ; inside the body, so the border's outer edge lands where it does
                ; without a callout (same geometry DrawRectangle inset / DrawRoundedRectangle use)
-               outlinePen := GDIp.CreatePen(outlineOpacity | this.Color, outlineThickness)
+               outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
                GDIp.SetPenAlignment(outlinePen, 0)
                pw := outlineThickness / 2
                If (this.FillOutline = "Rectangle") {
@@ -871,21 +874,21 @@ Class TextShape extends CommonShape {
             ; Account for padding
             Switch this.FillOutline {
                Case "Rectangle":
-                  outlinePen := GDIp.CreatePen(outlineOpacity | this.Color, outlineThickness)
+                  outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
                   GDIp.SetPenAlignment(outlinePen, 1)
                   GDIp.FillRectangle(G,fillBrush, 0, 0, bodyW, bodyH)
                   GDIp.DrawRectangle(G, outlinePen, 0, 0, bodyW, bodyH)
                   GDIp.DeletePen(outlinePen)
                Case "Rounded Rectangle":
                   of := radius/8
-                  outlinePen := GDIp.CreatePen(outlineOpacity | this.Color, outlineThickness)
+                  outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
                   GDIp.SetPenAlignment(outlinePen, 0)
                   GDIp.FillRoundedRectangle(G, fillBrush, of, of, bodyW - of * 2, bodyH - of * 2, radius)
                   GDIp.DrawRoundedRectangle(G, outlinePen, 0, 0, bodyW, bodyH, radius)
                   GDIp.DeletePen(outlinePen)
                Case "Ellipse":
                   ; Pen centred half a width inside the body, so the border's outer edge is the body edge
-                  outlinePen := GDIp.CreatePen(outlineOpacity | this.Color, outlineThickness)
+                  outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
                   pw := outlineThickness / 2
                   GDIp.FillEllipse(G, fillBrush, pw, pw, bodyW - pw * 2, bodyH - pw * 2)
                   GDIp.DrawEllipse(G, outlinePen, pw, pw, bodyW - pw * 2, bodyH - pw * 2)
@@ -1116,6 +1119,12 @@ Class TextShape extends CommonShape {
       get => this._fontColor & 0xFFFFFF
       set => this._fontColor := (0xFF000000 | RGBval(Value))
    }
+   /**
+    * RGB of the border of fill and arrow text: BDColor (shape bar BD Color), or the text
+    * color when it is -1 (the default, and snips saved before it could be set)
+    * @type {Integer}
+    */
+   _BorderRGB => ((this.BDColor ?? -1) >= 0) ? (this.BDColor & 0xFFFFFF) : this.Color
 
    /**
     * Rerender the text at its current position using the original (pre-resize) font size

@@ -278,9 +278,16 @@ Class ShapeBar extends DrawnBar {
          tip := content.Single ? "Color of the selected shape" : content.Group ? "Color of the selected shapes" : "Color for new shapes"
          cells.Push({ Kind: "Color", Def: 0, W: this._Px(42), Tip: tip " (right-click: use it for all new shapes)" })
       }
+      ; Color properties (unit "color", e.g. the border color of fill text) go next to
+      ; Color, the others after them in table order
+      at := cells.Length
       For d in content.Defs {
-         isSlider := IsObject(d.Range)
-         cells.Push({ Kind: isSlider ? "Slider" : "List", Def: d, W: this._Px(isSlider ? 128 : this.ListWidths.Get(d.Param, 86)) })
+         If (d.Unit = "color") {
+            cells.InsertAt(++at, { Kind: "AltColor", Def: d, W: this._Px(50), Tip: d.Title " (right-click: same as the text color)" })
+         } Else {
+            isSlider := IsObject(d.Range)
+            cells.Push({ Kind: isSlider ? "Slider" : "List", Def: d, W: this._Px(isSlider ? 128 : this.ListWidths.Get(d.Param, 86)) })
+         }
       }
       ; Action buttons: small icons (bW cells), the occasional actions in the ... menu
       bW := this._Px(26)
@@ -406,6 +413,7 @@ Class ShapeBar extends DrawnBar {
          ; leave the button message first, as the button bar does
          Case "List":   SetTimer(this.ShowValues.Bind(this, item), -10)
          Case "Color":  SetTimer(this.ShowColors.Bind(this), -10)
+         Case "AltColor": SetTimer(this.ShowAltColor.Bind(this, item), -10)
          Case "Button": SetTimer(item.Action, -10)
       }
    }
@@ -413,7 +421,9 @@ Class ShapeBar extends DrawnBar {
    Static RightClick() {
       If NOT (idx := this._MouseItem(&x, &y))
          Return
-      If (this.Items[idx].Def)
+      If (this.Items[idx].Kind = "AltColor")
+         this.ShowAltColorMenu(this.Items[idx])
+      Else If (this.Items[idx].Def)
          this.ShowValues(this.Items[idx])
       Else If (this.Items[idx].Kind = "Color")
          this.ShowColorMenu(this.Items[idx])
@@ -425,8 +435,8 @@ Class ShapeBar extends DrawnBar {
    Static Wheel(dir) {
       If NOT (idx := this._MouseItem(&x, &y))
          Return
-      ; Not the text type: a stray notch would change the shape
-      If (NOT (d := this.Items[idx].Def) OR d.Apply = "Type")
+      ; Not the text type: a stray notch would change the shape. Not a color (no steps).
+      If (NOT (d := this.Items[idx].Def) OR d.Apply = "Type" OR d.Unit = "color")
          Return
       cur := this._Get(d)
       If IsObject(d.Range) {
@@ -740,6 +750,68 @@ Class ShapeBar extends DrawnBar {
       If (snip)
          WinActivate(snip.hWnd)
    }
+   ;----------------------------------------------------------------------
+   ; Alternate colors (AltColor cells): extra color properties of a shape beside its main
+   ; Color, style table unit "color" (e.g. BD Color of fill text). A value like any other
+   ; (undo, groups, defaults, Copy/Paste Style through SetValue), picked from the color
+   ; popup. -1 = the shape's own Color (the text color).
+   ;----------------------------------------------------------------------
+   ; Colors shown for a color property: -1 shows as the shape's color
+   Static _AltColorsShown(d) {
+      If NOT this.Group {
+         v := ShapeStyles.GetDefault(d.Key)
+         Return [(v >= 0) ? (v & 0xFFFFFF) : Shapes.DefaultColor(this.Shape)]
+      }
+      list := [], seen := Map()
+      For ShapeObj in this._List() {
+         If NOT (key := d.Keys.Get(ShapeObj.Shape, ""))
+            Continue
+         prop := ShapeStyles.Def(key).Prop
+         v    := ShapeObj.%prop%
+         clr  := (v >= 0) ? (v & 0xFFFFFF) : RGBval(ShapeObj.Color)
+         If NOT seen.Has(clr)
+            seen[clr] := 1, list.Push(clr)
+      }
+      Return list
+   }
+   ; Click: the color popup (focus handling as ShowColors)
+   Static ShowAltColor(item) {
+      If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
+         Return
+      d    := item.Def
+      list := this._AltColorsShown(d)
+      DrawnBar.MenuSnip := this.snipHwnd
+      this._menuObj := this.SnipObj
+      ColorPopDown.ShowColorPopup((cb, clr, *) => this._AltColorPicked(d, clr), list.Length ? list[1] : -1, this.snipHwnd)
+      SetTimer(this._colorTimer, 100)
+   }
+   Static _AltColorPicked(d, clr) {
+      snip := this.SnipObj
+      this.SetValue(d, RGBval(clr))
+      this.Redraw()
+      If (snip)
+         WinActivate(snip.hWnd)
+   }
+   ; Right-click: back to the shape's own color (-1)
+   Static ShowAltColorMenu(item) {
+      If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
+         Return
+      d   := item.Def
+      cur := this._Get(d, &mixed)
+      M   := Menu(), txt := "Same as Text Color"
+      M.Add(txt, (*) => this.SetValue(d, -1))
+      If (cur < 0 AND NOT mixed)
+         M.Check(txt)
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      this._GuardedMenu(this.SnipObj, ShowIt)
+      ShowIt() {
+         cm := CoordMode("Menu", "Screen")
+         Try
+            M.Show(wX + item.X, wY + item.Y + item.H)   ; blocks here
+         Finally
+            CoordMode("Menu", cm)
+      }
+   }
 
    ;----------------------------------------------------------------------
    ; Values: defaults in draw mode, the shapes' own in a group
@@ -1043,6 +1115,11 @@ Class ShapeBar extends DrawnBar {
                GDIpText.DrawString(G, "Color", fTitle, fmtC, bTitle, &rc)
                this._DrawColors(G, item, C.Edge)
                Continue
+            Case "AltColor":
+               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
+               GDIpText.DrawString(G, "BD Color", fTitle, fmtC, bTitle, &rc)
+               this._DrawColors(G, item, C.Edge, this._AltColorsShown(item.Def))
+               Continue
          }
          d     := item.Def
          value := this._Get(d, &mixed)
@@ -1201,8 +1278,8 @@ Class ShapeBar extends DrawnBar {
       focusBorder.ShowSelected(true)
    }
    ; Color dots: one, or up to three overlapping ones for different colors
-   Static _DrawColors(G, item, edge) {
-      list := this._ColorsShown()
+   Static _DrawColors(G, item, edge, list?) {
+      list := list ?? this._ColorsShown()
       n    := Min(list.Length, 3)
       dia  := this._Px(17), stp := this._Px(8)
       X    := item.X + (item.W - dia - (n - 1) * stp) / 2
