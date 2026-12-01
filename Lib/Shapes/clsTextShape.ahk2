@@ -1148,18 +1148,9 @@ Class TextShape extends CommonShape {
       ; tail hides, and it must come back (and the window cover the tip handle again)
       ; once the body moves off it.
       willRefresh := IsSet(fontSize) OR (this.CalloutCapable AND IsObject(this.Tip))
-      Switch this.Shape {
-         ; Recompute the background color in real time
-         Case Shapes.SHAPE_FILLTEXT, Shapes.SHAPE_LEFTARROWTEXT, Shapes.SHAPE_RIGHTARROWTEXT:
-            ; Recompute and redraw with the text background color
-            If ((res := this.ShapeBackgroundColor()) >= 0) {
-               If (this._BGColor != res) {
-                  this._BGColor := res
-                  willRefresh := true
-               }
-            }
-         Default:
-      }
+      ; Recompute the background color in real time; redraw if it changed
+      If this.UpdateBackground()
+         willRefresh := true
       ; Just move it if no re-draw is needed
       if not willRefresh
          super.Move(wX?, wY?)
@@ -1187,6 +1178,21 @@ Class TextShape extends CommonShape {
       C := this.shapeCoord
       this.DrawText(C.X1, C.Y1)
       focusBorder.Sync(this) ;Size may have changed
+   }
+   /**
+    * Fill and arrow text take their fill color from the snip picture under them: sample it
+    * again (after a move, or a change of the picture: GuiSnip.RefreshTextures)
+    * @returns {Integer} true if the color changed (the caller redraws)
+    */
+   UpdateBackground() {
+      Switch this.Shape {
+         Case Shapes.SHAPE_FILLTEXT, Shapes.SHAPE_LEFTARROWTEXT, Shapes.SHAPE_RIGHTARROWTEXT:
+            If ((res := this.ShapeBackgroundColor()) >= 0 AND this._BGColor != res) {
+               this._BGColor := res
+               Return true
+            }
+      }
+      Return false
    }
    /**
     * No-op cleanup stub; satisfies the CommonShape interface
