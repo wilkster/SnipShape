@@ -557,6 +557,68 @@ Class BitMap {
          Return 0
       }
    }
+   /**FindExtentInward
+    * Search inward from the edges of a 32 bpp DIB section for the smallest box that holds
+    * every pixel with a non-zero alpha (the mirror of FindExtent). Searches a bottom-up
+    * copy, because GetObject reports a top-down DIB's height as positive (its orientation
+    * can't be told), so top-down and bottom-up sources both work.
+    * @param {Integer} hBitmap 32 bpp bitmap to search (not changed)
+    * @param {Integer} [ignoreAlpha1=false] true: pixels of exactly 0x01000000 (left by
+    *        Make Background Color Transparent so they still catch clicks) count as clear
+    * @returns {Object|Integer} {X, Y, W, H} in top-down pixels, or 0 if every pixel is
+    *          fully transparent
+    */
+   Static FindExtentInward(hBitmap, ignoreAlpha1 := false) {
+      Static mCodeFunc := 0
+      If (mCodeFunc = 0) {
+         ; FindExtentInward.cpp, same compiler settings as FindExtent
+         If (A_PtrSize = 8) {
+            x64 := "
+            (
+            QVdBVkFVQVRVV1ZTSIHsmAAAAEiJlCToAAAAi5wkCAEAALpoAAAATImEJPAAAABMjUQkIEyJjCT4AAAA/xUAAAAAQYnHhcB0FUiL
+            bCQ4RTH/SIXtdAhmg3wkTiB0F0iBxJgAAABEifhbXl9dQVxBXUFeQV/DSIu8JOgAAACLRCRERIsfRYXbD4j+AQAASIu8JPAAAACN
+            UP9BOcNED03aRIsvQTnFD4z3AQAARI1o/4tEJEhEi0wkSMH4H0ExwUEpwUiLhCT4AAAARIsgRYXkD4imAgAAQY1B/0U5zEQPTeBI
+            i4QkAAEAAESLAEU5yA+MdgIAAEWNQf9FMf9Ei1QkLEGD6QFEid5Bg8cBRTnrD41gAQAADx9AAEU5xA+P7wEAAI0EtQAAAABEieJI
+            mEiNTAUA6xAPH0AAg8IBQTnQD4zMAQAARInIKdCF2w9FwkEPr8JImPcEAQAAAP9020E580EPlMZBOfUPjhYCAABCjTytAAAAAESJ
+            6Uhj/0SJ4kyNXD0A6w8PHwCDwgFBOdAPjFwBAABEicgp0IXbD0XCQQ+vwkiYQfcEAwAAAP902kE5zQ+UwEEhxkU5xA+NagEAAEWJ
+            40xj7mYuDx+EAAAAAAA58Q+M4AAAAESJykyJ6EQp2oXbQQ9F00EPr9JIY9JIAerrEQ8fRAAASIPAATnBD4y0AAAA9wSCAAAA/3Tr
+            RInHRTnYfjBEicpMiegp+oXbD0XXQQ+v0khj0kgB6usOZpBIg8ABOcEPjJQAAAD3BIIAAAD/dOtFhPZ0DkU53HUJQTn4D4QKAQAA
+            QYn4RYncQYnzQYnNQYPHAUSJ3kU56w+MpP7//0SJ6UU5xA+NswAAAEG+AQAAAOk1////SIu8JPAAAABFMdtEiy9BOcUPjQn+//9F
+            he24AAAAAEQPSOjp/P3//w8fRAAAQYPDAUU52A+FC////0WJxOuUZg8fRAAAg+8BRDnfD4U5////QYn4QYn86Xf///9mDx+EAAAA
+            AACD6QFIg+8EOfEPhXz+//9FOcQPjVb///9FMfbpsP7//4PGAUE59Q+F/P3//4nxRTH2RTnED4yW/v//RYT2D4Qr////SIuEJOgA
+            AACJMEiLhCTwAAAAiQhIi4Qk+AAAAESJIEiLhCQAAQAARIkA6fz8//9BifhFidzryUWFwLgAAAAARA9IwOl9/f//RTHk6V39//9E
+            ienpLP7//5CQkJCQ|Gdi32:GetObjectA:62:4
+            )"
+            mCodeFunc := Bitmap.GetMcodePtr(x64)
+         } Else {
+            MsgBox("32 bit FindExtentInward Not Implemented")
+            Return 0
+         }
+      }
+      If NOT mCodeFunc {
+         elog("Failed to compile MCode")
+         Return 0
+      }
+      GDI.GetHBitmapDimensions(hBitmap, &W, &H)
+      If (W < 1 OR H < 1)
+         Return 0
+      ; Bottom-up copy (CropHBITMAP blits into a positive-height DIB section)
+      hSearch := BitMap.CropHBITMAP(hBitmap, 0, 0, W, H, 1)
+      If (ignoreAlpha1)
+         BitMap.ReplaceBitmapColor(hSearch, 0x01000000, 0x00000000, true, 0)
+      info := BitMap.GetDIBSectionInfo(hSearch)
+      ; Start from the whole picture; the search moves each edge in to the first visible pixel
+      x1 := 0, y1 := 0, x2 := W - 1, y2 := H - 1
+      ; FindExtentInward(HBITMAP hBitmap, int *x1, int *x2, int *y1, int *y2, int topDown)
+      passes := DllCall(mCodeFunc, "Ptr", hSearch, "Int*", &x1, "Int*", &x2, "Int*", &y1, "Int*", &y2, "Int", 0, "Int")
+      ; Collapsed to one pixel: the embedded build doesn't check whether it is clear
+      If (passes > 0 AND x1 = x2 AND y1 = y2)
+         passes := (NumGet(info.ptr, (H - 1 - y1) * info.stride + x1 * 4, "UInt") >> 24) ? passes : 0
+      GDI.DeleteObject(hSearch)
+      If (passes <= 0 OR x2 < x1 OR y2 < y1)
+         Return 0
+      Return { X: x1, Y: y1, W: x2 - x1 + 1, H: y2 - y1 + 1 }
+   }
       /**
     * Stretch the contrast of an image but making the darkest pixel black and lightest pixel white
     * @param uBitmap Pointer to bits in a bitmap hBitmap or pBitmap

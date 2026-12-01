@@ -198,6 +198,11 @@ not turned or moved. Each is one undo step, and undo restores the picture and po
 the opposite 45 degree turn keeps the larger size (with a transparent margin) and is slightly softer, so use undo to
 go back.
 
+**Trim Transparent Edges** (Snip Effects) cuts the fully transparent rows and columns off the snip picture's edges,
+so the snip shrinks to what can be seen: for example the margin left after turning by 45 degrees and back, or a PNG
+opened with empty space around it. A background made transparent with Make Background Color Transparent counts as
+transparent. The picture and shapes stay where they are on screen. One undo step.
+
 One option is to paste in a small picture from the Stickies subfolder of the distribution, with the toolbar's **Picture Shapes** button (see [Picture shapes](#picture-shapes-stickies)). You can add/remove your own bitmaps in the Stickies folder created during installation.
 
 | **Snip HotKey**          | **Snip Action**                                                                                                          |

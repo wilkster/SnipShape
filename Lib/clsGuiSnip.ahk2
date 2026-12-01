@@ -1083,6 +1083,46 @@ Class GuiSnip extends Gui {
       }
    }
    /**
+    * Trim the fully transparent rows and columns off the snip picture's edges (snip menu,
+    * Snip Effects), e.g. the corners left by Rotate +/-45 or the margins of an opened png.
+    * Pixels left at alpha 1 by Make Background Color Transparent count as transparent.
+    * The window moves so the picture stays where it was on screen, and the shapes stay
+    * put. One undo step.
+    * @returns {Integer} true if the picture was trimmed
+    */
+   TrimTransparentEdges(*) {
+      If NOT (this.myHandle AND this._base)
+         Return false
+      GDI.GetHBitmapDimensions(this._base, &baseW, &baseH)
+      If NOT (R := BitMap.FindExtentInward(this._base, true)) {
+         qTrayTip("The snip is fully transparent")
+         Return false
+      }
+      If (R.W >= baseW AND R.H >= baseH) {
+         qTrayTip("No transparent edges to trim")
+         Return false
+      }
+      ; Where the new top-left is in the current display picture: the window moves
+      ; there, and the shapes move back by the same amount so they stay put (as Crop)
+      this.GetPos(&gX1, &gY1)
+      this._Ratios(&rX, &rY)
+      dX := Round(R.X * rX), dY := Round(R.Y * rY)
+      ; One undo step: position, picture, shapes
+      tag := UnDo.NewTag("TrimSnip")
+      this.PostAction(UnDo.MOVE_SNIP, tag)
+      this.PostAction(UnDo.CHANGE_SNIP, tag)
+      this.SetBase(BitMap.CropHBITMAP(this._base, R.X, R.Y, R.W, R.H, 1), gX1 + dX, gY1 + dY)
+      For ShapeObj in this.VisibleShapes {
+         ShapeObj.GetPos(&X, &Y)
+         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+         ShapeObj.Move(X - dX, Y - dY)
+      }
+      this.RefreshTextures()
+      this.Dirty++
+      ButtonBar.Show()
+      Return true
+   }
+   /**
     * Transform the snip colors to make it easier in some cases.
     * Shapes are not impacted.
     * @param {Integer} [numEffect=1] - Transform type: 1=Invert, 2=Grayscale, 3=B&W High Contrast
