@@ -291,12 +291,26 @@ Class FreeHandShape extends commonShape {
                Started := true
                this.Startup()
             }
-            r := this._DrawSurface(C)
+            ; The window is placed with the padding it was drawn with, so sPad must equal
+            ; that padding afterwards, or GetPos/Move (and the focus box) are offset from
+            ; the shape until the next redraw (seen after SetStyle grew it for an Arrow or
+            ; Circle start). If the measured padding differs, redraw once with it first
+            ; (as LineShape.Refresh). Usually it matches: one pass.
+            ; The padding is measured from the drawn pixels (FindExtent): the path bounds
+            ; with the pen (GetPathInfo) are far too large when the pen has arrow caps.
+            Loop 2 {
+               P := this.sPad
+               r := this._DrawSurface(C)
+               If (A_Index = 2)
+                  Break
+               ext := r.Surf.FindExtent(P.L, P.T, C.W, C.H, Shapes.shapePad)
+               If (ext.L = P.L AND ext.T = P.T AND ext.R = P.R AND ext.B = P.B)
+                  Break
+               this.savePadding(ext.L, ext.T, ext.R, ext.B)
+               r := ""
+            }
             ; Update the control window surface
             r.Surf.UpdateLayer(r.X, r.Y)
-            ; Get recommended new padding for next time
-            bbox := this.GetPathInfo(r.cpts, this.pPrime).bnd
-            this.savePadding(bbox.L, bbox.T, bbox.R, bbox.B)
             r := ""
             If (IsSet(Started)) {
                this.CleanUp()
@@ -444,7 +458,7 @@ Class FreeHandShape extends commonShape {
          L: Abs(Inner.X - Outer.X),
          T: Abs(Inner.Y - Outer.Y),
          R: Abs((Inner.X + Inner.W) - (Outer.X + Outer.W)),
-         B: Abs((Inner.Y + Inner.W) - (Outer.Y + Outer.W)),
+         B: Abs((Inner.Y + Inner.H) - (Outer.Y + Outer.H)),
          X1: Outer.X,
          X2: Outer.X + Outer.W,
          Y1: Outer.Y,

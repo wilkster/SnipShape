@@ -692,8 +692,13 @@ Class Shapes {
          If (ShapeObj.Source = "FreeHand") {
             ; Some freehand shapes will close if start/end points are close to each other
             ShapeObj.CloseCurve(surfSource.G, useLines)
-            ; Return the outer bounding box, including padding
-            bndBx := ShapeObj.saveCoords(surfSource)
+            ; Points, inner coordinates and grab frame
+            ShapeObj.saveCoords(surfSource)
+            ; Window = the pixels drawn plus a margin, as for the other shapes below (the
+            ; path bounds with the pen are far too large when the pen has arrow caps)
+            C := ShapeObj.shapeCoord
+            bndBx := surfSource.FindExtent(C.X, C.Y, C.W, C.H, Shapes.shapePad)
+            ShapeObj.savePadding(bndBx.L, bndBx.T, bndBx.R, bndBx.B)
          } Else {
             ;----------------------------------------------------------------------
             ; Compute the actual extent used so we don't clip when cropped
