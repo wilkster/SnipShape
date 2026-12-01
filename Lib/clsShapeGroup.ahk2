@@ -42,7 +42,7 @@ Class ShapeGroup {
     * windows with their owner, so it is recreated if a snip took it down.
     */
    Static _MakeGui() {
-      If (this.HasOwnProp("gui") AND DllCall("IsWindow", "Ptr", this.hWnd))
+      If (this.HasOwnProp("gui") AND IsWindow(this.hWnd))
          Return
       ; AlwaysOnTop: snips are topmost, and an owned window that isn't stays behind them
       this.gui  := Gui("-Caption +E0x80000 +E0x08000000 +ToolWindow +AlwaysOnTop -DPIScale")
@@ -232,12 +232,12 @@ Class ShapeGroup {
       this._lastKey := ""
       this._Hide()
       ; The bar goes, or back to the draw mode (snipHwnd: hWnd of a closed snip throws)
-      If (snip AND DllCall("IsWindow", "Ptr", this.snipHwnd))
+      If (snip AND IsWindow(this.snipHwnd))
          ShapeBar.Update(snip)
    }
    ; Hide the box and let go of the snip (an owned window dies with its owner)
    Static _Hide() {
-      If NOT DllCall("IsWindow", "Ptr", this.hWnd)
+      If NOT IsWindow(this.hWnd)
          Return
       this.gui.Hide()
       this.gui.Opt("-Owner")
@@ -252,7 +252,7 @@ Class ShapeGroup {
       If NOT this.Active
          Return
       snip := this.SnipObj
-      If (NOT DllCall("IsWindow", "Ptr", this.snipHwnd) OR DllCall("IsIconic", "Ptr", this.snipHwnd)) {
+      If (NOT IsWindow(this.snipHwnd) OR DllCall("IsIconic", "Ptr", this.snipHwnd)) {
          this.Clear()
          Return
       }
@@ -332,7 +332,7 @@ Class ShapeGroup {
       Cursor.MoveResizeCursor := 0
       Cursor.SetCursor("Select")
       ; keep the snip active so its hotkeys (color keys, wheel, Del) still reach the group
-      If (NOT WinActive(this.snipHwnd) AND DllCall("IsWindow", "Ptr", this.snipHwnd))
+      If (NOT WinActive(this.snipHwnd) AND IsWindow(this.snipHwnd))
          WinActivate(this.snipHwnd)
       If NOT moved {
          ; a click without a drag: take back the undo entries

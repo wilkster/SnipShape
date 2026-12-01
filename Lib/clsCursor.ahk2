@@ -272,7 +272,7 @@ Class focusBorder {
     *   took it down (as the ShapeGroup box).
     */
    Static _MakeGui() {
-      If (this.HasOwnProp("focusBorderGui") AND DllCall("IsWindow", "Ptr", this.hWndFB))
+      If (this.HasOwnProp("focusBorderGui") AND IsWindow(this.hWndFB))
          Return
       ; AlwaysOnTop: snips are topmost, and an owned window that isn't stays behind them
       ; click thru, no sys menu, layered
@@ -297,7 +297,7 @@ Class focusBorder {
     *   dies with its owner)
     */
    Static _Hide() {
-      If NOT DllCall("IsWindow", "Ptr", this.hWndFB)
+      If NOT IsWindow(this.hWndFB)
          Return
       this.focusBorderGui.Hide()
       If (this._owner) {
@@ -507,8 +507,9 @@ Class focusBorder {
          GDIp.SetPenColor(dashPen, 0xFFFFFFFF)
          ; Even spaced dash line on top of solid line so it shows on any background.
          ; The selected shape (ShapeSelect) gets dashes twice as long, so it can be
-         ; told from a shape that only has the mouse over it.
-         dash := (this.ShapeObj = ShapeSelect.Current) ? RW2 : RW2 / 2
+         ; told from a shape that only has the mouse over it. IsSelected, not Current:
+         ; the shape window is hidden while Shapes.Draw resizes it.
+         dash := ShapeSelect.IsSelected(this.ShapeObj) ? RW2 : RW2 / 2
          GDIp.SetPenDashArray(dashPen,[dash, dash])
          ; DllCall("gdiplus\GdipSetPenDashArray", "Ptr", dashPen, "Ptr", PointsF, "int", 2)
          GDIp.DrawRectangle(G, dashPen, oX, oY, W, H)

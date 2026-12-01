@@ -354,7 +354,7 @@ Class Shapes {
     * @returns Nothing
     */
    static Draw(SnipObj, ShapeObj, baseThicknessOrFactor := 1) {
-      Static canvasGui := Gui('+E0x20 -Caption -Border +E0x80000 +ToolWindow +AlwaysOnTop -DPIScale')
+      Static canvasGui := 0, canvasHwnd := 0
       ; All window relative
       Static shapeStart := {X:0, Y:0} ; Location where first click is done (window)
       Static mouseNew   := {X:0, Y:0} ; location of mouse in real time (window)
@@ -367,7 +367,15 @@ Class Shapes {
       DPIFactor      := WinDPI(SnipObj.hWnd)/96
       snapGrid       := DPIFactor * 10
       reverseLine    := false
-      ; As we draw, we draw on this temp GUI DIB, later we draw on a picturecontrol  on the snip
+      ; As we draw, we draw on this temp GUI DIB, later we draw on a picturecontrol  on the snip.
+      ; The snip owns it while drawing, so it stays above the snip, and the focus ring (also
+      ; owned by the snip) can sit above it. Released when the draw ends: an owned window
+      ; dies with its owner, so it is made again if a snip took it down.
+      If NOT IsWindow(canvasHwnd) {
+         canvasGui  := Gui('+E0x20 -Caption -Border +E0x80000 +ToolWindow +AlwaysOnTop -DPIScale')
+         canvasHwnd := canvasGui.hWnd
+      }
+      canvasGui.Opt("+Owner" SnipObj.hWnd)
       canvasGui.Show("NA W0 H0")
 
       ;@region check 
@@ -444,6 +452,7 @@ Class Shapes {
 
       } Else {
          qTrayTip("Draw Function has no shape parameter",2)
+         canvasGui.Hide(), canvasGui.Opt("-Owner")
          Return
       }
       ;@endregion
@@ -487,9 +496,8 @@ Class Shapes {
          this.DrawActive := True
          If (ResizeMode) {
             focusBorder.ShowFocus(ShapeObj.hWnd, True)
-            ; The focus ring is owned by the snip, so showing it brings the snip (with its
-            ; owned windows) above the canvas, which would draw the resize under the snip
-            SetWindowTop(canvasGui.hWnd)
+            ; Both owned by the snip: the canvas under the ring and its handles
+            SetWindowBelow(canvasGui.hWnd, focusBorder.hWndFB)
          }
          ;----------------------------------------------------------------------
          ; Drawing Loop starts here
@@ -781,6 +789,7 @@ Class Shapes {
       Sleep(-1) 
       ; Remove the overlay that we just drew to be seamless (it now aligns with shape window)
       canvasGui.Hide()
+      canvasGui.Opt("-Owner")   ; not taken down with the snip
       return 1
 
       /**

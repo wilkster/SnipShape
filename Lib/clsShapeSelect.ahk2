@@ -47,6 +47,18 @@ Class ShapeSelect {
       }
    }
    /**
+    * True if ShapeObj is the selected shape, also while it is hidden (Shapes.Draw hides
+    * the shape window while it is resized; Current would say none then)
+    * @param {commonShape} ShapeObj
+    * @returns {Integer}
+    */
+   Static IsSelected(ShapeObj) {
+      Try
+         Return (ShapeObj AND this.ShapeObj = ShapeObj AND ShapeObj.HasOwnProp("selId")
+            AND ShapeObj.selId = this.Id)
+      Return false
+   }
+   /**
     * Select a shape (replaces the selected one)
     * @param {commonShape} ShapeObj
     */
@@ -78,7 +90,7 @@ Class ShapeSelect {
          focusBorder.lastHwnd := 0
          Try focusBorder.ShowFocus(shp.hWnd)
       }
-      If DllCall("IsWindow", "Ptr", hwnd)
+      If IsWindow(hwnd)
          ShapeBar.Update(snip)
    }
    ; Forget the selection without touching the border or the bar
@@ -105,7 +117,7 @@ Class ShapeSelect {
       If (NOT this.ShapeObj OR GetKeyState("LButton", "P"))
          Return
       hwnd := this.snipHwnd
-      If (NOT DllCall("IsWindow", "Ptr", hwnd) OR DllCall("IsIconic", "Ptr", hwnd) OR NOT this.Current OR this._Left(hwnd)) {
+      If (NOT IsWindow(hwnd) OR DllCall("IsIconic", "Ptr", hwnd) OR NOT this.Current OR this._Left(hwnd)) {
          this.Clear()
          Return
       }
