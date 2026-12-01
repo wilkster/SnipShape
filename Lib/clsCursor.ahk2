@@ -248,8 +248,8 @@ Class focusBorder {
    Static __New() {
       ; WS_EX_CLICKTHROUGH := 0x20
       this.BW            := 1.0 * activeDPIFactor() ; dash rectangle width
-                         ; click thru, no sys menu, layered
-      this.focusBorderGui         := Gui("+E0x20 -0x80000 +E0x80000 +AlwaysOnTop -caption -Border +ToolWindow -DPIScale")  ; -0x20000
+      this._owner        := 0 ; snip that owns the window while it shows there
+      this._MakeGui()
       this.lastHwnd      := 0
       this.Block         := false
       this.W             := 0
@@ -263,6 +263,59 @@ Class focusBorder {
       if (Settings.focusRectangle)
          this.focusBorderGui.Show('NA')
 
+   }
+   /**
+    * @description Create the focus rectangle window: click-through, layered, no caption.
+    *   While it shows on a snip it is owned by that snip, so it always stays above it
+    *   (a snip raised or activated by a menu, dialog or click no longer covers it).
+    *   Windows destroys owned windows with their owner, so it is recreated if a snip
+    *   took it down (as the ShapeGroup box).
+    */
+   Static _MakeGui() {
+      If (this.HasOwnProp("focusBorderGui") AND DllCall("IsWindow", "Ptr", this.hWndFB))
+         Return
+      ; AlwaysOnTop: snips are topmost, and an owned window that isn't stays behind them
+      ; click thru, no sys menu, layered
+      this.focusBorderGui := Gui("+E0x20 -0x80000 +E0x80000 +AlwaysOnTop -caption -Border +ToolWindow -DPIScale")  ; -0x20000
+      this.hWndFB         := this.focusBorderGui.hWnd
+      this._owner         := 0
+   }
+   /**
+    * @description Make the snip the owner of the rectangle window, and put the window
+    *   above it (a new owner doesn't reorder the windows by itself)
+    * @param {Ptr} snipHwnd - Snip the rectangle is shown on
+    */
+   Static _Own(snipHwnd) {
+      If (this._owner = snipHwnd)
+         Return
+      this.focusBorderGui.Opt("+Owner" snipHwnd)
+      this._owner := snipHwnd
+      SetWindowTop(this.hWndFB)
+   }
+   /**
+    * @description Hide the rectangle window and let go of its owner (an owned window
+    *   dies with its owner)
+    */
+   Static _Hide() {
+      If NOT DllCall("IsWindow", "Ptr", this.hWndFB)
+         Return
+      this.focusBorderGui.Hide()
+      If (this._owner) {
+         this.focusBorderGui.Opt("-Owner")
+         this._owner := 0
+      }
+   }
+   /**
+    * @description A snip is closing: if it owns the rectangle window, hide the window and
+    *   let go of it first so it isn't destroyed with the snip (GuiSnip.Destroy)
+    * @param {Ptr} snipHwnd - The closing snip
+    */
+   Static Release(snipHwnd) {
+      If (this._owner = snipHwnd) {
+         this._Hide()
+         this.Block := false
+         this.Hover := false
+      }
    }
 
    /**
@@ -333,11 +386,13 @@ Class focusBorder {
       If (Settings.focusRectangle AND (this.IsNotShown OR this.lastHwnd != hWnd OR Block)) {
          If (this.ShapeObj := GuiCtrlFromHwnd(hWnd) ?? false) {
             If WinActive(this.ShapeObj.Gui) {
+               this._MakeGui()
                C := this.ShapeObj.shapeCoord
                ; Get and save the Snip window coordinates for offsets
                this.ShapeObj.Gui.GetPos(&this.wX, &this.wY, &this.wW, &this.wH)
                If (this.RenderFocusRect(this.wX + C.X, this.wY + C.Y, C.W, C.H))
                   warning("Failed to Show Focus Border")
+               this._Own(this.ShapeObj.Gui.hWnd)   ; stays above this snip
                this.focusBorderGui.Show('NA')
                this.lastHwnd := hWnd
                this.Block := Block
@@ -345,8 +400,9 @@ Class focusBorder {
          }
       }
    }
-   Static IsShown => IsWindowVisible(this.focusBorderGui.hWnd)
-   Static IsNotShown => (NOT IsWindowVisible(this.focusBorderGui.hWnd))
+   ; hWndFB, not focusBorderGui.hWnd: the window may be gone (taken down with a snip)
+   Static IsShown => IsWindowVisible(this.hWndFB)
+   Static IsNotShown => (NOT IsWindowVisible(this.hWndFB))
 
    /**
     * @description Hides the focus rectangle GUI. When Force is false, the hide is
@@ -358,12 +414,12 @@ Class focusBorder {
          this.Hover := false
       If (Settings.focusRectangle) {
          If (Force) {
-            this.focusBorderGui.Hide()
+            this._Hide()
             this.Block := false
          } else if (NOT this.Block) {
             ; the selected shape keeps it
             If (NOT this.ShowSelected() AND this.IsShown)
-               this.focusBorderGui.Hide()
+               this._Hide()
          }
       }
    }
@@ -378,7 +434,7 @@ Class focusBorder {
       If (pause) {
          FR := Settings.focusRectangle
          Settings.focusRectangle := false
-         this.focusBorderGui.Hide()
+         this._Hide()
          SetTimer(this.PauseResumeFocus.Bind(this, false), -100)
       } Else {
          ; Resume
@@ -476,7 +532,7 @@ Class focusBorder {
                fn(objFP.X + oX - RW, objFP.Y + oY - RW)
          }
          ; Show the updates, may be offset if we clamped
-         GDI.UpdateLayeredWindow(this.focusBorderGui.hWnd, ihdc, Round(X - oX), Round(Y - oY), dW, dH)
+         GDI.UpdateLayeredWindow(this.hWndFB, ihdc, Round(X - oX), Round(Y - oY), dW, dH)
          ; Save the latest width for move functions
          this.W := W
          this.H := H
