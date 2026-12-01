@@ -54,6 +54,35 @@ Class BitMap {
    }
 
    /**
+    * Rotate a pBitmap by any angle into a new bitmap that holds the whole turned picture
+    * (it grows to the rotated bounding box; the corners it adds are transparent).
+    * Source and result are premultiplied (PARGB) so the resampled edges blend cleanly.
+    * @param pBitmap source bitmap, not changed or freed
+    * @param angle degrees, + = clockwise
+    * @returns {Integer} new pBitmap (caller disposes it), 0 on failure
+    */
+   Static RotateAny(pBitmap, angle) {
+      GDIp.GetImageDimensions(pBitmap, &W, &H)
+      If (W < 1 OR H < 1)
+         Return 0
+      rad  := angle * ATan(1) / 45
+      c    := Abs(Cos(rad)), s := Abs(Sin(rad))
+      ; Round off float noise first (45 deg on a 100 x 100 picture must not give 142)
+      newW := Ceil(Round(W * c + H * s, 3)), newH := Ceil(Round(W * s + H * c, 3))
+      If NOT (pNew := GDIp.CreateBitmap(newW, newH, 0xE200B))   ; PARGB, starts transparent
+         Return 0
+      G := GDIp.GraphicsFromImage(pNew)
+      GDIp.SetInterpolationMode(G, 7)   ; high quality bicubic
+      GDIp.SetPixelOffsetMode(G, 2)     ; half pixel: no shift of the picture
+      ; Turn about the new canvas centre, picture drawn centred on it
+      GDIp.TranslateWorldTransform(G, newW / 2, newH / 2)
+      GDIp.RotateWorldTransform(G, angle)
+      GDIp.DrawImage(G, pBitmap, -W / 2, -H / 2, W, H, 0, 0, W, H)
+      GDIp.DeleteGraphics(G)
+      Return pNew
+   }
+
+   /**
     * Flip a pBitmap in place
     * @param pBitmap bitmap to flip in place
     * @param flipType 1 = flip top/bottom (vertical), 2 = flip left/right (horizontal)

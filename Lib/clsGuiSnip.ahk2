@@ -1007,10 +1007,15 @@ Class GuiSnip extends Gui {
     /**
     * Transform the snip colors to make it easier in some cases.
     * Shapes are not impacted.
-    * @param {Integer} [Angle=0] - Degress to rotate bitmap
+    * @param {Integer} [Angle=0] - Degress to rotate bitmap (other than a multiple of 90:
+    *   RotateAnySnip, no flip)
     * @param {Integer} [FlipHow=0] - Flip type: 1=Top/Bottom, 2=left/right
     */
    RotateFlipSnip(Angle := 0, FlipHow := 0) {
+      If (Mod(Angle, 90)) {
+         this.RotateAnySnip(Angle)
+         Return
+      }
       this.PostAction(UnDo.CHANGE_SNIP)
       pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base) ; WrapARGBBitmapFromHBITMAP
       ; Transform in place
@@ -1024,6 +1029,37 @@ Class GuiSnip extends Gui {
       ; Cleanup
       GDIp.DisposeImage(pBitmap) ;
       ; Recompute textures
+      this.Dirty++
+      this.RefreshTextures()
+   }
+   /**
+    * Rotate the snip picture by any angle (e.g. 45). The picture grows to the turned
+    * bounding box with transparent corners, and the window keeps its centre.
+    * Shapes are not impacted (they stay where they are).
+    * @param {Number} Angle - degrees, + = clockwise
+    */
+   RotateAnySnip(Angle) {
+      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base, true, 0xE200B)   ; premultiplied
+      pNew    := pBitmap ? BitMap.RotateAny(pBitmap, Angle) : 0
+      If (pBitmap)
+         GDIp.DisposeImage(pBitmap)
+      If NOT pNew
+         Return
+      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pNew, true, 0xE200B)
+      GDIp.DisposeImage(pNew)
+      If NOT ihBitmap
+         Return
+      ; Keep the window centred: the display grows by the scaled growth of the picture
+      GDI.GetHBitmapDimensions(this.myHandle, &oldW, &oldH)
+      GDI.GetHBitmapDimensions(ihBitmap, &newW, &newH)
+      this.GetPos(&X, &Y)
+      X -= Round((Ceil(newW * this._zoom) - oldW) / 2)
+      Y -= Round((Ceil(newH * this._zoom) - oldH) / 2)
+      ; One undo step: picture, then position (a picture undo keeps the top-left)
+      tag := UnDo.NewTag("RotateSnip")
+      this.PostAction(UnDo.MOVE_SNIP, tag)
+      this.PostAction(UnDo.CHANGE_SNIP, tag)
+      this.SetBase(ihBitmap, X, Y)   ; destroys the old master
       this.Dirty++
       this.RefreshTextures()
    }

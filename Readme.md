@@ -192,6 +192,12 @@ it from the screen) and **Make Background Color Transparent** (that color, and c
 the snip can still be clicked and dragged there). Each is one undo step. A transparent background stays transparent
 when the snip is copied or saved as PNG.
 
+**Snip Effects** also rotates the snip picture by +90 / -90 or **+45 / -45** degrees, or flips it. A 45 degree
+turn grows the snip to fit the turned picture, with transparent corners, and keeps it centred where it was. Shapes are
+not turned or moved. Each is one undo step, and undo restores the picture and position exactly. Turning back with
+the opposite 45 degree turn keeps the larger size (with a transparent margin) and is slightly softer, so use undo to
+go back.
+
 One option is to paste in a small picture from the Stickies subfolder of the distribution, with the toolbar's **Picture Shapes** button (see [Picture shapes](#picture-shapes-stickies)). You can add/remove your own bitmaps in the Stickies folder created during installation.
 
 | **Snip HotKey**          | **Snip Action**                                                                                                          |
