@@ -35,8 +35,10 @@ Class TextShape extends CommonShape {
    Static FTOpacity       := IniReadValue("Text", "Fill Text Opacity", 192)
    Static FTOLOpacity     := IniReadValue("Text", "Outline Opacity", 255)
    Static FillOutline     := IniReadValue("Text", "Rectangle Around Text", "None")
-   ; Space between the text and its border, in border widths (border + gap)
-   Static FTPadding       := IniReadValue("Text", "Fill Text Padding", 3)
+   ; Fill text and arrow text, as % of the font size: the border width, and the space
+   ; from the text to the outer edge of the border (independent of each other)
+   Static FTOLFactor      := IniReadValue("Text", "Fill Text Border Percent", 15)
+   Static FTPadding       := IniReadValue("Text", "Fill Text Padding Percent", 45)
 
    Static OLFontName      := IniReadValue("Text", "Outline Font Name", "Verdana")
    Static OLFontStyle     := IniReadValue("Text", "Outline Font Style", "Bold")
@@ -68,6 +70,7 @@ Class TextShape extends CommonShape {
       this.FTOpacity            := TextShape.FTOpacity
       this.FillOutline          := TextShape.FillOutline
       this.FTPadding            := TextShape.FTPadding
+      this.FTOLFactor           := TextShape.FTOLFactor
       this.FTOLOpacity          := TextShape.FTOLOpacity
       this.OLOpacity            := TextShape.OLOpacity
       this.OLFillThickness      := TextShape.OLFillThickness
@@ -334,10 +337,11 @@ Class TextShape extends CommonShape {
 
    /**
     * Callout arrow line width: scales with the font (about a fifth of the text height).
-    * The arrowhead is sized relative to this, so it scales with it.
+    * The arrowhead is sized relative to this, so it scales with it. Uses the window's DPI
+    * (DPIFactor, set by _Layout) as the text does, not the system DPI.
     * @returns {Number} Width in pixels
     */
-   _ArrowWidth() => Max(4, this._fontSize * A_ScreenDPI / 72 / this._calloutArrowDivisor )
+   _ArrowWidth() => Max(4, this._fontSize * this.DPIFactor * 96 / 72 / this._calloutArrowDivisor)
 
    /**
     * Width of the near-invisible pen laid under the callout arrow so it is easy to grab
@@ -661,7 +665,12 @@ Class TextShape extends CommonShape {
       txt.LH   := txt.H / Lines
 
       txt.W *= 1.01 ; make a bit bigger to prevent pre-mature wrapping in some cases with large text
-      outlineThickness := Round(this.DPIFactor * this.shapeThickness * this._fontSize / 20) ; Scale borders with font size
+      ; Border width and padding (fill text, arrow text) each scale with the font size
+      ; only: FTOLFactor and FTPadding are % of the font size (shape bar Border Width and
+      ; Padding). shapeThickness (the line default copied in at creation) isn't used.
+      emPx             := this.DPIFactor * this._fontSize / 100   ; 1% of the font size, px
+      outlineThickness := Round(emPx * (this.FTOLFactor ?? TextShape.FTOLFactor))
+      gap := 0   ; text to the body's edge (fill text with a border, arrow text)
       outlineOpacity   := this.FTOLOpacity << 24
       ;----------------------------------------------------------------------
       ; Some preliminary adjustments for certain shapes
@@ -676,26 +685,31 @@ Class TextShape extends CommonShape {
          Case Shapes.SHAPE_LEFTARROWTEXT, Shapes.SHAPE_RIGHTARROWTEXT:
             ahFactor.x := 0.95 ; how far the point sticks out (rel to height)
             ahFactor.y := 0.30 ; how far the top/bot sides stick out (rel to height)
-            ahLen := ahFactor.x * txt.H ; Arrowhead Length
+            ; Space around the text inside the body (Padding; arrow text saved before it
+            ; existed has 0, the old look). The arrowhead is sized from the padded height.
+            gap   := Round(emPx * (this.FTPadding ?? 0), 1)   ; (0.1 px: no Ceil of float noise)
+            rectH := txt.H + 2 * gap    ; the arrow's body rectangle, without the head
+            ahLen := ahFactor.x * rectH ; Arrowhead Length
             Inset := ahLen / 25 ; So arrow doesn't look clunky
 
             ; Padding relative to text required height so we can draw the arrow head
             ; use 66% so the text fills in the arrow head a bit and arrow is shorter
+            near := Ceil(ahLen * 0.66 + gap), far := Ceil(gap)
             If (this.Shape = Shapes.SHAPE_RIGHTARROWTEXT) {
-               pad.r := Ceil(ahLen * 0.66) ; only needed on one side (one arrow), don't pad the text
-               pad.l := 0
+               pad.r := near ; only needed on one side (one arrow)
+               pad.l := far
             } Else {
-               pad.r := 0
-               pad.l := Ceil(ahLen * 0.66) ; only needed on one side (one arrow)
-               txt.x += pad.l
+               pad.r := far
+               pad.l := near ; only needed on one side (one arrow)
             }
-            pad.t := pad.b := Ceil(ahFactor.y * txt.H) ; needed for both top and bottom
+            txt.x += pad.l
+            pad.t := pad.b := Ceil(ahFactor.y * rectH + gap) ; needed for both top and bottom
             txt.y += pad.t
             ; Slight offset so text is somewhat in the arrowhead
          Case Shapes.SHAPE_FILLTEXT:
             ; right now it draws it at the txt locations
-            ; Border + gap: FTPadding border widths (shape bar Padding, 1-5)
-            gap := outlineThickness * (this.FTPadding ?? 3)
+            ; Text to the outer edge of the border (Padding), whatever the border width
+            gap := Round(emPx * (this.FTPadding ?? TextShape.FTPadding), 1)   ; (0.1 px: no Ceil of float noise)
             If (this.FillOutline = "Ellipse") {
                ; Smallest ellipse around the text box: the box scaled by Sqrt(2), so its
                ; corners touch the ellipse. Then the same border + gap as the rectangle.
@@ -721,7 +735,7 @@ Class TextShape extends CommonShape {
       this.EditHeight := (txt.H + txt.LH) / this.DPIFactor * 1.05
       Return {
          hFamily: hFamily, hFont: hFont, hFormat: hFormat, StyleCode: StyleCode, Rendering: Rendering,
-         RCTextF: RCTextF, txt: txt, pad: pad, ahLen: ahLen, Inset: Inset,
+         RCTextF: RCTextF, txt: txt, pad: pad, ahLen: ahLen, Inset: Inset, gap: gap,
          outlineThickness: outlineThickness, outlineOpacity: outlineOpacity,
          ; Body size: the text rectangle plus the shape's own padding
          bodyW: txt.iW + pad.l + pad.r, bodyH: txt.iH + pad.t + pad.b
@@ -755,6 +769,7 @@ Class TextShape extends CommonShape {
       blankBrush       := GDIp.BrushCreateSolid(0x01808080)  ; near blank
       GDIp.FillRectangle(G, blankBrush, 0, 0, bodyW, bodyH)
       GDIp.DeleteBrush(blankBrush)
+      emPx             := this.DPIFactor * this._fontSize / 100   ; 1% of the font size, px
 
       ;--------------------------------------------------------------
       ; Compute coordinates and draw each text type
@@ -777,13 +792,15 @@ Class TextShape extends CommonShape {
             ; The body is the outer box around the arrowhead
             ; The text box is contained within the body centered vert, but offset in X
             ;----------------------------------------------------------------------
+            ; Body edges: the text box plus the padding (L.gap)
+            rTop := txt.Y - L.gap, rBot := txt.Y + txt.H + L.gap
             pArray := [
                [0            , bodyH / 2],             ; left vertex (point), the middle Y position
                [ahLen        , 0],                     ; top tip end
-               [ahLen - inset, txt.Y],                 ; top tip base (where the inset ends)
-               [bodyW        , txt.Y],                 ; ur corner (far side of arrow)
-               [bodyW        , txt.Y + txt.H],         ; lr corner
-               [ahLen - inset, txt.Y + txt.H],         ; bottom tip base (inset ends)
+               [ahLen - inset, rTop],                  ; top tip base (where the inset ends)
+               [bodyW        , rTop],                  ; ur corner (far side of arrow)
+               [bodyW        , rBot],                  ; lr corner
+               [ahLen - inset, rBot],                  ; bottom tip base (inset ends)
                [ahLen        , bodyH]                  ; bottom tip end
             ]
             oPath := GDIp.Path(G)
@@ -812,7 +829,7 @@ Class TextShape extends CommonShape {
 
          Case Shapes.SHAPE_FILLTEXT:
             fillBrush := GDIp.BrushCreateSolid((this.FTOpacity << 24) | (this._BGColor & 0xFFFFFF))
-            radius := outlineThickness * 3 ; Min(txt.W, txt.H) * 0.10
+            radius := emPx * 45 ; Min(txt.W, txt.H) * 0.10
             If (L.tail AND this._HasFillOutline()) {
                ;----------------------------------------------------------------------
                ; Bordered callout: triangle tail with the same fill, and one border
@@ -1172,7 +1189,10 @@ Class TextShape extends CommonShape {
     */
    ChangeThickness(percent) {
       this._fontSize      *= (1 + percent)
-      this.shapeThickness *= (1 + percent)
+   }
+   ShapeThickness {
+      set => this._fontSize := value
+      get => this._fontSize
    }
    /**
     * Set the font color of the text shape
@@ -1284,7 +1304,6 @@ Class TextShape extends CommonShape {
       Return {
          sCoord        : this.sCoord.clone(),
          sPad          : this.sPad.clone(),
-         shapeThickness: this.shapeThickness,
          _fontSize     : this._fontSize,
          _ogFontSize   : this._ogFontSize,
          Tip           : IsObject(this.Tip) ? this.Tip.Clone() : ""

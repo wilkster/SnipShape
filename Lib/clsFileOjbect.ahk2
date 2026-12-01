@@ -218,6 +218,23 @@ Class FileObject {
     * @param Info Info Object with information how to create the shape
     * @returns {Object} handle to the created shape object
     */
+   /**
+    * Convert the border and padding of fill or arrow text saved before they were % of
+    * the font size, so it looks as it did:
+    *   border  = DPI x shapeThickness x font size / 20 (rounded): FTOLFactor = 5 x shapeThickness
+    *   padding = border x n, n = the saved FTPadding (1 to 5, 7f73d20) or 3 for fill text,
+    *             0 for arrow text: FTPadding = that in % of the font size at this DPI
+    * @param {GuiSnip} SnipObj - Snip the shape goes on (for its DPI)
+    * @param {Object} Info - Saved shape info (changed)
+    */
+   Static _OldTextBorder(SnipObj, Info) {
+      t      := Info.HasOwnProp("shapeThickness") ? Info.shapeThickness : Shapes.rawLineThickness
+      font   := Info.HasOwnProp("_fontSize") ? Info._fontSize : 12
+      emPx   := WinDPI(SnipObj.hWnd) / 96 * font / 100   ; 1% of the font size, px
+      Info.FTOLFactor := 5 * t
+      n      := Info.HasOwnProp("FTPadding") ? Info.FTPadding : (Info.Shape = Shapes.SHAPE_FILLTEXT ? 3 : 0)
+      Info.FTPadding := emPx ? Round(Round(emPx * Info.FTOLFactor) * n / emPx, 2) : 0
+   }
    Static _RecreateShape(SnipObj, Info) {
       Info.Gui := SnipObj
       Switch Info.Source {
@@ -269,9 +286,15 @@ Class FileObject {
             ; Connectors saved before they had a choice of ends had circles at both
             If (Info.Shape = Shapes.SHAPE_CONNECT)
                Info.ConnectStart ??= "Circle", Info.ConnectEnd ??= "Circle"
-            ; Fill text saved before it had a Padding: 3 border widths
-            If (Info.Shape = Shapes.SHAPE_FILLTEXT)
-               Info.FTPadding ??= 3
+            ; Fill and arrow text saved before the border and padding were % of the font
+            ; size (FTOLFactor, FTPadding)
+            If (NOT Info.HasOwnProp("FTOLFactor") AND (Info.Shape = Shapes.SHAPE_FILLTEXT
+                OR Info.Shape = Shapes.SHAPE_LEFTARROWTEXT OR Info.Shape = Shapes.SHAPE_RIGHTARROWTEXT))
+               FileObject._OldTextBorder(SnipObj, Info)
+            ; On text, shapeThickness is the font size (TextShape.ShapeThickness) and old
+            ; files saved the line thickness there: the font comes from _fontSize only
+            If (Info.Source = "Text" AND Info.HasOwnProp("shapeThickness"))
+               Info.DeleteProp("shapeThickness")
             CloneObj := SnipObj.AddNewShape(Info.Shape)
 
          Default:
