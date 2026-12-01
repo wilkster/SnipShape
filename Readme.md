@@ -389,7 +389,7 @@ Some defaults are shared by several kinds of shape:
   them back. It doesn't react to the wheel.
 - **Edit** (for a selected text shape): edit the text, the same as Alt-click.
 - **Rotate and flip** (for a selected picture shape): rotate +90 / -90, flip left/right / top/bottom. Each can be
-  undone.
+  undone. Rotate +45 / -45 is in the ⋯ menu.
 - **⋯ (More)** (for one selected shape): a menu of the less used actions; its tooltip lists them. Only the ones that
   apply are there:
   - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
@@ -397,6 +397,10 @@ Some defaults are shared by several kinds of shape:
   - **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
     step down (the same as Alt-Click). Undo puts it back where it was.
   - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
+  - **Rotate +45 / Rotate -45** (pictures): turns the picture by 45 degrees. It grows to fit the turned picture,
+    with transparent corners (they can still be clicked to grab it), keeps the size it is shown at and stays
+    where it was. Clear edges are trimmed off, so a picture with transparent margins (or one turned back) doesn't
+    keep growing. Undo puts it back.
   - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
     transparent. Undo puts it back.
 - **Duplicate** (left of the clipboard icon, for one selected shape): the same as Ctrl-D. The copy is then selected, so
@@ -645,7 +649,8 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 indicates the shape can be moved, resized, or adjusted. The cursor will change
 to a resize icon or open hand icon depending on where you hover.
 - Resize a shape by clicking and dragging one of the resize handles (shown with
-the resize cursor). All shapes and text objects can be resized this way.
+the resize cursor). All shapes and text objects can be resized this way. A picture shape's handles can be grabbed
+a little outside the picture too, as for drawn shapes.
 - Move a shape by clicking and dragging the focus rectangle when the hand cursor is displayed.
 - When hovering, use the arrow keys (Up, Down, Left, Right) to move the shape without using the
 mouse. Movement snaps to the grid.

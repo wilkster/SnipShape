@@ -40,6 +40,27 @@ Class BMShape extends commonShape {
       this.DisplayBitmap(this.myHandle, sX, sY)
       this.orientation := 0
    }
+   ;----------------------------------------------------------------------
+   ; Clear margin around the picture
+   ; The window is the picture plus Margin on each side, every pixel at least alpha 1
+   ; (DisplayBitmap), so the whole circle of a resize handle on the picture's edge is
+   ; over this window. Without it only the half inside the picture (a quarter at a
+   ; corner) could be grabbed; the rest was the snip.
+   ;----------------------------------------------------------------------
+   /**
+    * Margin in pixels: the radius of a resize handle's hit circle
+    * @type {Integer}
+    */
+   Margin => this._margin ??= Ceil(Cursor.ResizeBox)
+   /**
+    * Padding between the picture and its window: always the margin. Setting it does
+    * nothing: commonShape.Init, saved snips (0 before the margin) and undo info all
+    * assign sPad, and a stored value must not win over the margin drawn.
+    */
+   sPad {
+      get => { L: this.Margin, T: this.Margin, R: this.Margin, B: this.Margin }
+      set => 0
+   }
    ; These are NOOP for this shape
    SetColor(*)        => {}
    ChangeThickness(*) => {}
@@ -116,12 +137,16 @@ Class BMShape extends commonShape {
       return changed
    }
    /**
-    * Rotate the bitmap by a multiple of 90 degrees in place,
-    * updating the control handle and saving the new size.
+    * Rotate the bitmap in place, updating the control handle and saving the new size.
     * Use GDI+ Bitmaps for this
-    * @param Angle - Rotation angle; must be a +/- 90-degree increment
+    * @param Angle - Rotation angle; a +/- 90-degree increment, or any angle (e.g. 45, see
+    *   _RotateAny)
     */
    Rotate(Angle) {
+      If (Mod(Angle, 90)) {
+         this._RotateAny(Angle)
+         Return
+      }
       this.PostAction(UnDo.BITMAP_CHANGE)
       this.GetPos(&X, &Y, &W, &H)
       If (pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this.Handle)) {
@@ -134,6 +159,46 @@ Class BMShape extends commonShape {
       } Else {
          warning("Failed to Wrap Bitmap!")
       }
+   }
+   /**
+    * Rotate by any angle (e.g. 45): the full-size picture is turned onto the bounding box
+    * of the turned picture, with transparent corners (BitMap.RotateAny, premultiplied as
+    * the snip's own rotate), then trimmed to its visible pixels (BitMap.FindExtentInward),
+    * so clear margins don't grow with each turn. The window keeps the scale it is shown
+    * at and the picture stays where it was. One undo step.
+    * @param Angle - degrees, + = clockwise
+    */
+   _RotateAny(Angle) {
+      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this.Handle, true, 0xE200B)   ; premultiplied
+      pNew    := pBitmap ? BitMap.RotateAny(pBitmap, Angle) : 0
+      If (pBitmap)
+         GDIp.DisposeImage(pBitmap)
+      If NOT pNew {
+         warning("Failed to rotate the picture")
+         Return
+      }
+      hNew := GDIp.CreateARGBHBITMAPFromBitmap(pNew, true, 0xE200B)
+      GDIp.DisposeImage(pNew)
+      If NOT hNew
+         Return
+      ; Shown size and position now, the picture's own size before and after
+      this.GetPos(&X, &Y, &W, &H)
+      GDI.GetHBitmapDimensions(this.Handle, &oldW, &oldH)
+      GDI.GetHBitmapDimensions(hNew, &newW, &newH)
+      sX := W / oldW, sY := H / oldH   ; the scale it is shown at
+      ; Turned picture centred where the old one was
+      left := X - (newW * sX - W) / 2, top := Y - (newH * sY - H) / 2
+      ; Trim clear edges (a picture with transparent margins, or turned back from 45):
+      ; alpha 1 counts as clear (Handle gives clear pixels alpha 1 so they catch clicks)
+      If ((R := BitMap.FindExtentInward(hNew, true)) AND (R.W < newW OR R.H < newH)) {
+         hNew := BitMap.CropHBITMAP(hNew, R.X, R.Y, R.W, R.H)   ; frees the untrimmed one
+         left += R.X * sX, top += R.Y * sY
+         newW := R.W, newH := R.H
+      }
+      this.PostAction(UnDo.BITMAP_CHANGE)
+      this.Handle := hNew   ; frees the old one
+      this.orientation += Angle
+      this.Move(Round(left), Round(top), Round(newW * sX), Round(newH * sY))
    }
    /**
     * Flip the bitmap horizontally or vertically in place,
@@ -199,22 +264,30 @@ Class BMShape extends commonShape {
    }
 
    /**
-    * Capture a screen area as an hBitmap and paint it into a layered window.
-    * Optionally captures from the active window instead of the screen region.
-    * @param {Object} Bitmap Handle Object with X, Y, W, H properties defining the region
-    * @param {Integer} X/Y, optional location to place the gui
+    * Show a picture (premultiplied 32 bpp) in the layered window, with the clear margin
+    * around it. The window starts as alpha 1 everywhere and the picture is blended over
+    * it, so no pixel is fully clear: the margin, a turned picture's corners and any clear
+    * pixel of a pasted picture still catch the mouse (visible pixels change by at most
+    * 1/255). AlphaBlend reads the picture the right way up whatever its DIB orientation.
+    * @param {Integer} hBitmap - Picture to show at its own size (caller-owned, not freed)
+    * @param {Integer} [x, y] - Snip position of the picture (not the window); default:
+    *   where it is
     */
    DisplayBitmap(hBitmap, x?, y?) {
       GDI.GetHBitmapDimensions(hBitmap, &W, &H)
-      hdcMem := GDI.CreateCompatibleDC(0)
-      obm    := GDI.SelectObject(hdcMem, hBitmap)
-
       x ??= this.shapeCoord.X1
       y ??= this.shapeCoord.Y1
-      GDI.UpdateLayeredWindow(this.hWnd, hdcMem, x, y, W, H)
-
+      m := this.Margin
+      Surf := DIBSurface(W + 2 * m, H + 2 * m, this.hWnd)
+      Surf.GraphicsClear(0x01000000)
+      GDIp.Flush(Surf.G)   ; the clear is in the bits before GDI draws on them
+      hdcMem := GDI.CreateCompatibleDC(0)
+      obm    := GDI.SelectObject(hdcMem, hBitmap)
+      GDI.AlphaBlend(Surf.hdc, m, m, W, H, hdcMem)
       GDI.SelectObject(hdcMem, obm)  ; deselect only — hBitmap is caller-owned, don't DeleteObject it
       GDI.DeleteDC(hdcMem)
+      Surf.UpdateLayer(x - m, y - m)
+      Surf := ""
    }
 
    /**
@@ -225,7 +298,7 @@ Class BMShape extends commonShape {
    RenderSurface() {
       If (NOT this.myHandle)
          Return 0
-      ControlGetPos(&x, &y, &w, &h, this.hWnd)
+      this.GetPos(&x, &y, &w, &h)   ; the picture, not its window (which has the margin)
       If (w <= 0 OR h <= 0)
          Return 0
       GDI.GetHBitmapDimensions(this.myHandle, &bw, &bh)
