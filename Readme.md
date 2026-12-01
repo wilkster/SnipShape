@@ -360,7 +360,7 @@ Some defaults are shared by several kinds of shape:
 |----------------------------|--------------------------------------------------------------------------------------|
 | Color                      | The kind of shape, see [Colors](#colors)                                             |
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
-| Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background, lower opacity gives a paler highlight and the text stays fully dark) |
+| Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background the highlight tints the background and light text stays light; lower opacity gives a fainter tint) |
 | Outline opacity and width  | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline) |
 | Start                      | Arrow and arc arrow: the start end is a second arrowhead, square (flat), round, a circle or pointed |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
