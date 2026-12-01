@@ -371,6 +371,7 @@ Some defaults are shared by several kinds of shape:
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Blur amount                | Blur, Gaussian Blur and Smudge                                                       |
 | Roundness                  | Rectangles only                                                                      |
+| Padding                    | Fill Text with a border only: the space between the text and its border, 1 to 5 times the border width (3 was the old fixed size) |
 | Font, size, style, alignment | Text, Fill Text and Arrow Text. Outline Text and Tags have their own               |
 | Text opacity               | All text except tags                                                                 |
 

@@ -35,6 +35,8 @@ Class TextShape extends CommonShape {
    Static FTOpacity       := IniReadValue("Text", "Fill Text Opacity", 192)
    Static FTOLOpacity     := IniReadValue("Text", "Outline Opacity", 255)
    Static FillOutline     := IniReadValue("Text", "Rectangle Around Text", "None")
+   ; Space between the text and its border, in border widths (border + gap)
+   Static FTPadding       := IniReadValue("Text", "Fill Text Padding", 3)
 
    Static OLFontName      := IniReadValue("Text", "Outline Font Name", "Verdana")
    Static OLFontStyle     := IniReadValue("Text", "Outline Font Style", "Bold")
@@ -65,6 +67,7 @@ Class TextShape extends CommonShape {
       this.TCOpacity            := TextShape.TCOpacity
       this.FTOpacity            := TextShape.FTOpacity
       this.FillOutline          := TextShape.FillOutline
+      this.FTPadding            := TextShape.FTPadding
       this.FTOLOpacity          := TextShape.FTOLOpacity
       this.OLOpacity            := TextShape.OLOpacity
       this.OLFillThickness      := TextShape.OLFillThickness
@@ -691,13 +694,15 @@ Class TextShape extends CommonShape {
             ; Slight offset so text is somewhat in the arrowhead
          Case Shapes.SHAPE_FILLTEXT:
             ; right now it draws it at the txt locations
+            ; Border + gap: FTPadding border widths (shape bar Padding, 1-5)
+            gap := outlineThickness * (this.FTPadding ?? 3)
             If (this.FillOutline = "Ellipse") {
                ; Smallest ellipse around the text box: the box scaled by Sqrt(2), so its
                ; corners touch the ellipse. Then the same border + gap as the rectangle.
-               pad.l := pad.r := Ceil((Sqrt(2) - 1) / 2 * txt.W + outlineThickness * 3)
-               pad.t := pad.b := Ceil((Sqrt(2) - 1) / 2 * txt.H + outlineThickness * 3)
+               pad.l := pad.r := Ceil((Sqrt(2) - 1) / 2 * txt.W + gap)
+               pad.t := pad.b := Ceil((Sqrt(2) - 1) / 2 * txt.H + gap)
             } Else
-               pad.l := pad.r := pad.t := pad.b := (this.FillOutline = "None") ? 0 : outlineThickness * 3
+               pad.l := pad.r := pad.t := pad.b := (this.FillOutline = "None") ? 0 : Ceil(gap)
             txt.x += pad.l, txt.y += pad.t
          Default:
             ; Enlarge draw rectangle by a bit for outline text to prevent clipping
