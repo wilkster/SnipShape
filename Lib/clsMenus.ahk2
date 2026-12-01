@@ -318,8 +318,10 @@ Class ShapeMenus {
       ; Edit, rotate/flip, Duplicate, Copy, Delete, and in its ... menu reset, z-order,
       ; transparent background and the tag numbering. Here: copy its style to paste onto
       ; other shapes (or a group, from the group box's menu).
-      If ShapeStyles.CanCopy(ShapeObj)
+      If ShapeStyles.CanCopy(ShapeObj) {
          ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Copy Style", "colors.ico")
+         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Set Shape Defaults", "Reset.ico")
+      }
       If ShapeStyles.CanPaste(ShapeObj)
          ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Paste Style (from " ShapeStyles.Copied.Name ")", "Paste.ico")
       ; Nothing for this shape: no menu
@@ -376,6 +378,11 @@ Class ShapeMenus {
             SetTimer(ToolTip, -2000)
          Case ItemName ~= "^Paste Style":
             ShapeMenus.PasteStyle(shapeObj.Gui, [shapeObj])
+         Case ItemName = "Set Shape Defaults":
+            ShapeStyles.SetDefaultsFrom(shapeObj)
+            ShapeBar.Redraw()   ; in a drawing mode it shows the defaults
+            ToolTip("New " RegExReplace(shapeObj.ShapeName, "\s*-.*$") " shapes will look like this one")
+            SetTimer(ToolTip, -2000)
          Default:
       }
       MyMenu.delete()

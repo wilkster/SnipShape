@@ -733,6 +733,9 @@ The hotkeys while hovering over a shape, or with one selected:
 - The right mouse button on a shape copies and pastes styles:
   - **Copy Style** remembers the shape's color and everything on its shape bar (thickness, opacities, outline, fill,
     Roundness, arrow Start, fonts...).
+  - **Set Shape Defaults** makes that same style the default for new shapes of its kind: the next one you draw looks
+    like this one. Its color becomes the default color of its group (see [Colors](#colors)). The defaults are kept
+    when SnipShape closes.
   - **Paste Style (from Arrow)** gives another shape that style, one undo step. Only what the two shapes have in
     common is changed: an arrow's style on a line sets its color, thickness and opacity; a thickness too large for the
     shape is set to its largest. Shown once a style is copied and the paste would change something.
