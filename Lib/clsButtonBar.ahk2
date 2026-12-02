@@ -42,6 +42,13 @@ Class ButtonBar extends DrawnBar {
    Static bbGui      := 0       ; the window (Gui); other code reads bbGui.hWnd
    Static Pinned     := 1       ; pin button state (SyncPin)
    Static _pressed   := 0       ; index of the cell being pressed
+   ; Category menus work as a menu bar: with one open, sliding the mouse onto another
+   ; category opens that one (_MenuLoop, _MenuSlide)
+   Static _menuIdx    := 0      ; category whose menu is open
+   Static _slideTo    := 0      ; category to open next (the mouse slid onto it)
+   Static _slideTimer := 0
+   Static _lastClosed := 0      ; {Idx, Tick} of the last menu closed (a click on its own button)
+   Static _wasUp      := false  ; the left button was up since this menu opened
    Static _shapeIcons := 0      ; ImageList of the shape menu icons, made when first needed
    /**
     * Read the settings, make the window and lay out the buttons
@@ -75,7 +82,7 @@ Class ButtonBar extends DrawnBar {
       o  := Round(2 * this.DPIFactor)   ; spacing
       cells := []
       cells.Push({ Gap: this.Margin * 3, Size: bs, File: "Close.ico", Tip: "Close Active Snip (Esc)", Action: this.CloseSnip.Bind(this) })
-      for cat in ["Arrows", "Shapes", "Free Hand", "Highlighters", "Redact", "Text", "Stickies", "Tool"] {
+      for cat in ["Arrows", "Shapes", "Free Hand", "Highlighters", "Redact", "Text", "Tool", "Stickies"] {
          If (cat = "Stickies") {
             ; Picture shapes, not a shape list: opens the sticky bar on press, so a picture
             ; can be picked in one sweep (as the color popup)
@@ -128,6 +135,11 @@ Class ButtonBar extends DrawnBar {
       cell := this.Items[idx]
       If (cell.Disabled)
          Return
+      ; A click on the button of the menu that is open closes it (the click closed the
+      ; menu just now): don't open it again, as a menu bar
+      lc := this._lastClosed
+      If (cell.Kind = "Menu" AND lc AND lc.Idx = idx AND A_TickCount - lc.Tick < 300)
+         Return
       this._pressed := idx
       this.Redraw()
       If (cell.Kind = "Menu") {
@@ -151,12 +163,60 @@ Class ButtonBar extends DrawnBar {
    ; Shape menu of a category button; the snip keeps its draw mode while it is open
    Static _OpenMenu(idx) {
       Try
-         this._GuardedMenu(this.SnipObj, () => this.PostShapeMenu(this.Items[idx].Sub))
+         this._GuardedMenu(this.SnipObj, () => this._MenuLoop(idx))
       Finally {
-         this._pressed := 0
+         this._lastClosed := { Idx: this._menuIdx, Tick: A_TickCount }
+         this._menuIdx := 0, this._pressed := 0
          this.Redraw()
       }
    }
+   /**
+    * Show a category's menu beside its button. While it is open, sliding the mouse onto
+    * another category button closes it and opens that one (as Chrome's or Windows' menu
+    * bar), all inside one _GuardedMenu, so the snip doesn't flicker active/inactive. The
+    * button of the open menu looks pressed.
+    * @param {Integer} idx - category cell
+    */
+   Static _MenuLoop(idx) {
+      this._slideTimer := this._slideTimer || this._MenuSlide.Bind(this)
+      Loop {
+         this._menuIdx := idx, this._slideTo := 0
+         this._wasUp := false   ; a press counts only after the button has been released
+         this._pressed := idx
+         this.Redraw()
+         SetTimer(this._slideTimer, 40)
+         Try
+            this.PostShapeMenu(this.Items[idx].Sub, this.Items[idx])   ; blocks here
+         Finally
+            SetTimer(this._slideTimer, 0)
+         If NOT (idx := this._slideTo)
+            Break
+      }
+   }
+   ; Timer while a category menu is open. A menu holds the mouse, so the bar gets no mouse
+   ; messages meanwhile, and the menu doesn't take a press on the bar (one of this script's
+   ; windows, never activated) as a click outside it: it keeps the press waiting. So:
+   ;   - the mouse on another category button switches to its menu
+   ;   - a new press anywhere on the bar closes the menu; the waiting press then reaches the
+   ;     bar as a normal click (Stickies opens, Clipboard copies...). On the open menu's own
+   ;     button that click would reopen it: Click ignores it (_lastClosed)
+   ; "New": after the button was released, so the press that opened the menu doesn't count.
+   Static _MenuSlide() {
+      idx  := this._MouseItem(&x, &y)
+      down := this._LeftDown()
+      If NOT down
+         this._wasUp := true
+      If (idx AND idx != this._menuIdx AND this.Items[idx].Kind = "Menu" AND NOT this.Items[idx].Disabled) {
+         this._slideTo := idx
+         SetTimer(this._slideTimer, 0)
+         EndMenu()
+      } Else If (down AND this._wasUp AND this.MouseOver) {
+         SetTimer(this._slideTimer, 0)
+         EndMenu()
+      }
+   }
+   ; The left mouse button is down now (physical state; tests replace it)
+   Static _LeftDown() => DllCall("GetAsyncKeyState", "Int", 0x01, "Short") & 0x8000   ; VK_LBUTTON
    ; Right click on a category button: its shape menu, as a left click (the category's
    ; defaults are set on the shape bar once a shape is picked)
    Static RightClick() {
@@ -236,7 +296,7 @@ Class ButtonBar extends DrawnBar {
     * Build and display the shape selection popup menu for a shape category button
     * @param {Array} SubButtons - Array of "CursorName - HotkeyChar" strings defining the menu entries
     */
-   Static PostShapeMenu(SubButtons) {
+   Static PostShapeMenu(SubButtons, cell?) {
       this.MenuShapes.Delete()
       For Button in SubButtons {
          sna      := StrSplit(Button, "-")
@@ -247,7 +307,20 @@ Class ButtonBar extends DrawnBar {
          If (icon := this.ShapeIcon(bn))
             this.MenuShapes.SetIcon(bn, "HICON:" icon, , 0)
       }
-      this.MenuShapes.Show()
+      ; Beside its button (right of a vertical bar, below a horizontal one), so it doesn't
+      ; cover the other buttons the mouse can slide onto; at the mouse without a cell
+      If IsSet(cell) {
+         WinGetPos(&wX, &wY,,, this.hWnd)
+         cm := CoordMode("Menu", "Screen")
+         Try {
+            If (this.Vertical)
+               this.MenuShapes.Show(wX + this.BarW, wY + cell.Y)
+            Else
+               this.MenuShapes.Show(wX + cell.X, wY + this.BarH)
+         } Finally
+            CoordMode("Menu", cm)
+      } Else
+         this.MenuShapes.Show()
       ; Blocks here
       this.MenuShapes.Delete()
    }

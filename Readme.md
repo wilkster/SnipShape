@@ -298,6 +298,9 @@ A toolbar can appear to the left of each active snip to provide quick access to 
 Each toolbar button represents a shape or tool.
 
 - Click (left or right) a category button to open its list of shapes, and pick the shape or tool to draw next.
+  The list opens beside its button. With one open, move the mouse onto another category button to switch to its
+  list, as in a program's menu bar; click the open list's button again to close it. Clicking another toolbar button
+  (Stickies, Clipboard, ...) closes the list and does what that button does.
 - A shape's settings (thickness, opacity, fonts, ...) are on the [shape bar](#shape-bar) that appears once a shape is
   picked: changing them there sets the default for new shapes of that kind.
 
