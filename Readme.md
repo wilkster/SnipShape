@@ -402,7 +402,8 @@ Some defaults are shared by several kinds of shape:
   - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
     picture back to its own size, or a text shape back to its original font size. Undo puts it back.
   - **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
-    step down (the same as Alt-Click). Undo puts it back where it was.
+    step down (the same as Alt-Click). Undo puts it back where it was. For a selected Redact, Pixelate, Blur or
+    Gaussian Blur box these two are buttons on the bar instead, and it has no ⋯ menu.
   - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
   - **Rotate +45 / Rotate -45** (pictures): turns the picture by 45 degrees. It grows to fit the turned picture,
     with transparent corners (they can still be clicked to grab it), keeps the size it is shown at and stays

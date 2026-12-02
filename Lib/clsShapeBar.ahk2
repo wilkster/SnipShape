@@ -322,8 +322,15 @@ Class ShapeBar extends DrawnBar {
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipHorz.ico", Tip: "Flip left/right", Action: this._RotateFlip.Bind(this, shp, 0, 2) })
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipVert.ico", Tip: "Flip top/bottom", Action: this._RotateFlip.Bind(this, shp, 0, 1) })
          }
-         If ((more := this._MoreActions(shp)).Length)
+         more := this._MoreActions(shp)
+         If (this._IsRedactBox(shp)) {
+            ; Redact boxes are often pushed under other shapes, and z-order is all their
+            ; ... menu would hold: its items are buttons instead
+            For a in more
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: a.Icon, Tip: a.Text, Action: a.Action })
+         } Else If (more.Length) {
             cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, shp) })
+         }
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Duplicate.ico", Tip: "Duplicate selected shape (Ctrl-D)", Action: this._Duplicate.Bind(this, shp) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape", Action: (*) => ShapeGroup.CopyShapes(shp.Gui, [shp]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shape (Del)", Action: (*) => ShapeSelect.Delete() })
@@ -648,6 +655,19 @@ Class ShapeBar extends DrawnBar {
          list.Push({ Text: "Tag Scheme", Icon: "Tag.cur", Sub: sub })
       }
       Return list
+   }
+   /**
+    * Redact, Pixelate, Blur and Gaussian Blur boxes: their ... menu actions (z-order) go on
+    * the bar as buttons
+    * @param {commonShape} shp
+    * @returns {Boolean}
+    */
+   Static _IsRedactBox(shp) {
+      Switch shp.Shape {
+         Case Shapes.SHAPE_REDAC, Shapes.SHAPE_PIXELATE, Shapes.SHAPE_BLUR, Shapes.SHAPE_GAUS_BLUR:
+            Return true
+      }
+      Return false
    }
    ; Tooltip of the ... button: what is in its menu
    Static _MoreTip(list) {
