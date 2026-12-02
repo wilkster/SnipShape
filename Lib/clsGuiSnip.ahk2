@@ -66,6 +66,7 @@ Class GuiSnip extends Gui {
       ; Caption drag above the monitor top: put back what Windows corrects (see WM_SIZEEMOVE_GUI)
       this._dragging := false
       this._wantPos  := 0
+      this._dragMon  := 0
       super.OnMessage(0x0046, this.WM_WINDOWPOSCHANGING_GUI.Bind(this))
       super.OnMessage(0x006, this.WM_ACTIVATE_GUI.Bind(this))
    }
@@ -864,15 +865,31 @@ Class GuiSnip extends Gui {
             ; snipObj.PostAction(UnDo.MOVE_SNIP) ; may not be a good idea
             this._dragging := true
             this._wantPos  := 0
+            ; Work area for the bar's place while dragging (the final Show redoes it,
+            ; e.g. when the snip ends on another monitor)
+            this._dragMon  := windowMonArea(snipObj.hWnd)
          Case 0x216: ; dragging
             ; lParam is pointer to a rect structure of new position
             ; better than WinGetPos while dragging
+            ; Keep this light (no ButtonBar.Show): a slow handler lags the move loop
             X := NumGet(lParam, 0, "Int"), Y := NumGet(lParam, 4, "Int")
             If (this._dragging)
                this._wantPos := { X: X, Y: Y }
-            ButtonBar.Show(snipObj.hWnd, , X, Y)
+            If (ButtonBar.Enabled AND this._dragMon) {
+               pos := ButtonBar.BarPos(X, Y, NumGet(lParam, 8, "Int") - X, this._dragMon)
+               WinMove(pos.X, pos.Y, , , ButtonBar.bbGui)
+            }
          Case 0x232: ; done dragging
+            ; No WM_MOVING if the snip was clicked without moving: show it where it is
+            ; Handle case where we wind up on another monitor
+            If (ButtonBar.Enabled) {
+               If (want := this._wantPos)
+                  ButtonBar.Show(snipObj.hWnd, , want.X, want.Y)
+               Else
+                  ButtonBar.Show(snipObj.hWnd)
+            }
             this._dragging := false
+            this._dragMon  := 0
             ; keep the position a little longer: the push-back comes as the loop ends
             SetTimer(() => this._wantPos := 0, -300)
          Default:
