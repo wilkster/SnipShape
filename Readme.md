@@ -590,9 +590,11 @@ shape, or the selected group (see [Colors](#colors)).
 - **Themes**: for a color in the first five rows the color wheel also has **Set Theme**. It takes the color and fills
   the other five colors of that row with ones that go with it, from a menu of schemes: **Analogous + Accent**
   (neighbouring hues and the opposite one), **Triadic + Tints**, **Split Complementary + Tints**, **Monochrome**
-  (lighter and darker steps of one hue) or **Hexadic** (six hues evenly around the wheel). The colors are worked out
-  in OKLCH, so they look equally bright and strong; a grey gives lightness steps. The color you edited stays in its
-  cell. The row's old colors are replaced (no undo), and colors 1-9 are also the number keys' colors.
+  (lighter and darker steps of one hue), **Hexadic** (six hues evenly around the wheel) or **Harmonized** (the two
+  neighbouring hues, softened, plus the opposite family a little more muted with its middle as an accent). The
+  colors are worked out in OKLCH, so they look equally bright and strong. A grey gives lightness steps, except
+  Harmonized, which starts from a soft blue so a neutral color still gives a colorful theme. The color you edited
+  stays in its cell. The row's old colors are replaced (no undo), and colors 1-9 are also the number keys' colors.
 - The ring marks the current color.
 
 #### Color wheel
