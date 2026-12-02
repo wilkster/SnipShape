@@ -474,6 +474,17 @@ GetCursorPos(&X, &Y) {
 SetCursorPos(X, Y) {
    Return DllCall("User32\SetCursorPos", "int", X, "int", Y)
 }
+;----------------------------------------------------------------------------
+; Return the handle for the monitor under the current mouse cursor
+; Returns 0,1,2 ... based on monitor ID
+;----------------------------------------------------------------------------
+getMonitorUnderMouse() {
+   DllCall("User32\GetCursorPos", "uint64*", &POINT:=0)
+   ; Get Monitor under cursor pack a POINT structure
+   hMon := DllCall("User32\MonitorFromPoint", "Int64", POINT, "UInt", 0, "Ptr")
+   ; hMon := DllCall("User32\MonitorFromPoint", "uint64*", &POINT, UInt32, 0, IntPtr)
+   Return hMon
+}
 /**
  * Return active monitor metrics based on the current cursor position
  * @param {Integer} [workArea=1] - If true, exclude the taskbar from the returned area
@@ -497,8 +508,17 @@ windowMonArea(hWnd, workArea := 1) {
    hMon := DllCall("User32\MonitorFromWindow", "Ptr", hWnd, "UInt", MONITOR_DEFAULTTONEAREST, "Ptr")
    DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
    base := workArea ? mnInfo.rcWork : mnInfo.rcMonitor
-   Area := { X: base.x1, Y: base.y1, X2: base.x2, Y2: base.y2, W: base.W, H: base.H }
+   Area := { X: base.x1, Y: base.y1, X2: base.x2, Y2: base.y2, W: base.W, H: base.H , hnd: hMon}
    Return Area
+}
+;----------------------------------------------------------------------
+;  Get the Monitor ID (handle) of the monitor containing the specified window
+;----------------------------------------------------------------------
+MonitorNearWindow(hWnd) {
+   Static MONITOR_DEFAULTTONEAREST := 0x00000002
+   ; returns the handle to the monitor,
+   hMonitor := DllCall("User32\MonitorFromWindow", "Ptr", hWnd, "Uint64", MONITOR_DEFAULTTONEAREST)
+   Return hMonitor
 }
 /**
  * Return the bounding area covering all monitors combined

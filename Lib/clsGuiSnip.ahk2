@@ -876,18 +876,14 @@ Class GuiSnip extends Gui {
             If (this._dragging)
                this._wantPos := { X: X, Y: Y }
             If (ButtonBar.Enabled AND this._dragMon) {
+               If (MonitorNearWindow(snipObj.hWnd) != this._dragMon.Hnd) {
+                  ; Different monitor, update active monitor info
+                  this._dragMon  := windowMonArea(snipObj.hWnd)
+               }
                pos := ButtonBar.BarPos(X, Y, NumGet(lParam, 8, "Int") - X, this._dragMon)
                WinMove(pos.X, pos.Y, , , ButtonBar.bbGui)
             }
          Case 0x232: ; done dragging
-            ; No WM_MOVING if the snip was clicked without moving: show it where it is
-            ; Handle case where we wind up on another monitor
-            If (ButtonBar.Enabled) {
-               If (want := this._wantPos)
-                  ButtonBar.Show(snipObj.hWnd, , want.X, want.Y)
-               Else
-                  ButtonBar.Show(snipObj.hWnd)
-            }
             this._dragging := false
             this._dragMon  := 0
             ; keep the position a little longer: the push-back comes as the loop ends
