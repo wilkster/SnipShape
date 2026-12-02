@@ -638,7 +638,7 @@ snip menu's **Replace Background Color**.
 
 ### Reshaping shapes (control points)
 
-<!-- Screenshot: a bent arrow, a bracket with a moved notch, and a connector with a moved middle segment -->
+<img src="Snips/ControlPointExample.png" alt="Control Point Examples" width="400">
 
 Some shapes have an extra round handle (a control point) in addition to the resize handles. Dragging it reshapes the
 shape instead of resizing it. Undo/redo, duplicating and saving keep the new shape.
@@ -668,7 +668,7 @@ indicates the shape can be moved, resized, or adjusted. The cursor will change
 to a resize icon or open hand icon depending on where you hover.
 - Resize a shape by clicking and dragging one of the resize handles (shown with
 the resize cursor). All shapes and text objects can be resized this way. A picture shape's handles can be grabbed
-a little outside the picture too, as for drawn shapes.
+a little outside the picture too, as for drawn shapes. Control points may exist to extend callouts or adjust the shape in other ways.
 - Move a shape by clicking and dragging the focus rectangle when the hand cursor is displayed.
 - When hovering, use the arrow keys (Up, Down, Left, Right) to move the shape without using the
 mouse. Movement snaps to the grid.
@@ -769,7 +769,7 @@ The hotkeys while hovering over a shape, or with one selected:
 
 ### Selecting a group of shapes
 
-<!-- Screenshot: a dashed group box around several shapes, with its right-click menu -->
+<img src="Snips/GroupExample.png" alt="Group Example" width="500">
 
 Shift-drag on an empty part of the snip to draw a selection rectangle (in a drawing mode, use Ctrl+Shift-drag, since
 Shift alone squares the shape you draw). Every shape fully inside the rectangle is selected, and a dashed box is drawn
