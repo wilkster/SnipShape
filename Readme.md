@@ -369,7 +369,7 @@ Some defaults are shared by several kinds of shape:
 | Outline opacity and width  | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline) |
 | Start                      | Arrow and arc arrow: the start end is a second arrowhead, square (flat), round, a circle or pointed |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
-| Blur amount                | Blur, Gaussian Blur and Smudge                                                       |
+| Blur amount, Block Size    | Blur, Gaussian Blur and Smudge; Pixelate. One scale (1 to 60, in picture pixels) for all three, so the same value obscures about as much with each, on any monitor scale |
 | Roundness                  | Rectangles only                                                                      |
 | Border Width, Padding Factor | Fill Text and Left/Right Arrow Text, each a % of the font size, so they grow with the text: the border width (0 to 50%), and the space from the text to the border's outer edge (0 to 100%; none for Fill Text without a border). Changing one doesn't change the other |
 | Font, size, style, alignment | Text, Fill Text and Arrow Text. Outline Text and Tags have their own               |
@@ -389,7 +389,8 @@ Some defaults are shared by several kinds of shape:
 - **Lists** (font, style, alignment, ...): click to choose, or turn the mouse wheel over it.
 - **Type**: for selected text shapes, changes them to another text type (Text, Fill Text, Outline Text, Tag, Left/Right
   Arrow Text). The text, font and color are kept, the shapes stay centered where they were, and a single undo changes
-  them back. It doesn't react to the wheel.
+  them back. For selected Pixelate, Blur and Gaussian Blur shapes it switches between those three, keeping the amount.
+  It doesn't react to the wheel.
 - **Edit** (for a selected text shape): edit the text, the same as Alt-click.
 - **Rotate and flip** (for a selected picture shape): rotate +90 / -90, flip left/right / top/bottom. Each can be
   undone. Rotate +45 / -45 is in the ⋯ menu.

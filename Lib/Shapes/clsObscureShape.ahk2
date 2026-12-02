@@ -87,7 +87,7 @@ Class ObscureShape extends commonShape {
       scaleTag := "-" . W . "-" . H ; Bitmap size is part of brush tag
       Switch this.Shape {
          Case Shapes.SHAPE_PIXELATE: ; Time 9ms
-            param := Round(Constrain(1, Min(W, H) / 2, this.Factor * this.DPIScale))
+            param := Round(Constrain(1, Min(W, H) / 2, this.Factor))
             brushKey := param . scaleTag
             If (this.imageBrush := this.SnipObj.GetBrush(this.Shape, brushKey)) {
                ; debug("Reusing a obscure brush " this.shapeName " brush " brushKey)
@@ -116,7 +116,7 @@ Class ObscureShape extends commonShape {
             }
 
          Case Shapes.SHAPE_GAUS_BLUR:
-            param := Constrain(0, 255, Round(this.Factor * this.DPIScale))
+            param := Constrain(0, 255, Round(this.Factor * 2))
             brushKey := param . scaleTag
             If (this.imageBrush := this.SnipObj.GetBrush(this.Shape, brushKey)) {
                ; debug("Reusing a " this.shapeName " brush")
@@ -202,6 +202,41 @@ Class ObscureShape extends commonShape {
    Refresh() {
       this.createImageBrush()
       this.RefillFace()
+   }
+
+   /**
+    * The types the shape bar's Type list switches between, in menu order. Their amount
+    * (Factor) is in picture pixels and normalized (Gaussian is scaled in createImageBrush),
+    * so it is kept when the type changes.
+    * @type {Array}
+    */
+   Static Types => [Shapes.SHAPE_PIXELATE, Shapes.SHAPE_BLUR, Shapes.SHAPE_GAUS_BLUR]
+
+   /**
+    * Change this shape to another obscure type (e.g. Blur to Pixelate), keeping its place
+    * and amount. One undo step (the type is part of StyleInfo).
+    * @param {Integer} newShape - Shapes.SHAPE_* value from Types
+    * @param {String} [undoTag] - Undo tag when several shapes are changed as one step
+    */
+   ChangeType(newShape, undoTag := "") {
+      If (newShape = this.Shape)
+         Return
+      this.PostAction(UnDo.SHAPE_STYLE, undoTag || UnDo.NewTag("ObscureType"))
+      this.Shape     := newShape
+      this.ShapeName := commonShape.TypeName(newShape)
+      this.Refresh()
+      this.Gui.Dirty++
+   }
+
+   /**
+    * Style info for undo/redo, with the type (ChangeType)
+    * @returns {Object}
+    */
+   StyleInfo() {
+      info := super.StyleInfo()
+      info.Shape     := this.Shape
+      info.ShapeName := this.ShapeName
+      Return info
    }
    /**
     * Move the shape and optionally refresh if H/W changed

@@ -54,7 +54,7 @@ Class ShapeBar extends DrawnBar {
       "TCOpacity", "Center Opacity", "TagScheme", "Numbering", "OLOpacity", "Edge Opacity",
       "OLBlur", "Edge Blur", "OLFillThickness", "Edge Width")
    ; Cell widths (at 96 DPI) of lists, by Param
-   Static ListWidths := Map("FontName", 124, "FillOutline", 116, "TextType", 128)
+   Static ListWidths := Map("FontName", 124, "FillOutline", 116, "Type", 128)
 
    Static __New() {
       ; The window never takes the focus (a deactivated snip leaves its draw mode)
@@ -99,15 +99,15 @@ Class ShapeBar extends DrawnBar {
             }
          }
          defs := this._GroupDefs(types)
-         If this._AllText(ShapeGroup.List)
-            defs.InsertAt(1, this._TypeDef())
+         If (fam := this._TypeFamily(ShapeGroup.List))
+            defs.InsertAt(1, this._TypeDef(fam))
          Return { Group: true, Single: 0, Shape: types.Length = 1 ? types[1] : 0, Count: ShapeGroup.List.Length
             , Defs: defs, Color: color, Sig: sig }
       }
       If (ShapeSelect.SnipObj = SnipObj AND (s := ShapeSelect.Current)) {
          defs := this._GroupDefs([s.Shape])
-         If this._AllText([s])
-            defs.InsertAt(1, this._TypeDef())
+         If (fam := this._TypeFamily([s]))
+            defs.InsertAt(1, this._TypeDef(fam))
          Return { Group: true, Single: s, Shape: s.Shape, Count: 0, Defs: defs
             , Color: ShapeGroup._HasColor(s), Sig: "S" ShapeSelect.Id "," s.Shape }
       }
@@ -141,20 +141,40 @@ Class ShapeBar extends DrawnBar {
       }
       Return defs
    }
-   Static _AllText(list) {
-      For ShapeObj in list
-         If (ShapeObj.Source != "Text")
-            Return false
-      Return list.Length > 0
+   /**
+    * Shape class whose types all the shapes can switch between (the Type list): TextShape
+    * for text, ObscureShape for pixelate/blur/gaussian blur. 0 = none (mixed, or other shapes)
+    * @param {Array} list - shapes
+    * @returns {Class|Integer}
+    */
+   Static _TypeFamily(list) {
+      fam := 0
+      For ShapeObj in list {
+         cls := 0
+         For c in [TextShape, ObscureShape]
+            If (ShapeObj is c AND this._HasType(c, ShapeObj.Shape))
+               cls := c
+         If (NOT cls OR (fam AND fam != cls))
+            Return 0
+         fam := cls
+      }
+      Return fam
+   }
+   Static _HasType(cls, shapeType) {
+      For t in cls.Types
+         If (t = shapeType)
+            Return true
+      Return false
    }
    /**
-    * Definition of the Type list of selected text shapes (TextShape.ChangeType)
+    * Definition of the Type list of the selected shapes (their class's ChangeType)
+    * @param {Class} fam - from _TypeFamily
     */
-   Static _TypeDef() {
+   Static _TypeDef(fam) {
       names := []
-      For tType in TextShape.Types
-         names.Push(TextShape.TypeName(tType))
-      Return { Key: "TextType", Title: "Type", Param: "TextType", Unit: "", Values: names, Apply: "Type", Range: 0 }
+      For tType in fam.Types
+         names.Push(commonShape.TypeName(tType))
+      Return { Key: "Type", Title: "Type", Param: "Type", Unit: "", Values: names, Apply: "Type", Range: 0 }
    }
    ; New shapes of this type have a color that can be set (whiteout and redact sample theirs)
    Static _DrawHasColor(mode) => Shapes.ColorCat.Has(mode)
@@ -851,7 +871,7 @@ Class ShapeBar extends DrawnBar {
       list := []
       If (d.Apply = "Type") {
          For ShapeObj in this._List()
-            list.Push(TextShape.TypeName(ShapeObj.Shape))
+            list.Push(commonShape.TypeName(ShapeObj.Shape))
          Return list
       }
       For ShapeObj in this._List()
@@ -922,17 +942,21 @@ Class ShapeBar extends DrawnBar {
          this._Finish()   ; also the auto clipboard copy, too slow for each notch
    }
    /**
-    * Change the selected text shapes to another text type, one undo step
-    * @param {String} name - type name (TextShape.TypeName)
+    * Change the selected shapes (text, or pixelate/blur) to another type of their family,
+    * one undo step
+    * @param {String} name - type name (commonShape.TypeName)
     */
    Static _SetType(name) {
+      list := this._List()
+      If NOT (fam := this._TypeFamily(list))
+         Return
       newType := 0
-      For tType in TextShape.Types
-         If (TextShape.TypeName(tType) = name)
+      For tType in fam.Types
+         If (commonShape.TypeName(tType) = name)
             newType := tType
-      tag := UnDo.NewTag("TextType"), changed := 0
-      For ShapeObj in this._List() {
-         If (newType AND ShapeObj.Source = "Text" AND ShapeObj.Shape != newType) {
+      tag := UnDo.NewTag("ShapeType"), changed := 0
+      For ShapeObj in list {
+         If (newType AND ShapeObj.Shape != newType) {
             ShapeObj.ChangeType(newType, tag)
             changed++
          }
