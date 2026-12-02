@@ -23,6 +23,7 @@
 #include OCR.ahk2
 #include clsFileOjbect.ahk2
 #include clsSnipDrag.ahk2
+#include clsWindowPick.ahk2
 #Include Shapes\clsTextShape.ahk2
 ; Cancel start of selection with escape, when hidden won't meet WinExist criteria
 #HotIf IsWindowVisible(Snips.guiSSR.hWnd)
@@ -74,6 +75,7 @@ Class Snips {
       this.TrayMenu := Menu()
       this.TrayMenu.AddEntry("Snip Selection (Win-S)", this.startSnip.bind(this), "SnipShape.ico")  ; Creates a new menu item.
       this.TrayMenu.AddEntry("Clipboard Selection (Win-Z)", this.StartClipboard.bind(this), "Clipboard.ico") ; Creates a new menu item.
+      this.TrayMenu.AddEntry("Snip Window or Control", WindowPick.Start.Bind(WindowPick), "screenshot.ico")
       ; OCR Submenu
       this.OCRMenu  := Menu()
       this.TrayMenu.AddEntry("OCR to Clipboard", this.OCRMenu, "OCR.Ico")
@@ -208,6 +210,10 @@ Class Snips {
     * @param {Object} [objSel] - Optional selection state object (unused; present for callback compatibility)
     */
    Static closeSelect(objSel?) {
+      If (WindowPick.Active) {
+         WindowPick.Cancel()
+         Return
+      }
       ; The stage 2 select loop checks this flag: this hotkey suppresses Esc, so its
       ; logical state stays up, and the hook's physical ("P") state can be stale
       ; after a session lock/unlock (reads down until Esc is pressed again), which
@@ -286,8 +292,10 @@ Class Snips {
          ShapeSelect.Clear()   ; click on the background
          Shapes.InitateDrawHandler(SnipObj)
       } else if (hWnd = this.guiSSR.hWnd) {
-         ; Step 2, initiate screen selection
-         Snips.SelectScreenRegion(2, 'LButton')
+         If (WindowPick.Active)
+            WindowPick.Click()   ; snip the outlined window or control
+         Else
+            Snips.SelectScreenRegion(2, 'LButton')   ; Step 2, initiate screen selection
       }
       ; Have to NOT return anything
    }
@@ -397,6 +405,9 @@ Class Snips {
 
 
       ; logGDI("SelectScreenRegion, mode=" mode)
+      ; A window pick in progress gives way to the drag selection
+      If (mode & 0x1 AND WindowPick.Active)
+         WindowPick.Cancel()
       ; Critical(-1) ; Specifying -1 turns on Critical but disables message checks.
       ;----------------------------------------------------------------------
       ; If we are in step one and user wants to cancel by repeating step 1

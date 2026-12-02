@@ -168,6 +168,20 @@ Current key assignments for screen selection (can be modified in the `SnipShape.
 - The `Esc` key aborts the snipping operation.
 - If the selected area is very small, the snip is ignored.
 
+### Snip a window or control by pointing at it
+
+Choose `Snip Window or Control` from the tray menu (or set the `SnipWindowPick` hotkey).
+
+- The window or control under the cursor is outlined, with its size and name.
+- Click to snip the outlined rectangle. A whole window keeps its Windows 11 rounded corners.
+- If another window covers it, the window is brought to the top first (with Freeze Screen on, that snip is taken live).
+- The mouse wheel moves the outline out to the parent panel and the window (wheel up), and back in (wheel down).
+- `Esc` or a right-click cancels.
+- Freeze Screen and Dim Screen apply as for a drag selection. The overlay follows the cursor from monitor to monitor
+  (with Freeze Screen, each monitor is frozen when the cursor enters it).
+- Controls are found when they are their own windows (most classic Windows programs). In browsers and
+  Electron/WPF apps the whole window is one target.
+
 ### Other snipping actions that don't use the mouse
 
 | **Global HotKey** | **Action**                                                                                                                                                                                       |
@@ -816,6 +830,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 <img src="Snips/traymenu.png" alt="Tray Icon Menu" width="300">
 
 - Initiate snip or clipboard selection
+- Snip Window or Control: outline what is under the cursor, click to snip it
 - OCR selection to clipboard (Words, Lines or Table)
 - Freeze Screen Before Selection (toggle)
 - Dim Screen When Selecting - similar to the built-in snipping tool (toggle)
@@ -868,6 +883,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 | `SnipArea2Step1=<#S`             | Start a snip of an area of the screen using the two step method                                     |
 | `ClipArea2Step=<#Z`              | Start the clipboard capture of an area of the screen using the two step method                      |
 | `OCRArea2Step1=<#O`              | Start an OCR of an area of the screen using the two step method                                     |
+| `SnipWindowPick=`                | Start Snip Window or Control (no default key)                                                       |
 | `SnipArea1Step1=^#Lbutton`       | Start a snip of the screen using the one step method (keep hotkey down while dragging)              |
 | `ClipArea1Step1=!#Lbutton`       | Start a clipboard capture of the screen using the one step method (keep hotkey down while dragging) |
 

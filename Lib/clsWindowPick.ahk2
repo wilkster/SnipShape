@@ -1,0 +1,330 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description Snip Window or Control (tray menu, optional SnipWindowPick hotkey)
+ *
+ * Puts up the selection overlay (Snips.guiSSR) on the cursor's monitor and
+ * outlines the window or control under the cursor; a click snips the outlined
+ * rectangle. Kept apart from the drag selection (Snips.SelectScreenRegion) so
+ * that one doesn't change.
+ *   - Wheel up/down: from the control out to its parents and the window, and back
+ *   - Esc or right-click: cancel
+ *
+ * The top-level windows are listed once at the start, in z-order (the overlay
+ * covers the screen, so WindowFromPoint can't be used). Controls are found with
+ * ChildWindowFromPointEx from the top-level window down; that looks only inside
+ * the window, so the overlay doesn't get in the way. Rectangles are clipped to
+ * the overlay's monitor. Freeze Screen and Dim Screen apply as for the drag.
+ * The overlay follows the cursor to another monitor (Follow, a 30 ms timer):
+ * there it is rebuilt for that monitor's size and DPI, its windows are listed
+ * again, and with Freeze Screen that monitor is frozen at that moment.
+ *
+ * Only windows with their own HWND are found: in browsers, Electron and WPF apps
+ * the whole window is one target. (UI Automation for panels there: deferred.)
+ ***********************************************************************/
+#include libMisc.ahk2
+#include clsGDIp.ahk2
+#include clsBitmap.ahk2
+
+#HotIf WindowPick.Active
+   WheelUp::   WindowPick.Wheel(1)
+   WheelDown:: WindowPick.Wheel(-1)
+   RButton::   WindowPick.Cancel()
+#HotIf
+
+Class WindowPick {
+   Static Active := false
+   Static Mon    := 0       ; the overlay's monitor (screen pixels)
+   Static Tops   := []      ; top-level windows in z-order: {hWnd, R, Top}
+   Static Chain  := []      ; targets under the cursor, deepest first: {hWnd, R, Top}
+   Static Level  := 1       ; index into Chain (the wheel changes it)
+   Static Target := 0       ; Chain[Level], or 0 over nothing
+   Static Surf   := ""      ; DIBSurface on Snips.guiSSR
+   Static Freeze := ""      ; Snips.OverlayScreen when Freeze Screen is on
+   Static Res    := ""      ; pens, brushes and label while active
+   Static Fill   := 0x01000000
+   Static onMove := ""      ; bound WM_MOUSEMOVE handler
+   Static onTimer := ""     ; bound Follow timer
+
+   /**
+    * Start picking (tray menu, hotkey). Starting again while active cancels.
+    */
+   Static Start(*) {
+      If (this.Active) {
+         this.Cancel()
+         Return
+      }
+      ; Not while a drag selection is showing
+      If (IsWindowVisible(Snips.guiSSR.hWnd))
+         Return
+      this.Active := true
+      Snips.SnipMode := 1   ; cross cursor over the overlay (Cursor.WM_SETCURSOR)
+      this.ShowOn(activeMonArea(0))
+      OnMessage(0x200, this.onMove := this.MouseMove.Bind(this))   ; WM_MOUSEMOVE
+      ; The overlay covers one monitor and gets no mouse moves off it: follow the cursor
+      SetTimer(this.onTimer := this.Follow.Bind(this), 30)
+   }
+   /**
+    * Put the overlay on a monitor: freeze it (Freeze Screen), list its windows, and
+    * build the surface, pens and label for its size and DPI
+    * @param {Object} M - Monitor area (activeMonArea)
+    */
+   Static ShowOn(M) {
+      Critical
+      this.Mon := M
+      ; The new freeze is made before the old one (other monitor) is released
+      this.Freeze := Snips.captureStatic ? Snips.OverlayScreen(M) : ""
+      ; After the freeze, so the outlines match the frozen picture
+      this.Snapshot()
+
+      this.Res  := ""   ; the label uses the old surface's graphics: release it first
+      this.Surf := DIBSurface(M.W, M.H, Snips.guiSSR.hWnd)
+      G := this.Surf.G
+      GDIp.SetSmoothingMode(G, 1)
+      GDIp.SetCompositingMode(G, 1)   ; copy: the hole replaces the dimming
+      dim       := Snips.dimScreen
+      this.Fill := dim ? 0x60000000 : 0x01000000   ; some alpha so the overlay gets the mouse
+      SBW       := Settings.SnippingBorderWidth * (dim ? 1 : 1.2)
+      color     := RGBval(Settings.SnipBorderColor)
+      pens      := GDIp.Pens()
+      brushes   := GDIp.Brushes()
+      pBorder   := pens.Add(0xFF000000 | color, Settings.SnippingBorderWidth)
+      pSolid    := pens.Add(0x80000000 | BlackOrWhite(color), SBW)
+      GDIp.SetPenAlignment(pBorder, 1)   ; inside the edge
+      GDIp.SetPenAlignment(pSolid, 1)
+      GDIp.SetPenDashArray(pBorder, [SBW / 4, SBW / 2])
+      this.Res := { Pens: pens, Brushes: brushes, pBorder: pBorder, pSolid: pSolid
+                  , bHole: brushes.Add(0x01000000), Label: shortText(G) }
+
+      this.Chain  := [], this.Level := 1, this.Target := 0
+      this.Surf.GraphicsClear(this.Fill)
+      If NOT IsWindowVisible(Snips.guiSSR.hWnd)
+         Snips.guiSSR.Show("X0 Y0 W0 H0")   ; activated, so Esc reaches its hotkey
+      this.Surf.UpdateLayer(M.X, M.Y)
+      ; A freeze made on a move is shown after the overlay: keep the overlay above it
+      If (this.Freeze)
+         SetWindowTop(Snips.guiSSR.hWnd)
+      this.Hover(true)
+   }
+   /**
+    * Timer: when the cursor has left the overlay's monitor, move the overlay to the
+    * monitor it is on now. (Between the move and this check, up to 30 ms, a click
+    * there reaches the window under it.)
+    */
+   Static Follow() {
+      If (NOT this.Active)
+         Return
+      GetCursorPos(&x, &y)
+      M := this.Mon
+      If (x < M.X OR x >= M.X2 OR y < M.Y OR y >= M.Y2)
+         this.ShowOn(activeMonArea(0))
+   }
+   /**
+    * List the top-level windows that can be picked, in z-order, with their
+    * rectangles clipped to the monitor
+    */
+   Static Snapshot() {
+      this.Tops := []
+      pid := ProcessExist()
+      For h in WinGetList() {
+         Try {
+            If (NOT IsWindowVisible(h) OR WinGetMinMax(h) = -1 OR IsWindowCloaked(h))
+               Continue
+            ; Click-through windows (overlays) can't be pointed at
+            If (WinGetExStyle(h) & 0x20)   ; WS_EX_TRANSPARENT
+               Continue
+            ; Our own windows (bars, menus), except snips
+            If (WinGetPID(h) = pid AND NOT Snips.IsValid(h))
+               Continue
+            R := this._Clip(GDI.GetWindowRect(h))
+            If (R.W > 15 AND R.H > 15)
+               this.Tops.Push({ hWnd: h, R: R, Top: true })
+         }
+      }
+   }
+   /**
+    * Targets at a screen point, deepest control first, its top-level window last.
+    * A parent with the same rectangle as its child replaces it.
+    */
+   Static ChainAt(x, y) {
+      chain := []
+      For top in this.Tops {
+         If (x < top.R.X OR x >= top.R.X2 OR y < top.R.Y OR y >= top.R.Y2)
+            Continue
+         kids := []
+         h := top.hWnd
+         While ((c := ChildWindowFromPointEx(h, x, y)) AND c != h AND kids.Length < 50) {
+            kids.InsertAt(1, c)
+            h := c
+         }
+         For c in kids {
+            Try this._Add(chain, { hWnd: c, R: this._Clip(GDI.GetWindowRect(c)), Top: false })
+         }
+         this._Add(chain, top)
+         Break
+      }
+      Return chain
+   }
+   Static _Add(chain, t) {
+      If (t.R.W <= 15 OR t.R.H <= 15)
+         Return
+      If (chain.Length) {
+         p := chain[chain.Length].R
+         If (p.X = t.R.X AND p.Y = t.R.Y AND p.W = t.R.W AND p.H = t.R.H) {
+            chain[chain.Length] := t
+            Return
+         }
+      }
+      chain.Push(t)
+   }
+   /**
+    * A window rectangle ({x1, y1, x2, y2}) clipped to the monitor, as an Area
+    */
+   Static _Clip(r) {
+      M  := this.Mon
+      X  := Max(r.x1, M.X),  Y  := Max(r.y1, M.Y)
+      X2 := Min(r.x2, M.X2), Y2 := Min(r.y2, M.Y2)
+      Return { X: X, Y: Y, X2: X2, Y2: Y2, W: Max(0, X2 - X), H: Max(0, Y2 - Y)
+             , Clipped: (X != r.x1 OR Y != r.y1 OR X2 != r.x2 OR Y2 != r.y2) }
+   }
+
+   Static MouseMove(wParam, lParam, msg, hWnd) {
+      Critical
+      If (this.Active AND hWnd = Snips.guiSSR.hWnd)
+         this.Hover()
+   }
+   /**
+    * Outline what is under the cursor; redraws only when the deepest target changes
+    * @param {Integer} [force=false] - Redraw even if it didn't change
+    */
+   Static Hover(force := false) {
+      GetCursorPos(&x, &y)
+      chain := this.ChainAt(x, y)
+      newTop := chain.Length ? chain[1].hWnd : 0
+      oldTop := this.Chain.Length ? this.Chain[1].hWnd : 0
+      If (NOT force AND newTop = oldTop)
+         Return
+      this.Chain := chain
+      this.Level := 1
+      this.Draw()
+   }
+   /**
+    * Wheel: +1 out to the parent, -1 back in to the child
+    */
+   Static Wheel(dir) {
+      Critical
+      If (this.Chain.Length < 2)
+         Return
+      lvl := Min(Max(this.Level + dir, 1), this.Chain.Length)
+      If (lvl != this.Level) {
+         this.Level := lvl
+         this.Draw()
+      }
+   }
+   Static Draw() {
+      S := this.Surf, G := S.G, M := this.Mon, res := this.Res
+      S.GraphicsClear(this.Fill)
+      this.Target := this.Chain.Length ? this.Chain[this.Level] : 0
+      If (t := this.Target) {
+         X := t.R.X - M.X, Y := t.R.Y - M.Y
+         GDIp.FillRectangle(G, res.bHole, X, Y, t.R.W, t.R.H)
+         GDIp.DrawRectangle(G, res.pSolid, X, Y, t.R.W, t.R.H)
+         GDIp.DrawRectangle(G, res.pBorder, X, Y, t.R.W, t.R.H)
+         ; Label above the box, inside it when the box is at the top of the screen
+         res.Label.DrawText(X, (Y >= 40 ? Y : Y + 40), this._LabelText(t))
+      }
+      S.UpdateLayer(M.X, M.Y)
+   }
+   Static _LabelText(t) {
+      name := ""
+      If (t.Top)
+         Try name := WinGetTitle(t.hWnd)
+      If (name = "")
+         name := GetClassName(t.hWnd)
+      If (StrLen(name) > 50)
+         name := SubStr(name, 1, 49) "…"
+      txt := t.R.W " x " t.R.H "   " name
+      If (this.Chain.Length > 1)
+         txt .= "   [" this.Level "/" this.Chain.Length ", wheel: parent/child]"
+      Return txt
+   }
+   /**
+    * Left click on the overlay (Snips.WM_LBUTTONDOWN): snip the outlined rectangle
+    */
+   Static Click() {
+      SetTimer(this.onTimer, 0)   ; stay on this monitor
+      t := this.Target
+      KeyWait("LButton", "T3")
+      If (NOT t) {
+         this.Cancel()
+         Return
+      }
+      R    := t.R
+      Area := { X: R.X, Y: R.Y, W: R.W, H: R.H, X2: R.X2, Y2: R.Y2 }
+      ; The window's own corners when a whole, restored window is snipped
+      whole := false
+      If (t.Top AND NOT R.Clipped)
+         Try whole := (WinGetMinMax(t.hWnd) = 0)
+      ; Take the outline and tint off before the capture (the frozen picture stays)
+      this.Surf.GraphicsClear(0)
+      this.Surf.UpdateLayer(this.Mon.X, this.Mon.Y)
+      ; A covered window (or the window of a covered control) comes to the top first.
+      ; The frozen picture shows it covered, so that capture is taken live.
+      If (root := this.Occluded(t)) {
+         this.Freeze := ""
+         this.Raise(root)
+      }
+      If (whole)
+         Snips.SnipArea(Area, Snips.UpdateClipboard, Snips.autoSaveToFile, true, false, BitMap.WindowCornerRadius(t.hWnd))
+      Else
+         Snips.SnipArea(Area, Snips.UpdateClipboard, Snips.autoSaveToFile, true)
+      this._End()
+   }
+   /**
+    * The top-level window of a target if a window above it in the z-order (as
+    * listed by Snapshot) overlaps the target's rectangle, else 0
+    * @param {Object} t - Target {hWnd, R, Top}
+    * @returns {Integer} hWnd of the top-level window to raise, or 0
+    */
+   Static Occluded(t) {
+      root := t.Top ? t.hWnd : GetRootWindow(t.hWnd)
+      R := t.R
+      For top in this.Tops {
+         If (top.hWnd = root)
+            Return 0   ; nothing above it overlaps
+         A := top.R
+         If (A.X < R.X2 AND R.X < A.X2 AND A.Y < R.Y2 AND R.Y < A.Y2)
+            Return root
+      }
+      Return 0
+   }
+   /**
+    * Bring a window to the top and give it time to repaint what was covered
+    * @param {Integer} hWnd - Top-level window
+    */
+   Static Raise(hWnd) {
+      Try WinActivate(hWnd)
+      Loop 3
+         DllCall("Dwmapi\DwmFlush")
+      Sleep(50)
+   }
+   /**
+    * Esc, right-click, or Start again: close without a snip
+    */
+   Static Cancel() {
+      If (this.Active)
+         this._End()
+   }
+   Static _End() {
+      OnMessage(0x200, this.onMove, 0)
+      If (this.onTimer)
+         SetTimer(this.onTimer, 0)
+      this.onMove := "", this.onTimer := ""
+      this.Active := false
+      Snips.hideSelect()
+      this.Freeze := ""
+      this.Res    := ""   ; the label uses the surface's graphics: release it first
+      this.Surf   := ""
+      this.Tops   := [], this.Chain := [], this.Target := 0
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

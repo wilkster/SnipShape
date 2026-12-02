@@ -146,6 +146,40 @@ IsWindowVisible(hwndTry) => DllCall("User32.dll\IsWindowVisible", "Ptr", hwndTry
  * @returns {Integer} Non-zero if the window exists
  */
 IsWindow(hwndTry) => DllCall("User32.dll\IsWindow", "Ptr", hwndTry)
+/**
+ * Check whether DWM hides (cloaks) a window that otherwise reports as visible:
+ * windows on another virtual desktop, suspended UWP apps
+ * @param hWnd Handle to the window
+ * @returns {Integer} Non-zero if the window is cloaked
+ */
+IsWindowCloaked(hWnd) {
+   cloaked := 0
+   DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hWnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4) ; DWMWA_CLOAKED
+   Return cloaked
+}
+/**
+ * The child window of a parent at a screen point (one level down only)
+ * @param hParent Handle to the parent window
+ * @param X Screen X coordinate
+ * @param Y Screen Y coordinate
+ * @param flags CWP_ flags (default CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT)
+ * @returns {Ptr} The child at the point, hParent if no child is there, 0 if the point is outside hParent
+ */
+ChildWindowFromPointEx(hParent, X, Y, flags := 0x5) {
+   pt := (Y << 32) | (X & 0xFFFFFFFF)   ; POINT by value
+   DllCall("User32\ScreenToClient", "Ptr", hParent, "Int64*", &pt)
+   Return DllCall("User32\ChildWindowFromPointEx", "Ptr", hParent, "Int64", pt, "UInt", flags, "Ptr")
+}
+/**
+ * The window class name of any window, a child control included
+ * @param hWnd Handle to the window
+ * @returns {String} Class name, "" if the window is gone
+ */
+GetClassName(hWnd) {
+   buf := Buffer(512)
+   n := DllCall("User32\GetClassName", "Ptr", hWnd, "Ptr", buf, "Int", 256)
+   Return n ? StrGet(buf, n) : ""
+}
 ;----------------------------------------------------------------------
 ; Return a window above the current, 0 if already on top
 ;----------------------------------------------------------------------
@@ -197,6 +231,12 @@ GetParentOnly(hWnd) => DllCall("User32.dll\GetAncestor", "Ptr", hWnd, "UInt", 1,
  * @returns {Ptr} Handle to the root owner window
  */
 GetRootOwner(thisID) => DllCall("User32.dll\GetAncestor", "Ptr", thisID, "UInt", 3, "Ptr")
+/**
+ * Return the top-level window that contains a window (GA_ROOT: parents only, not owners)
+ * @param hWnd Handle to the window or control
+ * @returns {Ptr} Handle to the top-level window
+ */
+GetRootWindow(hWnd) => DllCall("User32.dll\GetAncestor", "Ptr", hWnd, "UInt", 2, "Ptr")
 ;----------------------------------------------------------------------
 ; set it topmost, helps with flicker, can get rid of bthWnd
 ;----------------------------------------------------------------------
