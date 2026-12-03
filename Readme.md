@@ -25,42 +25,43 @@ separate editor or clipboard. Powerful annotation tools are provided to further
 mark up the snip.
 
 - [SnipShape Screen Capture and Annotation Tool](#snipshape-screen-capture-and-annotation-tool)
-  - [Credits](#credits)
-  - [Requirements](#requirements)
-  - [Installation](#installation)
+  - [🙏 Credits](#-credits)
+  - [📋 Requirements](#-requirements)
+  - [🔧 Installation](#-installation)
     - [Ready-to-run (no AutoHotkey needed)](#ready-to-run-no-autohotkey-needed)
     - [From the source](#from-the-source)
-  - [Snipping Overview](#snipping-overview)
+  - [📸 Snipping Overview](#-snipping-overview)
     - [Snip Annotation Examples](#snip-annotation-examples)
-    - [One step capture - hold down activation keys](#one-step-capture---hold-down-activation-keys)
+    - [⚡ One step capture - hold down activation keys](#-one-step-capture---hold-down-activation-keys)
     - [Two Step capture - Hotkey to initiate snipping, then click-drag to select, similar to the built-in snipper](#two-step-capture---hotkey-to-initiate-snipping-then-click-drag-to-select-similar-to-the-built-in-snipper)
-    - [While dragging the mouse to create a snip](#while-dragging-the-mouse-to-create-a-snip)
+    - [🖱️ While dragging the mouse to create a snip](#️-while-dragging-the-mouse-to-create-a-snip)
+    - [🪟 Snip a window or control by pointing at it](#-snip-a-window-or-control-by-pointing-at-it)
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
-    - [Hotkeys on Snip Surface](#hotkeys-on-snip-surface)
-      - [Copying and saving](#copying-and-saving)
-      - [Dragging a snip into another app](#dragging-a-snip-into-another-app)
+    - [⌨️ Hotkeys on Snip Surface](#️-hotkeys-on-snip-surface)
+      - [💾 Copying and saving](#-copying-and-saving)
+      - [📤 Dragging a snip into another app](#-dragging-a-snip-into-another-app)
       - [Snip Right Mouse Button menu](#snip-right-mouse-button-menu)
-  - [Toolbar - F1 to toggle while snip active, Sample ShapeBars shown on right](#toolbar---f1-to-toggle-while-snip-active-sample-shapebars-shown-on-right)
+  - [🧰 Toolbar - F1 to toggle while snip active, Sample ShapeBars shown on right](#-toolbar---f1-to-toggle-while-snip-active-sample-shapebars-shown-on-right)
     - [Show or hide the toolbar](#show-or-hide-the-toolbar)
     - [Use toolbar buttons](#use-toolbar-buttons)
-    - [Picture shapes (stickies)](#picture-shapes-stickies)
+    - [📌 Picture shapes (stickies)](#-picture-shapes-stickies)
     - [Toolbar behavior](#toolbar-behavior)
-    - [Shape bar](#shape-bar)
+    - [🎛️ Shape bar](#️-shape-bar)
       - [Defaults for new shapes, or just the selected shapes](#defaults-for-new-shapes-or-just-the-selected-shapes)
       - [Using the bar](#using-the-bar)
-  - [Drawing on snips](#drawing-on-snips)
+  - [🎨 Drawing on snips](#-drawing-on-snips)
     - [Snip Hotkeys to create shapes](#snip-hotkeys-to-create-shapes)
-  - [Arrow shapes](#arrow-shapes)
-  - [Shape tools](#shape-tools)
-  - [Freehand drawing](#freehand-drawing)
-  - [Highlighters](#highlighters)
-  - [Redaction and obscuring](#redaction-and-obscuring)
-  - [Text tools - Text is entered via a dialog box allowing you to set text options](#text-tools---text-is-entered-via-a-dialog-box-allowing-you-to-set-text-options)
-    - [Callouts](#callouts)
-  - [Colors](#colors)
+  - [➡️ Arrow shapes](#️-arrow-shapes)
+  - [🔷 Shape tools](#-shape-tools)
+  - [✏️ Freehand drawing](#️-freehand-drawing)
+  - [🟨 Highlighters](#-highlighters)
+  - [🔒 Redaction and obscuring](#-redaction-and-obscuring)
+  - [🔤 Text tools - Text is entered via a dialog box allowing you to set text options](#-text-tools---text-is-entered-via-a-dialog-box-allowing-you-to-set-text-options)
+    - [💬 Callouts](#-callouts)
+  - [🌈 Colors](#-colors)
   - [Snip Tools](#snip-tools)
     - [Toolbar Menus to create shapes](#toolbar-menus-to-create-shapes)
-      - [Arrow Shapes](#arrow-shapes-1)
+      - [Arrow Shapes](#arrow-shapes)
       - [Line/Connector/Rectangle/Ellipse Shapes/Bracket](#lineconnectorrectangleellipse-shapesbracket)
       - [Free pen shapes](#free-pen-shapes)
       - [Highlighter shapes](#highlighter-shapes)
@@ -71,7 +72,7 @@ mark up the snip.
       - [Color wheel](#color-wheel)
     - [Drawing/Resizing Shapes](#drawingresizing-shapes)
     - [Reshaping shapes (control points)](#reshaping-shapes-control-points)
-  - [Hovering and Focus Rectangle](#hovering-and-focus-rectangle)
+  - [🎯 Hovering and Focus Rectangle](#-hovering-and-focus-rectangle)
     - [Selecting a shape](#selecting-a-shape)
     - [Hotkeys on Shapes](#hotkeys-on-shapes)
     - [Text / Graphics](#text--graphics)
@@ -80,11 +81,11 @@ mark up the snip.
     - [Resizing Shapes](#resizing-shapes)
     - [Clicking on Shapes](#clicking-on-shapes)
     - [Selecting a group of shapes](#selecting-a-group-of-shapes)
-  - [Tray Menu options](#tray-menu-options)
-  - [Configuration Files](#configuration-files)
-  - [Limitations/Future](#limitationsfuture)
+  - [⚙️ Tray Menu options](#️-tray-menu-options)
+  - [📝 Configuration Files](#-configuration-files)
+  - [🚧 Limitations/Future](#-limitationsfuture)
 
-## Credits
+## 🙏 Credits
 
 Fanatic Guru / SKAN / iseahound / Descolada plus
 the work of dozens of people inspired this script.
@@ -99,12 +100,12 @@ Additional contributors are referenced in the source code.
 | Thqby JSON Library | <https://github.com/thqby/ahk2_lib/blob/master/JSON.ahk>     |
 | Mcode Forge       | <https://github.com/Vedette1/MCF.ahk>                          | 
 
-## Requirements
+## 📋 Requirements
 
 - **AutoHotkey 2.1 Alpha 28** or later (some 2.1 features are used, including **structures**)
 - **Windows 8 or later** to support child layered windows
 
-## Installation
+## 🔧 Installation
 
 ### Ready-to-run (no AutoHotkey needed)
 
@@ -128,9 +129,9 @@ A tray icon like this ![image](https://github.com/user-attachments/assets/cefc4c
 - **Left-click**: Opens the SnipShape menu
 - **Right-click**: Opens the default AutoHotkey menu
 
-Additional tray icon options are shown in [Tray Menu Options](#tray-menu-options).
+Additional tray icon options are shown in [Tray Menu Options](#️-tray-menu-options).
 
-## Snipping Overview
+## 📸 Snipping Overview
 
 ### Snip Annotation Examples
 
@@ -141,7 +142,7 @@ Additional tray icon options are shown in [Tray Menu Options](#tray-menu-options
 
 SnipShape supports **two methods for capturing a screen region**.
 
-### One step capture - hold down activation keys
+### ⚡ One step capture - hold down activation keys
 
 Current key assignments for screen selection (can be modified in the `SnipShape.ini` file)
 
@@ -161,14 +162,14 @@ Current key assignments for screen selection (can be modified in the `SnipShape.
 | Left Win-z        | Initiates a snip to copy to the clipboard (like the built-in capability). |
 | Left Win-o        | Initiates an OCR of the user selection.                                   |
 
-### While dragging the mouse to create a snip
+### 🖱️ While dragging the mouse to create a snip
 
 - Holding the `Shift` key down forces a square capture.
 - Holding the `Space` bar or the right mouse button down lets you shift the entire box as you draw it.
 - The `Esc` key aborts the snipping operation.
 - If the selected area is very small, the snip is ignored.
 
-### Snip a window or control by pointing at it
+### 🪟 Snip a window or control by pointing at it
 
 Choose `Snip Window or Control` from the tray menu (or set the `SnipWindowPick` hotkey).
 
@@ -196,7 +197,7 @@ Choose `Snip Window or Control` from the tray menu (or set the `SnipWindowPick` 
 Image files opened this way (png, jpg, bmp, gif, ico, wmf, tif) load like File Open: a snip saved by SnipShape
 reopens with its shapes still editable.
 
-### Hotkeys on Snip Surface
+### ⌨️ Hotkeys on Snip Surface
 
 Right-clicking a blank area of a snip shows a menu of various snip actions. Below are some additional hotkeys that work on the active snip surface.
 
@@ -217,11 +218,11 @@ so the snip shrinks to what can be seen: for example the margin left after turni
 opened with empty space around it. A background made transparent with Make Background Color Transparent counts as
 transparent. The picture and shapes stay where they are on screen. One undo step.
 
-One option is to paste in a small picture from the Stickies subfolder of the distribution, with the toolbar's **Picture Shapes** button (see [Picture shapes](#picture-shapes-stickies)). You can add/remove your own bitmaps in the Stickies folder created during installation.
+One option is to paste in a small picture from the Stickies subfolder of the distribution, with the toolbar's **Picture Shapes** button (see [Picture shapes](#-picture-shapes-stickies)). You can add/remove your own bitmaps in the Stickies folder created during installation.
 
 | **Snip HotKey**          | **Snip Action**                                                                                                          |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Ctrl-C                   | Copy the snip and shapes to the clipboard (minimizing snip), see [Copying and saving](#copying-and-saving)              |
+| Ctrl-C                   | Copy the snip and shapes to the clipboard (minimizing snip), see [💾 Copying and saving](#-copying-and-saving)              |
 | Ctrl-X                   | Cut the snip and shapes to the clipboard (closing snip)                                                                  |
 | Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it |
 | F2                       | Rename the snip (also on the snip's right-click menu). Only the base name changes; if the snip has a file, it is renamed on disk (with its `.json` sidecar), otherwise Ctrl-S saves under the new name |
@@ -234,7 +235,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Drag                     | Move the snip (select mode, on the snip background). It can go partly above the top of the screen, e.g. to see the lower part of a tall snip |
 | Shift-Drag               | Select the shapes inside the dragged rectangle as a group (Ctrl+Shift-Drag in a drawing mode)                            |
 | Shift-Click on a shape   | Add the shape to the group, or take it out if it is already in                                                           |
-| Ctrl-Drag                | Drag a copy of the snip and shapes into another app (Explorer, Word, a browser upload box...), see [Dragging a snip into another app](#dragging-a-snip-into-another-app) |
+| Ctrl-Drag                | Drag a copy of the snip and shapes into another app (Explorer, Word, a browser upload box...), see [📤 Dragging a snip into another app](#-dragging-a-snip-into-another-app) |
 | Ctrl-O                   | OCR the text to lines of text                                                                                            |
 | Ctrl-T                   | OCR the text to an HTML table                                                                                            |
 | Ctrl-I                   | Invert the Snip Colors                                                                                                   |
@@ -253,7 +254,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | RMB (Right Mouse Button) | Brings up a menu with additional options for the snip                                                                    |
 | Esc                      | One step at a time: cancels a shape bar slider drag, clears a group or deselects a shape, leaves the drawing mode, then closes the snip |
 
-#### Copying and saving
+#### 💾 Copying and saving
 
 Copying (Ctrl-C, Ctrl-X, Ctrl-J) and saving (Ctrl-S) build the image from the snip and its shapes directly rather than
 taking a screen capture, so:
@@ -269,7 +270,7 @@ taking a screen capture, so:
 - Copied, dragged and saved pictures record the DPI of the monitor the snip is on, so Office and other apps that use
   it show the picture at the size it appears on screen (including on high-DPI and mixed-DPI setups).
 
-#### Dragging a snip into another app
+#### 📤 Dragging a snip into another app
 
 Hold Ctrl and drag on an empty part of the snip (in any mode) to drag a copy of it into another application. The snip
 itself stays where it is; only the cursor moves, with a small picture of the snip under it. Press Esc to cancel.
@@ -287,7 +288,7 @@ itself stays where it is; only the cursor moves, with a small picture of the sni
 
 <img src="Snips/Snipmenu.png" alt="Snip Right Mouse Button Menu" width="300">
 
-## Toolbar - F1 to toggle while snip active, Sample ShapeBars shown on right
+## 🧰 Toolbar - F1 to toggle while snip active, Sample ShapeBars shown on right
 
 <table>
   <tr>
@@ -316,12 +317,12 @@ Each toolbar button represents a shape or tool.
   The list opens beside its button. With one open, move the mouse onto another category button to switch to its
   list, as in a program's menu bar; click the open list's button again to close it. Clicking another toolbar button
   (Stickies, Clipboard, ...) closes the list and does what that button does.
-- A shape's settings (thickness, opacity, fonts, ...) are on the [shape bar](#shape-bar) that appears once a shape is
+- A shape's settings (thickness, opacity, fonts, ...) are on the [shape bar](#️-shape-bar) that appears once a shape is
   picked: changing them there sets the default for new shapes of that kind.
 
 The toolbar is helpful if you prefer selecting tools visually instead of using keyboard shortcuts.
 
-### Picture shapes (stickies)
+### 📌 Picture shapes (stickies)
 
 Pressing the **Picture Shapes** button (between Text and Tool) opens a bar of small icons, one for each picture in the
 Stickies folder (`IconPath` in the settings file). The folder is read each time the bar opens, so pictures you add
@@ -348,7 +349,7 @@ or remove show up at once.
   side, and a toolbar taller than the space below is moved up to stay on the monitor.
 - To have the toolbar horizontally above the snip instead, set `Orientation` in the settings file (see below).
 
-### Shape bar
+### 🎛️ Shape bar
 
 A horizontal **shape bar** appears above the snip while a drawing tool is selected or shapes are selected. It shows the
 properties that apply: color, thickness, opacity, outline, blur amount, fonts and so on.
@@ -381,7 +382,7 @@ Some defaults are shared by several kinds of shape:
 
 | Default                    | Shared by                                                                            |
 |----------------------------|--------------------------------------------------------------------------------------|
-| Color                      | The kind of shape, see [Colors](#colors)                                             |
+| Color                      | The kind of shape, see [🌈 Colors](#-colors)                                             |
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background the highlight tints the background and light text stays light; lower opacity gives a fainter tint) |
 | Outline opacity and width  | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline) |
@@ -396,7 +397,7 @@ Some defaults are shared by several kinds of shape:
 #### Using the bar
 
 - **Color**: click to choose from the [color popup](#color-menu-lmb-to-select-color-rmb-to-customize-color). While
-  drawing it is the color of that kind of shape, see [Colors](#colors). Several dots mean the selected shapes have
+  drawing it is the color of that kind of shape, see [🌈 Colors](#-colors). Several dots mean the selected shapes have
   different colors. Right-click it and choose **Use This Color for All New Shapes** to make the color shown the default
   for every kind of shape except highlighters (not offered when it shows several colors).
 - **BD Color** (Fill Text and Left/Right Arrow Text, next to Color): the color of the border. Click to choose it from
@@ -431,7 +432,7 @@ Some defaults are shared by several kinds of shape:
 - The bar moves below the snip when there is no room above it. Drag its icon to move it out of the way.
 - `F1` shows or hides the shape bar together with the toolbar.
 
-## Drawing on snips
+## 🎨 Drawing on snips
 
 SnipShape provides a variety of annotation tools.
 
@@ -444,7 +445,7 @@ While drawing, the cursor changes to the selected shape and the snip border indi
 
 ### Snip Hotkeys to create shapes
 
-## Arrow shapes
+## ➡️ Arrow shapes
 
 | Key   | Action                                                  |
 | ----- | ------------------------------------------------------- |
@@ -462,7 +463,7 @@ The plain (never outlined) arrow that V used to draw and the double arrow that /
 outline width of 0, or Start set to Arrow. Double arrows in saved snips open as Arrows with an arrow start (so Start
 can be changed); plain arrows still open and can be edited.
 
-## Shape tools
+## 🔷 Shape tools
 
 | Key | Action                                                                            |
 | --- | --------------------------------------------------------------------------------- |
@@ -479,21 +480,21 @@ as rectangles with Roundness 0, and rounded ones with Roundness 2.
 A connector's **Start** and **End** on the shape bar set each of its ends to an **Arrow** (the same head as the arrow's)
 or a **Circle** (the default). Connectors in older saved snips open with circles at both ends.
 
-## Freehand drawing
+## ✏️ Freehand drawing
 
 | Key | Action                                                                 |
 | --- | ---------------------------------------------------------------------- |
 | P   | Free-hand Pen in current color, shift to stay on an axis               |
 | M   | Free-hand Wide (Marker) Pen in current color, shift to stay on an axis |
 
-## Highlighters
+## 🟨 Highlighters
 
 | Key | Action                                                             |
 | --- | ------------------------------------------------------------------ |
 | H   | Free-Hand Highlighter starting in yellow, shift to stay on an axis |
 | Y   | Yellow highlighter block                                           |
 
-## Redaction and obscuring
+## 🔒 Redaction and obscuring
 
 | Key | Action                                                                |
 | --- | --------------------------------------------------------------------- |
@@ -504,7 +505,7 @@ or a **Circle** (the default). Connectors in older saved snips open with circles
 | B   | Blur Rectangle, good for photo obscuring                              |
 | G   | Gaussian Blur Rectangle, good for text obscuring                      |
 
-## Text tools - Text is entered via a dialog box allowing you to set text options
+## 🔤 Text tools - Text is entered via a dialog box allowing you to set text options
 
 | Key        | Action                                                                                   |
 | ---------- | ---------------------------------------------------------------------------------------- |
@@ -518,7 +519,7 @@ or a **Circle** (the default). Connectors in older saved snips open with circles
 In the text dialog, **Enter** accepts the text (as does Ctrl+Enter) and **Shift+Enter** starts a new line. While a
 drop-down list (font, style, alignment) is open, Enter picks its item. Esc cancels.
 
-### Callouts
+### 💬 Callouts
 
 <img src="Snips/CalloutExample.png" alt="Example Callouts" width="300">
 
@@ -540,7 +541,7 @@ have one, since it already points.
   - Drag the **arrow/tail** itself to move the whole callout (text and tip together).
 - Resizing the text, undo/redo, duplicating (Ctrl-click) and saving/reopening all keep the callout.
 
-## Colors
+## 🌈 Colors
 
 | Key        | Action                                                                                   |
 | ---------- | ---------------------------------------------------------------------------------------- |
@@ -598,9 +599,9 @@ which is remembered.
 
 <img src="Snips/colorpicker.png" alt="Color popup" width="200">
 
-This color popup opens from the **Color** cell of the [shape bar](#shape-bar) (the toolbar no longer has a color
+This color popup opens from the **Color** cell of the [shape bar](#️-shape-bar) (the toolbar no longer has a color
 button). What the color applies to depends on what the bar is showing: the kind of shape being drawn, the selected
-shape, or the selected group (see [Colors](#colors)).
+shape, or the selected group (see [🌈 Colors](#-colors)).
 
 - Left-click a color to use it.
 - The last two cells are the **eyedropper** (pick a color from anywhere on the screen) and the **color wheel** (any
@@ -664,9 +665,9 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 | Line, Arrow, Tapered Arrow             | Middle of the line               | Bends the line into a smooth curve through that point. Drag it back near the straight line to straighten it again. Arrowheads follow the curve. |
 | Bracket                                 | Tip of the center triangle       | Along the bracket moves the triangle; away from or towards the bracket makes it deeper or shallower. |
 | Connector                               | Middle of the center segment     | Slides the middle segment left/right (or up/down), between the two ends.                        |
-| Text shapes                             | Callout tip                      | See [Callouts](#callouts).                                                                       |
+| Text shapes                             | Callout tip                      | See [💬 Callouts](#-callouts).                                                                       |
 
-## Hovering and Focus Rectangle
+## 🎯 Hovering and Focus Rectangle
 
 <table>
    <tr>
@@ -693,7 +694,7 @@ mouse. Movement snaps to the grid.
   - Text size for text shapes
   - Blur or pixelation level for obscure shapes
 - Arrow key and scroll wheel changes can be undone. A run of key presses or wheel notches is a single undo step.
-- Everything for one shape is on its [shape bar](#shape-bar): click the shape to select it. Right-clicking a shape
+- Everything for one shape is on its [shape bar](#️-shape-bar): click the shape to select it. Right-clicking a shape
   copies and pastes styles (see [Clicking on Shapes](#clicking-on-shapes)). You can also use keyboard shortcuts to
   perform operations on the shape.
 
@@ -702,7 +703,7 @@ While hovering over a shape, you can also use the hotkeys listed below to perfor
 ### Selecting a shape
 
 Clicking, moving or resizing a shape in select mode also selects it. Its focus rectangle and handles then stay on when the
-mouse moves away, and the [shape bar](#shape-bar) shows its properties. The selected shape's focus rectangle has longer
+mouse moves away, and the [shape bar](#️-shape-bar) shows its properties. The selected shape's focus rectangle has longer
 dashes than the one on a shape the mouse is only over.
 
 - You can still hover over any other shape to move or resize it without selecting it first. The focus rectangle goes to
@@ -732,7 +733,7 @@ The hotkeys while hovering over a shape, or with one selected:
 
 - Press T or U over a snip to open a dialog box and add text at the current mouse location.
 - Press Ctrl-P over a snip to select a graphic from a folder and add it at the current mouse location.
-- Use the toolbar's Picture Shapes button to pick a sticky and click where it goes, see [Picture shapes](#picture-shapes-stickies).
+- Use the toolbar's Picture Shapes button to pick a sticky and click where it goes, see [Picture shapes](#-picture-shapes-stickies).
 
 ### Moving Shapes
 
@@ -756,7 +757,7 @@ The hotkeys while hovering over a shape, or with one selected:
   - **Copy Style** remembers the shape's color and everything on its shape bar (thickness, opacities, outline, fill,
     Roundness, arrow Start, fonts...).
   - **Set Shape Defaults** makes that same style the default for new shapes of its kind: the next one you draw looks
-    like this one. Its color becomes the default color of its group (see [Colors](#colors)). The defaults are kept
+    like this one. Its color becomes the default color of its group (see [🌈 Colors](#-colors)). The defaults are kept
     when SnipShape closes.
   - **Paste Style (from Arrow)** gives another shape that style, one undo step. Only what the two shapes have in
     common is changed: an arrow's style on a line sets its color, thickness and opacity; a thickness too large for the
@@ -772,7 +773,7 @@ The hotkeys while hovering over a shape, or with one selected:
   scheme its tags already use. **Tag Number Scheme** on the shape bar while the Tag tool is picked shows that scheme;
   changing it switches the snip's tags the same way (one undo step) and is also the default for snips with no tags yet.
   Renumber Tags keeps each tag's scheme.
-- Thickness, blur amount, opacities and outline are on the [shape bar](#shape-bar): click the shape to select it. You can
+- Thickness, blur amount, opacities and outline are on the [shape bar](#️-shape-bar): click the shape to select it. You can
   also use the mouse wheel (when hovering), or the Up/Down keys while dragging a resize handle.
 - Ctrl-click to clone a copy of the object, or press Ctrl-D on a shape
 - Shift-click to add the shape to the group selection (starting one if needed), or to take it out of the group
@@ -824,7 +825,7 @@ centers line up with the group's outer edge or center line:
 Alignment uses each shape's own outline (not the space around it), callout tips move with their text, and it is one
 undo step.
 
-## Tray Menu options
+## ⚙️ Tray Menu options
 
 Left-clicking the SnipShape tray icon brings up the following choices:
 
@@ -847,7 +848,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened
 - Edit Settings File in Notepad to edit additional settings
 
-## Configuration Files
+## 📝 Configuration Files
 
 - By default a configuration file called SnipShape.ini is created in your local AppData folder.
 - Most of the options are set via the Tray Menu and Toolbar; however, some options can only be changed by editing the file. A restart is required after changing these. You can edit the SnipShape.ini file directly from the tray icon menu `Edit Settings File`.
@@ -855,7 +856,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
     wheel; values saved for them are not used). Named colors or hex RGB (e.g. 0xCE1126) are allowed.
   - `[User Snips]`, location of the cursor files, saved snip files and the picture shapes (stickies).
     - `SnipPath` - default is user\Pictures\Screenshots folder
-    - `IconPath` - default is Stickies subfolder of installation, these are small images that can be placed on a snip with the toolbar's [Picture Shapes](#picture-shapes-stickies) button.
+    - `IconPath` - default is Stickies subfolder of installation, these are small images that can be placed on a snip with the toolbar's [Picture Shapes](#-picture-shapes-stickies) button.
     - `CursorPath` - default is the Cursors subfolder of the installation, these are used as icons & cursors throughout the program.
     - `Border Width` is used to adjust width of snip borders. Fractional sizes are allowed. Default is 2.0.
     - `Rounded Corner` - corner radius of new snips, in pixels at 100% scaling (it grows with the monitor's scaling).
@@ -888,6 +889,6 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 | `SnipArea1Step1=^#Lbutton`       | Start a snip of the screen using the one step method (keep hotkey down while dragging)              |
 | `ClipArea1Step1=!#Lbutton`       | Start a clipboard capture of the screen using the one step method (keep hotkey down while dragging) |
 
-## Limitations/Future
+## 🚧 Limitations/Future
 
 - A choice for the arrowhead end of the Arrow as well (the start end already has one)
