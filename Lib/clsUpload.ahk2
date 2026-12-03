@@ -1,0 +1,294 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description Upload a snip to an image host (snip RMB menu, Upload Snip)
+ * @file clsUpload.ahk2
+ * @author Tom Wilkason
+ * @date 2026-12-03
+ *
+ * The rendered snip (picture plus shapes, as Export Snip makes it) is encoded
+ * as a PNG in memory and posted as multipart/form-data with WinHttp. The
+ * thread blocks while uploading, with the busy system cursor. The returned
+ * link goes on the clipboard and is shown in a dialog.
+ *
+ * Each upload is kept in SnipObj.Uploads (an array of records):
+ *   {Site, URL, Time}  plus  Expires (Litterbox), DeleteHash and ID (Imgur),
+ *   DeleteURL and ID (ImgBB)
+ * When the snip is saved or exported as a PNG the array is written to its own
+ * iTXt chunk (keyword "SnipShapeUploads", JSON), separate from the shape data,
+ * so snips without shapes keep it too. It is read back when the file is opened.
+ *
+ * Sites (SnipShape.ini, section [Uploads]):
+ *   Catbox     - permanent. Optional catboxUserHash=<hash> ties uploads to a
+ *                catbox account (they can be deleted from the account later).
+ *   Litterbox  - temporary. litterboxTime=1h|12h|24h|72h (default 24h).
+ *   ImgBB      - shown only when imgbbKey=<API key> is set (free key from an
+ *                ImgBB account, api.imgbb.com). Permanent. Its delete page link
+ *                is kept (open it in a browser to delete the image).
+ *   Imgur     - shown only when imgurClientID=<client id> is set. The delete
+ *                hash is kept so the image can be deleted later.
+ *                (Imgur stopped taking new API app registrations in 2026.)
+ ***********************************************************************/
+#include Settings.ahk2
+#include libMisc.ahk2
+#include clsGDIp.ahk2
+#include clsBitmap.ahk2
+#include clsColorPicker.ahk2
+#include clsCursor.ahk2
+#include clsFileOjbect.ahk2
+Class Upload {
+   Static MetaTag    := "SnipShapeUploads"   ; PNG iTXt keyword for the upload records
+   Static UserAgent  := "SnipShape/1.0"
+   Static ImgurID    := Trim(IniReadValue("Uploads", "imgurClientID", ""))
+   Static ImgbbKey   := Trim(IniReadValue("Uploads", "imgbbKey", ""))
+   Static CatboxHash := Trim(IniReadValue("Uploads", "catboxUserHash", ""))
+   Static LitterTime := Upload._LitterTime()
+
+   /**
+    * Sites for the Upload Snip menu, in menu order
+    * @returns {Array} of {Label, Site}
+    */
+   Static Sites {
+      get {
+         list := [{Label: "Catbox", Site: "Catbox"}
+                , {Label: "Litterbox (" this.LitterTime ")", Site: "Litterbox"}]
+         If (this.ImgbbKey)
+            list.Push({Label: "ImgBB", Site: "ImgBB"})
+         If (this.ImgurID)
+            list.Push({Label: "Imgur", Site: "Imgur"})
+         Return list
+      }
+   }
+
+   ; Litterbox keeps a file 1h, 12h, 24h or 72h
+   Static _LitterTime() {
+      t := Trim(IniReadValue("Uploads", "litterboxTime", "24h"))
+      Return (t ~= "i)^(1h|12h|24h|72h)$") ? StrLower(t) : "24h"
+   }
+
+   /**
+    * Upload the rendered snip, put the link on the clipboard and show it.
+    * Blocks until the site answers (busy cursor meanwhile).
+    * @param {GuiSnip} SnipObj
+    * @param {String} site - "Catbox", "Litterbox", "ImgBB" or "Imgur"
+    * @returns {String} the link, or "" on failure
+    */
+   Static Snip(SnipObj, site) {
+      If !(png := this._RenderPng(SnipObj)) {
+         MsgBox("Could not make a PNG of the snip to upload.", "Upload Snip", 0x10)
+         Return ""
+      }
+      ; Name the site sees (catbox/litterbox/imgur rename it anyway)
+      fileName := RegExReplace(SnipObj.BaseName, "[^\w\-. ()]", "_") ".png"
+      ColorPicker.SetSysCursor("wait")
+      Cursor.SetCursor("Wait")
+      Try {
+         Switch site {
+            Case "Catbox":    rec := this._Catbox(png, fileName)
+            Case "Litterbox": rec := this._Litterbox(png, fileName)
+            Case "ImgBB":     rec := this._ImgBB(png, fileName)
+            Case "Imgur":     rec := this._Imgur(png, fileName)
+            Default:          Throw ValueError("Unknown upload site", -1, site)
+         }
+      } Catch as e {
+         elog(e, "Upload to " site)
+         hook := PreDialog(SnipObj)
+         MsgBox("Upload to " site " failed:`n`n" e.Message, "Upload Snip", 0x10)
+         Return ""
+      } Finally {
+         png := ""
+         ColorPicker.SetSysCursor("reset")
+      }
+      rec.Time := FormatTime(, "yyyy-MM-dd HH:mm:ss")
+      SnipObj.Uploads.Push(rec)
+      A_Clipboard := rec.URL
+      msg := rec.URL "`n`nThe link is on the clipboard."
+      If (rec.HasOwnProp("Expires"))
+         msg .= "`nExpires " rec.Expires "."
+      msg .= " Save the snip as a PNG to keep the link with it.`n`nOpen the link in the browser?"
+      hook := PreDialog(SnipObj)
+      If (MsgBox(msg, "Uploaded to " site, 0x44) = "Yes")
+         Run(rec.URL)
+      Return rec.URL
+   }
+
+   /**
+    * Render the snip (as Export Snip does) and encode it as PNG bytes
+    * @returns {Buffer|0}
+    */
+   Static _RenderPng(SnipObj) {
+      hBitmap := pBitmap := 0
+      Try {
+         hBitmap := SnipObj.RenderBitmap(Snips.borderWithSave)
+         pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha out
+         If (dpi := MonDPIunderWindow(SnipObj.hWnd))
+            GDIp.BitmapSetResolution(pBitmap, dpi)
+         png := BitMap.SaveBitmapToFile(pBitmap, "upload.png", , 2)        ; 2 = PNG bytes in a Buffer
+         Return IsObject(png) ? png : 0
+      } Catch as e {
+         elog(e, "Upload render")
+         Return 0
+      } Finally {
+         If (pBitmap)
+            GDIp.DisposeImage(pBitmap)
+         If (hBitmap)
+            GDI.DeleteObject(hBitmap)
+      }
+   }
+
+   ; ---- Sites -------------------------------------------------------------
+   ; Catbox: https://catbox.moe/tools.php, answers with the link as plain text
+   Static _Catbox(png, fileName) {
+      parts := [{Name: "reqtype", Value: "fileupload"}]
+      If (this.CatboxHash)
+         parts.Push({Name: "userhash", Value: this.CatboxHash})
+      parts.Push({Name: "fileToUpload", File: fileName, Data: png, Type: "image/png"})
+      r := this._Post("https://catbox.moe/user/api.php", parts)
+      Return {Site: "Catbox", URL: this._LinkFromText(r)}
+   }
+
+   ; Litterbox (temporary catbox): answers with the link as plain text
+   Static _Litterbox(png, fileName) {
+      parts := [{Name: "reqtype", Value: "fileupload"}
+              , {Name: "time", Value: this.LitterTime}
+              , {Name: "fileToUpload", File: fileName, Data: png, Type: "image/png"}]
+      r := this._Post("https://litterbox.catbox.moe/resources/internals/api.php", parts)
+      expires := FormatTime(DateAdd(A_Now, Integer(RTrim(this.LitterTime, "h")), "Hours"), "yyyy-MM-dd HH:mm")
+      Return {Site: "Litterbox", URL: this._LinkFromText(r), Expires: expires}
+   }
+
+   ; ImgBB API v1 (https://api.imgbb.com): JSON answer with the image link and a
+   ; delete page link. Uploads are permanent (no expiration sent).
+   Static _ImgBB(png, fileName) {
+      parts := [{Name: "image", File: fileName, Data: png, Type: "image/png"}]
+      r := this._Post("https://api.imgbb.com/1/upload?key=" this.ImgbbKey, parts)
+      d := this._JsonData(r, "url")
+      Return {Site: "ImgBB", URL: d.url, DeleteURL: d.delete_url ?? "", ID: d.id ?? ""}
+   }
+
+   ; Imgur API v3, anonymous upload with a client ID; JSON answer with link and deletehash.
+   ; Delete later with: DELETE https://api.imgur.com/3/image/<DeleteHash> (same Client-ID header)
+   Static _Imgur(png, fileName) {
+      parts := [{Name: "image", File: fileName, Data: png, Type: "image/png"}
+              , {Name: "type", Value: "file"}]
+      r := this._Post("https://api.imgur.com/3/image", parts, {Authorization: "Client-ID " this.ImgurID})
+      d := this._JsonData(r, "link")
+      Return {Site: "Imgur", URL: d.link, DeleteHash: d.deletehash ?? "", ID: d.id ?? ""}
+   }
+
+   /**
+    * The "data" object of an Imgur/ImgBB JSON answer, or throw with the site's message.
+    * Errors: Imgur {data: {error: text | {message}}}, ImgBB {error: {message}}
+    * @param {Object} r - _Post result
+    * @param {String} linkProp - property of data that holds the link
+    */
+   Static _JsonData(r, linkProp) {
+      Try obj := JSON.Parse(r.Text, , false)
+      If !IsSet(obj) OR !IsObject(obj)
+         Throw Error("HTTP " r.Status ": " SubStr(r.Text, 1, 300))
+      d := obj.HasOwnProp("data") ? obj.data : ""
+      If (r.Status = 200 AND IsObject(d) AND d.HasOwnProp(linkProp))
+         Return d
+      err := IsObject(d) && d.HasOwnProp("error") ? d.error : obj.HasOwnProp("error") ? obj.error : ""
+      If IsObject(err)
+         err := err.message ?? ""
+      Throw Error("HTTP " r.Status ": " (err || SubStr(r.Text, 1, 300)))
+   }
+
+   ; Catbox/Litterbox answer with just the link; anything else is an error message
+   Static _LinkFromText(r) {
+      txt := Trim(r.Text, " `t`r`n")
+      If (r.Status != 200 OR !(txt ~= "^https?://\S+$"))
+         Throw Error("HTTP " r.Status ": " SubStr(txt, 1, 300))
+      Return txt
+   }
+
+   ; ---- HTTP --------------------------------------------------------------
+   /**
+    * POST multipart/form-data (synchronous)
+    * @param {String} url
+    * @param {Array} parts - {Name, Value} fields and {Name, File, Data(Buffer), Type} files
+    * @param {Object} [headers] - extra request headers, name: value
+    * @returns {Object} {Status, Text}
+    */
+   Static _Post(url, parts, headers?) {
+      boundary := "----SnipShape" A_TickCount Random(100000, 999999)
+      body := this._Multipart(parts, boundary)
+      req := ComObject("WinHttp.WinHttpRequest.5.1")
+      req.SetTimeouts(15000, 15000, 120000, 120000)   ; resolve, connect, send, receive (ms)
+      req.Open("POST", url, false)
+      req.SetRequestHeader("User-Agent", this.UserAgent)
+      req.SetRequestHeader("Content-Type", "multipart/form-data; boundary=" boundary)
+      If IsSet(headers)
+         For name, value in headers.OwnProps()
+            req.SetRequestHeader(name, value)
+      ; The body goes as a byte SAFEARRAY; pvData is at 8 + A_PtrSize in the SAFEARRAY
+      arr := ComObjArray(0x11, body.Size)
+      DllCall("RtlMoveMemory", "Ptr", NumGet(ComObjValue(arr), 8 + A_PtrSize, "Ptr"), "Ptr", body, "UPtr", body.Size)
+      body := ""
+      req.Send(arr)
+      Return {Status: req.Status, Text: req.ResponseText}
+   }
+
+   ; Build a multipart/form-data body
+   Static _Multipart(parts, boundary) {
+      pieces := []
+      For p in parts {
+         head := "--" boundary "`r`n"
+         If (p.HasOwnProp("Data")) {
+            head .= 'Content-Disposition: form-data; name="' p.Name '"; filename="' p.File '"`r`n'
+                  .  "Content-Type: " p.Type "`r`n`r`n"
+            pieces.Push(this._Utf8(head), p.Data, this._Utf8("`r`n"))
+         } Else {
+            pieces.Push(this._Utf8(head 'Content-Disposition: form-data; name="' p.Name '"`r`n`r`n' p.Value "`r`n"))
+         }
+      }
+      pieces.Push(this._Utf8("--" boundary "--`r`n"))
+      size := 0
+      For b in pieces
+         size += b.Size
+      out := Buffer(size), off := 0
+      For b in pieces {
+         DllCall("RtlMoveMemory", "Ptr", out.Ptr + off, "Ptr", b, "UPtr", b.Size)
+         off += b.Size
+      }
+      Return out
+   }
+
+   ; UTF-8 bytes of a string, no null terminator
+   Static _Utf8(str) {
+      n := StrPut(str, "UTF-8") - 1
+      buf := Buffer(n + 1)
+      StrPut(str, buf, "UTF-8")
+      buf.Size := n
+      Return buf
+   }
+
+   ; ---- Metadata kept in the PNG ------------------------------------------
+   /**
+    * Write the snip's upload records into a saved/exported PNG (own iTXt chunk)
+    * @param {GuiSnip} SnipObj
+    * @param {String} fileName - the file just written
+    */
+   Static SaveMeta(SnipObj, fileName) {
+      If (!SnipObj.Uploads.Length OR !(fileName ~= "i)\.png$") OR !FileExist(fileName))
+         Return
+      Try PngMeta.WriteText(fileName, this.MetaTag, JSON.Stringify(SnipObj.Uploads))
+      Catch as e
+         elog(e, "Saving upload links to " fileName)
+   }
+
+   /**
+    * Read the upload records of a PNG into a snip opened from it
+    * @param {GuiSnip} SnipObj
+    * @param {String} fileName
+    */
+   Static LoadMeta(SnipObj, fileName) {
+      If (!(fileName ~= "i)\.png$") OR !FileExist(fileName))
+         Return
+      Try {
+         If ((txt := PngMeta.ReadText(fileName, this.MetaTag)) AND (list := JSON.Parse(txt, , false)) is Array)
+            SnipObj.Uploads := list
+      } Catch as e
+         elog(e, "Reading upload links from " fileName)
+   }
+}

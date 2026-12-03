@@ -465,7 +465,17 @@ Class JSON {
                   Else If InStr("{[", A_LoopField) {
                      If !A && !V
                         Throw Error("Malformed JSON - missing key.", 0, t)
-                     C := A_LoopField = "[" ? [] : maptype(), A ? D[L].Push(C) : map_set(D[L], K, C), D.Has(++L) ? D[L] := C : D.Push(C), V := "", A := Type(C) = "Array"
+                     ; Push returns nothing: a ternary of it throws "No value was returned" (v2.1-alpha.38), use If
+                     C := A_LoopField = "[" ? [] : maptype()
+                     If A
+                        D[L].Push(C)
+                     Else
+                        map_set(D[L], K, C)
+                     If D.Has(++L)
+                        D[L] := C
+                     Else
+                        D.Push(C)
+                     V := "", A := Type(C) = "Array"
                      Continue
                   } Else If InStr("]}", A_LoopField) {
                      If !A && V

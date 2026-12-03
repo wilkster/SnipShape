@@ -27,6 +27,7 @@ Class SnipMenus {
    Static ResizeMenu := Menu()
    Static BitmapMenu := Menu()
    Static OCRMenu := Menu()
+   Static UploadMenu := Menu()
    /**
     * Build all right-click context menus, submenus, and icons at parse time,
     * and register the tray message handler
@@ -39,6 +40,10 @@ Class SnipMenus {
       this.csMenu.AddEntry('Rename: (F2)', handler, "Edit.ico")
       this.csMenu.AddEntry('Save: (Ctrl-S)', handler, "SaveAs.ico")
       this.csMenu.AddEntry('Export Snip', handler, "SaveAs.ico")
+      ; Upload the rendered snip; the link goes on the clipboard (clsUpload)
+      this.csMenu.AddEntry("Upload Snip", this.UploadMenu, A_WinDir "\System32\shell32.dll", 14)
+      For s in Upload.Sites
+         this.UploadMenu.Add(s.Label, this.UploadMenu_Handler.Bind(this, s.Site))
       this.csMenu.Add()
 
       this.csMenu.AddEntry("OCR Text", this.OCRMenu, "OCR.ico")
@@ -154,6 +159,14 @@ Class SnipMenus {
    }
 
    /**
+    * Upload Snip submenu: upload the active snip to the site
+    * @param {String} site - Upload.Sites site name
+    */
+   Static UploadMenu_Handler(site, *) {
+      If (SnipObj := Snips.GetGuiObj(WinExist("A")))
+         Upload.Snip(SnipObj, site)
+   }
+   /**
     * Build and display the right-click context menu for a snip picture control.
     * Dynamically updates the Rename/Save labels with the current snip basename,
     * and conditionally inserts clipboard paste entries.
@@ -178,11 +191,11 @@ Class SnipMenus {
       Try this.csMenu.Delete("Paste Clipboard Image (Ctrl-V)")
       ; Add Menu entries and icons only if we have that format available
       If Clipboard.hasText() {
-         this.csMenu.Insert("18&", "Paste Clipboard Text (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.Insert("19&", "Paste Clipboard Text (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
          this.csMenu.SetIcon("Paste Clipboard Text (Ctrl-V)", SETTINGS.CursorPath . "Paste.ico")
       }
       If Clipboard.hasImage() {
-         this.csMenu.Insert("18&", "Paste Clipboard Image (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.Insert("19&", "Paste Clipboard Image (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
          this.csMenu.SetIcon("Paste Clipboard Image (Ctrl-V)", SETTINGS.CursorPath . "Paste.ico")
       }
       ; NOTE Keep positional rename since menu is renamed dynamically

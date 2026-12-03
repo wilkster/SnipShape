@@ -270,6 +270,26 @@ taking a screen capture, so:
 - Copied, dragged and saved pictures record the DPI of the monitor the snip is on, so Office and other apps that use
   it show the picture at the size it appears on screen (including on high-DPI and mixed-DPI setups).
 
+#### ☁️ Uploading a snip
+
+The snip's right-click menu has **Upload Snip** (after Export Snip). It uploads the same image Export Snip saves (snip
+plus shapes, with the border if "Include Border With File Save" is checked) as a PNG. SnipShape waits (busy cursor)
+until the site answers, then puts the link on the clipboard and shows it, with an offer to open it in the browser.
+
+| Site          | Notes                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------- |
+| Catbox        | Permanent, no account needed. Set `catboxUserHash` to tie uploads to your catbox account.               |
+| Litterbox     | Temporary: deleted after `litterboxTime` (1h, 12h, 24h or 72h; default 24h). The menu shows the time.   |
+| ImgBB         | Permanent. Shown only when `imgbbKey` is set (free API key from an ImgBB account, api.imgbb.com).       |
+| Imgur         | Shown only when `imgurClientID` is set. Imgur stopped issuing new client IDs in 2026; older ones work.  |
+
+- Each upload's site, link and time (plus the expiry for Litterbox, the delete page link for ImgBB, and the delete
+  hash for Imgur) is kept with the snip. When the snip is saved (Ctrl-S) or exported as a PNG, they are stored inside the PNG and come back when it is
+  reopened, with or without shapes.
+- The ImgBB delete link and the Imgur delete hash let anyone holding the PNG delete the uploaded image. Keep that in mind before sharing the
+  saved PNG itself (the uploaded copy doesn't carry it).
+- Settings go in `SnipShape.ini` under `[Uploads]`, see [Configuration Files](#-configuration-files).
+
 #### 📤 Dragging a snip into another app
 
 Hold Ctrl and drag on an empty part of the snip (in any mode) to drag a copy of it into another application. The snip
@@ -868,6 +888,11 @@ Left-clicking the SnipShape tray icon brings up the following choices:
   - `[User Button Bar]`, size and placement of the button bar
     - `Font Size` - increase or decrease to change the size of the toolbar, the shape bar and the color popup together. Default is 8.0. Fractional sizes are allowed.
     - `Orientation` - `Vertical` (left of the snip) or `Horizontal` (above the snip). Default is Vertical.
+  - `[Uploads]`, sites for the snip menu's [Upload Snip](#️-uploading-a-snip). Not in the file unless you add them.
+    - `imgbbKey` - ImgBB API key. ImgBB is listed only when this is set.
+    - `imgurClientID` - Imgur API client ID. Imgur is listed only when this is set.
+    - `catboxUserHash` - optional catbox.moe account hash, so uploads show (and can be deleted) in your account.
+    - `litterboxTime` - how long Litterbox keeps an upload: `1h`, `12h`, `24h` or `72h`. Default is 24h.
   - The Tray menu allows you to edit these directly in Notepad.
 - Optional key bindings: these are defaults, so they aren't shown in the file unless you add them. Select Edit Settings File from the tray menu to add them.
 
