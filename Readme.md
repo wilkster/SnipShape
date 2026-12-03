@@ -1,4 +1,4 @@
-# SnipShape Screen Capture and Annotation Tool
+# ✂️ SnipShape Screen Capture and Annotation Tool
 
 **SnipShape** is a lightweight screen-capture utility written in
 **AutoHotkey 2.1**. It provides an alternative to the Windows Snipping Tool while
@@ -24,7 +24,7 @@ the editing surface directly on the screen rather than moving the image to a
 separate editor or clipboard. Powerful annotation tools are provided to further
 mark up the snip.
 
-- [SnipShape Screen Capture and Annotation Tool](#snipshape-screen-capture-and-annotation-tool)
+- [✂️ SnipShape Screen Capture and Annotation Tool](#️-snipshape-screen-capture-and-annotation-tool)
   - [🙏 Credits](#-credits)
   - [📋 Requirements](#-requirements)
   - [🔧 Installation](#-installation)
