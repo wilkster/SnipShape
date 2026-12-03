@@ -260,10 +260,25 @@ Copying (Ctrl-C, Ctrl-X, Ctrl-J) and saving (Ctrl-S) build the image from the sn
 taking a screen capture, so:
 
 - Other windows, tooltips, the toolbar or the focus rectangle covering the snip never end up in the image.
-- The snip's transparency (Alt-Scroll) is kept: a 50% transparent snip copies/saves as 50% transparent. Shapes and the
-  border stay opaque, as they appear on screen.
+- The snip's transparency (Alt-Scroll) is kept: a 50% transparent snip copies/saves as 50% transparent. Shapes stay
+  opaque, as they appear on screen. The snip window's colored border is never part of the image.
 - Transparent rounded corners (e.g. from a Windows 11 window capture) stay transparent.
 - Saved snips remember their transparency and restore it when reopened for editing.
+- **Export Edge**: copied, saved, dragged and uploaded images can get an edge added around them. The snip on screen
+  stays as it is.
+
+  | Edge   | What is added                                                                                         |
+  | ------ | ----------------------------------------------------------------------------------------------------- |
+  | None   | Nothing: just the picture with its shapes (the default)                                               |
+  | Border | A solid border (1 px gray by default) that follows the snip's rounded corners                         |
+  | Shadow | A soft drop shadow below the picture; it follows rounded corners and transparent parts of the picture |
+
+  The tray menu's **Export Edge (Default)** sets it for all snips. One snip can have its own: the snip's right-click
+  menu **Export Edge**, or right-click the toolbar's Clipboard or Save button. **Default (...)** there makes the snip
+  follow the tray setting again. A snip's own choice is kept when it is duplicated or saved and reopened. The border
+  color and width and the shadow's blur, strength and offset are in the [settings file](#-configuration-files).
+- The shadow's margin is transparent. Apps that show transparent pixels as black (OneNote, for example) show it as a
+  dark frame: set `Edge Shadow Background` (e.g. to `0xFFFFFF`) to fill it with the page color instead.
 - A snip made from the clipboard (`EditClipboard`), or a picture pasted onto a snip with Ctrl-V, keeps the copied
   image's transparency: the clipboard's PNG is used first when the copying app (a browser, SnipShape itself) put one
   there, then its bitmap formats.
@@ -273,7 +288,7 @@ taking a screen capture, so:
 #### ☁️ Uploading a snip
 
 The snip's right-click menu has **Upload Snip** (after Export Snip). It uploads the same image Export Snip saves (snip
-plus shapes, with the border if "Include Border With File Save" is checked) as a PNG. SnipShape waits (busy cursor)
+plus shapes, with its [export edge](#-copying-and-saving)) as a PNG. SnipShape waits (busy cursor)
 until the site answers, then puts the link on the clipboard and shows it, with an offer to open it in the browser.
 
 | Site          | Notes                                                                                                   |
@@ -295,8 +310,7 @@ until the site answers, then puts the link on the clipboard and shows it, with a
 Hold Ctrl and drag on an empty part of the snip (in any mode) to drag a copy of it into another application. The snip
 itself stays where it is; only the cursor moves, with a small picture of the snip under it. Press Esc to cancel.
 
-- The image is the same one Ctrl-C copies (snip plus shapes, with the border if "Include Border With Clipboard Copy" is
-  checked).
+- The image is the same one Ctrl-C copies (snip plus shapes, with its [export edge](#-copying-and-saving)).
 - Apps that take pictures (Word, Outlook, Paint, OneNote...) get the image directly. Explorer, browser upload boxes and
   mail/chat attachments get a PNG file named after the snip, written to `%TEMP%\SnipShape\Drag`. Those files are kept
   until SnipShape next starts, since some apps (browsers) read the file after the drop.
@@ -337,6 +351,8 @@ Each toolbar button represents a shape or tool.
   The list opens beside its button. With one open, move the mouse onto another category button to switch to its
   list, as in a program's menu bar; click the open list's button again to close it. Clicking another toolbar button
   (Stickies, Clipboard, ...) closes the list and does what that button does.
+- Right-click the Clipboard or Save button to choose the snip's [export edge](#-copying-and-saving) (None, Border,
+  Shadow, or the default).
 - A shape's settings (thickness, opacity, fonts, ...) are on the [shape bar](#️-shape-bar) that appears once a shape is
   picked: changing them there sets the default for new shapes of that kind.
 
@@ -863,8 +879,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Auto Save clips to the screenshot folder on snip (toggle)
 - Allow Edits to Saved Snips (toggle): saves the shapes with the PNG so a reopened snip can still be edited
 - Confirm Snip Close if it has Shapes (toggle)
-- Include Border With Clipboard Copy (toggle)
-- Include Border With File Save (toggle)
+- Export Edge (Default): None, Border or Shadow around copied, saved, dragged and uploaded images, for snips without
+  their own choice (see [Copying and saving](#-copying-and-saving))
 - Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened
 - Edit Settings File in Notepad to edit additional settings
 
@@ -881,6 +897,13 @@ Left-clicking the SnipShape tray icon brings up the following choices:
     - `Border Width` is used to adjust width of snip borders. Fractional sizes are allowed. Default is 2.0.
     - `Rounded Corner` - corner radius of new snips, in pixels at 100% scaling (it grows with the monitor's scaling).
       Default is 0 (square). Window snips (Alt-PrtScn, Ctrl-Alt-PrtScn) use the window's own corners instead.
+    - `Edge Border Color` (default 0x808080), `Edge Border Opacity` (0-255, default 255) and `Edge Border Width`
+      (pixels at 100% scaling, default 1): the Border export edge.
+    - `Edge Shadow Blur` (default 14), `Edge Shadow Offset` (how far down, default 8), both in pixels at 100% scaling,
+      and `Edge Shadow Opacity` (0-255 where the picture is opaque, default 110): the Shadow export edge. The blur works
+      like a CSS box-shadow's; the image grows by about 1.5 x the blur on each side.
+    - `Edge Shadow Background` - blank (default) leaves the shadow's margin transparent; an RGB color such as
+      0xFFFFFF fills it, for apps that show transparency as black.
     - `Vertical Sync on Select` - Set to 1 to prevent rectangle artifacts when drawing. Only needed if they appear on your system. Default is 0.
   - `[User Shapes]`, Shape related settings.
     - `ScaleFreehand` - Set to 1 to also scale line width when scaling a line based shape. Default is 0 for no scaling.

@@ -31,6 +31,9 @@ Class FileObject {
       fileObj.Snip.Alpha := SnipObj.Alpha
       ; Window corner radius (100%), so the border is drawn rounded again when opened
       fileObj.Snip.Radius := SnipObj.ogRadius
+      ; The snip's own export edge (none: it follows the tray default)
+      If (SnipObj.HasOwnEdge)
+         fileObj.Snip.Edge := SnipObj.ExportEdge
       ; Save the master picture (100%) and the zoom (SnipInfo().Zoom): reopening shows
       ; it at the same zoom and it can still zoom back to full quality
       pTemp        := GDIp.CreateARGBBitmapFromHBITMAP(SnipObj.BaseBitmap, 0xE200B)   ; picture is premultiplied
@@ -191,6 +194,9 @@ Class FileObject {
                ; (not cut again). Older files have none: square border
                If (fileObj.Snip.HasProp("Radius") AND IsNumber(fileObj.Snip.Radius))
                   SnipObj.ogRadius := fileObj.Snip.Radius + 0
+               ; Its own export edge (older files and snips following the default have none)
+               If (fileObj.Snip.HasProp("Edge"))
+                  SnipObj.ExportEdge := fileObj.Snip.Edge
                ; The saved picture is the master; show it at the saved zoom before the
                ; shapes (saved in display coordinates) are recreated. Older files have
                ; no zoom: their picture is what was displayed, so 100% is right.

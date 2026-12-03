@@ -24,6 +24,17 @@ Class Settings {
    Static SnipBorderColor        := IniReadValue("User Snips", "Snip Border Color", "0xf89b06")
    Static ClipBorderColor        := IniReadValue("User Snips", "Clip Border Color", "0xf00a0a")
    Static OCRBorderColor         := IniReadValue("User Snips", "OCR Border Color", "0xaecff4")
+   ; Export edge (copy, save, drag, upload): Border and Shadow look, sizes in pixels at 96 DPI.
+   ; Which edge a snip gets is Snips.ExportEdge (tray default) or the snip's own choice.
+   Static EdgeBorderColor        := IniReadValue("User Snips", "Edge Border Color", "0x808080")
+   Static EdgeBorderOpacity      := IniReadValue("User Snips", "Edge Border Opacity", 255)
+   Static rawEdgeBorderWidth     := IniReadValue("User Snips", "Edge Border Width", 1)
+   Static rawEdgeShadowBlur      := IniReadValue("User Snips", "Edge Shadow Blur", 14)
+   Static EdgeShadowOpacity      := IniReadValue("User Snips", "Edge Shadow Opacity", 110)
+   Static rawEdgeShadowOffset    := IniReadValue("User Snips", "Edge Shadow Offset", 8)
+   ; Blank: the shadow's margin is transparent. An RGB color (e.g. 0xFFFFFF) fills it, for
+   ; apps that show transparent pixels as black (e.g. OneNote)
+   Static EdgeShadowBackground   := IniReadValue("User Snips", "Edge Shadow Background", "")
    Static __New() {
       If !FileExist(Settings.Path)
          DirCreate(Settings.Path)
@@ -49,6 +60,25 @@ Class Settings {
    Static SnippingBorderWidth {
       get => round(this.rawSnippingBorderWidth * activeMonDPIFactor(1))
       set => rawSnippingBorderWidth := round(Value / activeMonDPIFactor(1))
+   }
+   /**
+    * Export edge settings for a picture shown at a monitor DPI: sizes scaled from 96 DPI,
+    * colors as ARGB / RGB. Non-numbers fall back to the defaults.
+    * @param {Integer} dpi - DPI of the snip's monitor
+    * @returns {Object} {BorderARGB, BorderWidth, Blur, Opacity, Offset, Background}
+    */
+   Static EdgeAt(dpi) {
+      N(v, def) => IsNumber(v) ? v + 0 : def
+      f := (IsNumber(dpi) AND dpi > 0) ? dpi / 96 : 1
+      bg := Trim(this.EdgeShadowBackground)
+      Return {
+         BorderARGB:  (Min(Max(N(this.EdgeBorderOpacity, 255), 0), 255) << 24) | (N(this.EdgeBorderColor, 0x808080) & 0xFFFFFF),
+         BorderWidth: Max(1, Round(N(this.rawEdgeBorderWidth, 1) * f)),
+         Blur:        Max(0, Round(N(this.rawEdgeShadowBlur, 14) * f)),
+         Opacity:     N(this.EdgeShadowOpacity, 110),
+         Offset:      Max(0, Round(N(this.rawEdgeShadowOffset, 8) * f)),
+         Background:  IsNumber(bg) ? bg & 0xFFFFFF : ""
+      }
    }
 }
 ;----------------------------------------------------------------------
@@ -117,10 +147,19 @@ SaveSettings() {
    IniWriteIfBlank(SETTINGS.SnipBorderColor, "User Snips", "Snip Border Color")
    IniWriteIfBlank(SETTINGS.ClipBorderColor, "User Snips", "Clip Border Color")
    IniWriteIfBlank(SETTINGS.OCRBorderColor, "User Snips", "OCR Border Color")
-   
+   IniWriteIfBlank(SETTINGS.EdgeBorderColor, "User Snips", "Edge Border Color")
+   IniWriteIfBlank(SETTINGS.EdgeBorderOpacity, "User Snips", "Edge Border Opacity")
+   IniWriteIfBlank(SETTINGS.rawEdgeBorderWidth, "User Snips", "Edge Border Width")
+   IniWriteIfBlank(SETTINGS.rawEdgeShadowBlur, "User Snips", "Edge Shadow Blur")
+   IniWriteIfBlank(SETTINGS.EdgeShadowOpacity, "User Snips", "Edge Shadow Opacity")
+   IniWriteIfBlank(SETTINGS.rawEdgeShadowOffset, "User Snips", "Edge Shadow Offset")
+   IniWriteIfBlank(SETTINGS.EdgeShadowBackground, "User Snips", "Edge Shadow Background")
+
    IniWriteValue(Snips.UpdateClipboard,  "Snips", "Auto Update Clipboard")
-   IniWriteValue(Snips.borderWithCopy,  "Snips", "Border With Copy")
-   IniWriteValue(Snips.borderWithSave,  "Snips", "Border With Save")
+   IniWriteValue(Snips.ExportEdge,  "Snips", "Export Edge")
+   ; Replaced by Export Edge (the old ones copied the snip window's border)
+   Try IniDelete(SETTINGS.File, "Snips", "Border With Copy")
+   Try IniDelete(SETTINGS.File, "Snips", "Border With Save")
    IniWriteValue(Snips.autoSaveToFile,  "Snips", "Auto Save Clips to File")
    IniWriteValue(Snips.minimizeOnSnip,  "Snips", "Minimize On Snip to File")
    IniWriteValue(Snips.confirmClose,  "Snips", "Confirm Snip Close if it has Shapes") 

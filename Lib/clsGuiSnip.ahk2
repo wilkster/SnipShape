@@ -54,6 +54,7 @@ Class GuiSnip extends Gui {
       this._zoom                := 1.0
       this._alpha               := 0xFF
       this.ogRadius             := 0
+      this._exportEdge          := ""   ; this snip's own export edge, "" = Snips.ExportEdge
       super.MarginX := super.MarginY := this.BW
       ; logGDI("+Create Snip:" this.Title)
       ; RMB menu is on the screenshot picture control
@@ -159,6 +160,19 @@ Class GuiSnip extends Gui {
          Return round(this.ogRadius * this.ScaleFactor)
       }
    }
+   /**
+    * Edge added to this snip's exported pictures (RenderExport): "None", "Border" or
+    * "Shadow". Its own choice if it has one, else the tray default (Snips.ExportEdge).
+    * Never shown on the snip itself. Set "" (or "Default") to follow the default again.
+    */
+   ExportEdge {
+      get => this._exportEdge || Snips.ExportEdge
+      set => this._exportEdge := Snips.ValidEdge(Value)
+   }
+   /**
+    * This snip has its own export edge (not following the tray default)
+    */
+   HasOwnEdge => (this._exportEdge != "")
    /**
     * Put a snip and border for the background of the GUI
     * @param hBitmap Handle to bitmap to use as the snip background
@@ -543,26 +557,48 @@ Class GuiSnip extends Gui {
    }
 
    /**
-    * Used by Snip2Clipboard and Snip2File.
+    * The snip's picture as exported (copy, save, drag, upload): RenderBitmap with the
+    * snip's export edge (ExportEdge) around it. The snip window itself never shows the edge.
+    * @returns {Integer} 32bpp hBitmap (DIB section, premultiplied ARGB); caller owns it
+    */
+   RenderExport() {
+      hBitmap := this.RenderBitmap()
+      Switch this.ExportEdge {
+         Case "Border", "Shadow":
+            Try {
+               e := Settings.EdgeAt(MonDPIunderWindow(this.hWnd))
+               If (this.ExportEdge = "Border")
+                  hBitmap := BitMap.AddBorder(hBitmap, e.BorderARGB, e.BorderWidth, this._CornerRadii(hBitmap))
+               Else
+                  hBitmap := BitMap.AddShadow(hBitmap, e.Blur, e.Opacity, e.Offset, e.Background)
+            } Catch as err {
+               ; The plain picture is still worth exporting
+               elog(err, "RenderExport: " this.ExportEdge " edge failed")
+            }
+      }
+      Return hBitmap
+   }
+
+   /**
+    * Used by RenderExport (copy, save, drag, upload).
     * Render the snip and all of its visible shapes onto a new hBitmap, without a screen
     * capture: nothing on top of the snip (other windows, the focus box, the button bar)
     * can get into it, and the snip doesn't need to be visible.
     * Each shape draws itself again on demand (commonShape.RenderSurface), bottom to
     * top, at its current position, with the same drawing code as the screen.
     * The snip's transparency (Alpha) is applied to the picture as on screen; the
-    * border and the shapes stay opaque, as they do on screen.
-    * Shapes that extend past the picture are clipped to it (or to the border when
-    * Borders is true), as on screen.
-    * @param {Integer} [Borders=false] - Include the snip border (as drawn on screen)
-    * @returns {Integer} 32bpp hBitmap (DIB section, premultiplied ARGB); caller owns it,
-    *                    e.g. pass it to Clipboard.SetHBITMAPToClipboard or delete it
+    * shapes stay opaque, as they do on screen.
+    * Only the picture: the snip window's border is not included, and shapes that extend
+    * past the picture are clipped to it.
+    * @returns {Integer} 32bpp hBitmap (DIB section, premultiplied ARGB) the size of the
+    *                    picture; caller owns it
     */
-   RenderBitmap(Borders := false) {
+   RenderBitmap() {
       BW := Settings.BorderWidth
-      ; Start from exactly what the snip window shows (picture + border), so pixels,
-      ; alpha and rounded corners match the screen; shape window coords are canvas coords.
-      ; Without borders the border area stays empty, so rounded corners stay transparent
-      hFull := this._ComposeSnip(this.myHandle, this._alpha, , , Borders)
+      ; Start from exactly what the snip window shows, so pixels, alpha and rounded corners
+      ; match the screen; shape window coords are canvas coords. The border area stays
+      ; empty (cut off below), so rounded corners stay transparent
+      hFull := this._ComposeSnip(this.myHandle, this._alpha, , , false)
       hdcDst := GDI.CreateCompatibleDC(0)
       obmDst := GDI.SelectObject(hdcDst, hFull)
       hdcSrc := GDI.CreateCompatibleDC(0)
@@ -582,12 +618,7 @@ Class GuiSnip extends Gui {
          GDI.AlphaBlend(hdcDst, r.X, r.Y, r.Surf.W, r.Surf.H, r.Surf.hdc)
          r := ""
       }
-      If (Borders) {
-         GDI.SelectObject(hdcDst, obmDst)
-         GDI.DeleteDC(hdcDst), GDI.DeleteDC(hdcSrc)
-         Return hFull
-      }
-      ; No border: copy out the picture area (shapes past the picture are clipped here)
+      ; Copy out the picture area (shapes past the picture are clipped here)
       GDI.GetHBitmapDimensions(this.myHandle, &W, &H)
       hOut   := GDI.CreateDIBSection(W, H, hdcSrc)
       obmOut := GDI.SelectObject(hdcSrc, hOut)
@@ -1264,6 +1295,7 @@ Class GuiSnip extends Gui {
       ; SnipObj.MarginX := BW, SnipObj.MarginY := BW
       ; Corner radius of the new master: the same picture, or the display one scaled
       SnipObj.ogRadius := useBase ? this.ogRadius : this.ogRadius * this._zoom * ScaleFactor
+      SnipObj._exportEdge := this._exportEdge   ; its own export edge, if it has one
       SnipObj.AddSnipPic(hBitmap)
       If (useBase AND this._zoom != 1.0)
          SnipObj.SetZoom(this._zoom)
@@ -1388,7 +1420,7 @@ Class GuiSnip extends Gui {
       this.Dirty++
       ButtonBar.Show()
       if Clipboard {
-         this.Snip2Clipboard(Snips.borderWithCopy)
+         this.Snip2Clipboard()
       }
    }
 
@@ -1451,7 +1483,7 @@ Class GuiSnip extends Gui {
       this.Dirty++
       ButtonBar.Show()
       if Clipboard {
-         this.Snip2Clipboard(Snips.borderWithCopy)
+         this.Snip2Clipboard()
       }
    }
 
@@ -1579,7 +1611,7 @@ Class GuiSnip extends Gui {
          this.Dirty++
          ButtonBar.Show()
          if Clipboard {
-            this.Snip2Clipboard(Snips.borderWithCopy)
+            this.Snip2Clipboard()
          }
       }
    }
@@ -1643,13 +1675,12 @@ Class GuiSnip extends Gui {
       }
    }
    /**
-    * Capture the active snip (or any window) as a bitmap and place it on the clipboard
-    * @param {Integer} [Borders=false] - Include the snip border in the copied image
+    * Put the snip's picture with its shapes, and its export edge, on the clipboard
     */
-   Snip2Clipboard(Borders := false) {
+   Snip2Clipboard() {
       ; Rounded corners cut when the snip was created are already transparent in its
       ; picture, and RenderBitmap keeps them (no RoundWindowCorners needed)
-      hBitmap := this.RenderBitmap(Borders)
+      hBitmap := this.RenderExport()
       this.Dirty := 0
       ; clipboard owns hBitmap now; DPI of the snip's monitor so apps size it as seen
       if ((res := Clipboard.SetHBitmapToClipboard(hBitmap, , MonDPIunderWindow(this.hWnd))) < 0)
@@ -1658,18 +1689,17 @@ Class GuiSnip extends Gui {
    }
 
    /**
-    * Capture the active snip window as a bitmap and save it to a file
+    * Save the snip's picture with its shapes, and its export edge, to a file
     * @param {String} SavePath - Directory path where the file should be saved
-    * @param {Integer} [Borders=false] - Include the snip border in the saved image
+    *                            ("" = ask where: Export)
     * @returns {String} Full path of the saved file, or empty string on failure
     */
-   Snip2File(SavePath, Borders := false) {
+   Snip2File(SavePath) {
       hBitmap := 0
       Try {
          If (SavePath AND !FileExist(SavePath))
             DirCreate(SavePath)
-         ; TEST SWITCH: 1 = render the snip and its shapes (RenderBitmap), 0 = screen capture
-         hBitmap := this.RenderBitmap(Borders)
+         hBitmap := this.RenderExport()
          if (savePath)
             FileName := Snips.SaveHBitMapFile(hBitmap, SavePath, this)
          else

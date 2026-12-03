@@ -28,6 +28,8 @@ Class SnipMenus {
    Static BitmapMenu := Menu()
    Static OCRMenu := Menu()
    Static UploadMenu := Menu()
+   Static EdgeMenu := Menu()
+   Static _edgeSnip := 0   ; snip the Export Edge menu is for (SyncEdgeMenu)
    /**
     * Build all right-click context menus, submenus, and icons at parse time,
     * and register the tray message handler
@@ -44,6 +46,12 @@ Class SnipMenus {
       this.csMenu.AddEntry("Upload Snip", this.UploadMenu, A_WinDir "\System32\shell32.dll", 14)
       For s in Upload.Sites
          this.UploadMenu.Add(s.Label, this.UploadMenu_Handler.Bind(this, s.Site))
+      ; This snip's export edge (also on the toolbar: right-click Copy or Save)
+      this.EdgeMenu.Add("Default", this.EdgeMenu_Handler.Bind(this))   ; renamed in SyncEdgeMenu
+      this.EdgeMenu.Add()
+      For edge in Snips.EdgeNames
+         this.EdgeMenu.Add(edge, this.EdgeMenu_Handler.Bind(this))
+      this.csMenu.AddEntry("Export Edge", this.EdgeMenu, "SaveAs.ico")
       this.csMenu.Add()
 
       this.csMenu.AddEntry("OCR Text", this.OCRMenu, "OCR.ico")
@@ -108,10 +116,10 @@ Class SnipMenus {
       Switch {
          ; First: these carry the snip's name, which could match a later case
          Case ItemName ~= "^Rename:": SnipObj.Rename()
-         Case ItemName ~= "Copy Snip to Clipboard": SnipObj.Snip2Clipboard(Snips.borderWithCopy)                           
+         Case ItemName ~= "Copy Snip to Clipboard": SnipObj.Snip2Clipboard()                           
          Case ItemName ~= "Cut Snip to Clipboard": 
             if (sw := WinExist("A")) {
-               SnipObj.Snip2Clipboard(Snips.borderWithCopy)
+               SnipObj.Snip2Clipboard()
                Snips.Close(SnipObj, 0)
             }
 
@@ -134,8 +142,8 @@ Class SnipMenus {
          Case ItemName ~= "OCR Text Lines": Snips.OCRSnipToClipboard(hWnd,15)                           
          Case ItemName ~= "OCR Text Words": Snips.OCRSnipToClipboard(hWnd,12)                           
          Case ItemName ~= "OCR Text Table": Snips.OCRSnipToClipboard(hWnd,14)                           
-         Case ItemName ~= "Save:": SnipObj.Snip2File(SETTINGS.SavePath_Image, Snips.borderWithSave)                            
-         Case ItemName ~= "Export Snip": SnipObj.Snip2File("", Snips.borderWithSave)                            
+         Case ItemName ~= "Save:": SnipObj.Snip2File(SETTINGS.SavePath_Image)                            
+         Case ItemName ~= "Export Snip": SnipObj.Snip2File("")                            
          Case ItemName ~= "Duplicate": SnipObj.CloneAndScaleSnip(1.0)
          Case ItemName ~= "Minimize This": SnipObj.Minimize()
          Case ItemName ~= "Minimize All": Snips.MinimizeAll()                                                   
@@ -166,6 +174,45 @@ Class SnipMenus {
       If (SnipObj := Snips.GetGuiObj(WinExist("A")))
          Upload.Snip(SnipObj, site)
    }
+
+   /**
+    * Make the Export Edge menu show a snip's choice before it is shown: the first item
+    * names the tray default and is checked when the snip follows it; otherwise the
+    * snip's own edge is checked
+    * @param {GuiSnip} SnipObj
+    */
+   Static SyncEdgeMenu(SnipObj) {
+      this._edgeSnip := SnipObj
+      this.EdgeMenu.Rename("1&", "Default (" Snips.ExportEdge ")")
+      own := SnipObj.HasOwnEdge
+      this._CheckItem(this.EdgeMenu, "1&", NOT own)
+      For edge in Snips.EdgeNames
+         this._CheckItem(this.EdgeMenu, edge, own AND SnipObj.ExportEdge = edge)
+   }
+   ; Check or uncheck a menu item
+   Static _CheckItem(m, item, on) {
+      If (on)
+         m.Check(item)
+      Else
+         m.UnCheck(item)
+   }
+   /**
+    * Export Edge menu: set the edge of the snip it was shown for (the snip menu's or the
+    * toolbar's); "Default (...)" makes it follow the tray default again
+    */
+   Static EdgeMenu_Handler(ItemName, *) {
+      If NOT (SnipObj := this._edgeSnip)
+         Return
+      this._edgeSnip := 0
+      Try {
+         If NOT Snips.IsValid(SnipObj.hWnd)   ; closed meanwhile (a destroyed snip's hWnd throws)
+            Return
+      } Catch
+         Return
+      SnipObj.ExportEdge := (ItemName ~= "^Default") ? "" : ItemName
+      ToolTip("Export edge: " SnipObj.ExportEdge (SnipObj.HasOwnEdge ? "" : " (default)"))
+      SetTimer(ToolTip, -1500)
+   }
    /**
     * Build and display the right-click context menu for a snip picture control.
     * Dynamically updates the Rename/Save labels with the current snip basename,
@@ -190,17 +237,19 @@ Class SnipMenus {
       Try this.csMenu.Delete("Paste Clipboard Text (Ctrl-V)")
       Try this.csMenu.Delete("Paste Clipboard Image (Ctrl-V)")
       ; Add Menu entries and icons only if we have that format available
+      ; Position: after "Button Bar (F1)" (counts the Export Edge entry)
       If Clipboard.hasText() {
-         this.csMenu.Insert("19&", "Paste Clipboard Text (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.Insert("20&", "Paste Clipboard Text (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
          this.csMenu.SetIcon("Paste Clipboard Text (Ctrl-V)", SETTINGS.CursorPath . "Paste.ico")
       }
       If Clipboard.hasImage() {
-         this.csMenu.Insert("19&", "Paste Clipboard Image (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.Insert("20&", "Paste Clipboard Image (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
          this.csMenu.SetIcon("Paste Clipboard Image (Ctrl-V)", SETTINGS.CursorPath . "Paste.ico")
       }
       ; NOTE Keep positional rename since menu is renamed dynamically
       this.csMenu.Rename('4&', "Rename: "  SnipObj.BaseName " (F2)")
       this.csMenu.Rename('5&', "Save: "  SnipObj.BaseName " (Ctrl-S)")
+      this.SyncEdgeMenu(SnipObj)
 
       ; Show the menu
       this.csMenu.Show()
@@ -369,7 +418,7 @@ Class ShapeMenus {
          ShapeSelect.SyncBorder()
          snip.Dirty++
          If (Snips.UpdateClipboard) {
-            snip.Snip2Clipboard(Snips.borderWithCopy)
+            snip.Snip2Clipboard()
             snip.flashBorder()
          }
       }

@@ -59,8 +59,9 @@ Class Snips {
       this.SaveSidecar     := IniReadValue("Snips", "Allow edits to saved Snips", true)
 
       this.UpdateClipboard := IniReadValue("Snips", "Auto Update Clipboard", false)
-      this.borderWithCopy  := IniReadValue("Snips", "Border With Copy", false)
-      this.borderWithSave  := IniReadValue("Snips", "Border With Save", false)
+      ; Edge added to exported pictures (copy, save, drag, upload) of snips without their
+      ; own choice (GuiSnip.ExportEdge): None, Border or Shadow
+      this.ExportEdge      := this.ValidEdge(IniReadValue("Snips", "Export Edge", "None")) || "None"
 
       ; +E0x20 doesn't trigger cursor
       ; WS_EX_LAYERED     := +E0x80000 - required for DrawBorder,                                         helps with dragging text around also
@@ -95,9 +96,14 @@ Class Snips {
       this.AddMenuCheck("Auto Save Snips to File", "autoSaveToFile")
       this.AddMenuCheck("Allow Edits to Saved Snips", "SaveSidecar") 
       this.TrayMenu.Add()  ; Creates a new menu item.
-      this.AddMenuCheck("Include Border With Clipboard Copy", "borderWithCopy")
-      this.AddMenuCheck("Include Border With File Save", "borderWithSave")  
-      this.AddMenuCheck("Confirm Snip Close if it has Shapes", "confirmClose") 
+      ; Default export edge; a snip can have its own (snip menu, or right-click the
+      ; toolbar's copy/save buttons)
+      this.EdgeMenu := Menu()
+      For edge in this.EdgeNames
+         this.EdgeMenu.Add(edge, this.EdgeMenuHandler.Bind(this))
+      this.EdgeMenu.Check(this.ExportEdge)
+      this.TrayMenu.Add("Export Edge (Default)", this.EdgeMenu)
+      this.AddMenuCheck("Confirm Snip Close if it has Shapes", "confirmClose")
 
       ; this.AddMenuCheck("Show Focus Rectangle", "focusRectangle")  
 
@@ -322,6 +328,26 @@ Class Snips {
       }
    }
       
+   ; Export edges, in menu order
+   Static EdgeNames := ["None", "Border", "Shadow"]
+   /**
+    * The edge name as spelled in EdgeNames, "" if it isn't one
+    * @param {String} name
+    */
+   Static ValidEdge(name) {
+      For edge in this.EdgeNames
+         If (edge = name)
+            Return edge
+      Return ""
+   }
+   /**
+    * Tray menu Export Edge (Default): the edge of snips without their own choice
+    */
+   Static EdgeMenuHandler(ItemName, ItemPos, MyMenu) {
+      MyMenu.UnCheck(this.ExportEdge)
+      this.ExportEdge := ItemName
+      MyMenu.Check(ItemName)
+   }
    /**
     * Add a checkable menu item that is bound to a boolean settings property
     * @param {String} ItemName - Display text for the menu item
@@ -676,14 +702,14 @@ Class Snips {
             If (radius > 0)
                SnipObj.RoundSnipCorners(radius)
             If (SaveFile) {
-               SnipObj.Snip2File(SETTINGS.SavePath_Image, Snips.borderWithSave)
+               SnipObj.Snip2File(SETTINGS.SavePath_Image)
                SnipObj.flashBorder()
             }
             If Snips.minimizeOnSnip {
                SnipObj.Minimize()
             }
             If SetClipboard {
-               SnipObj.Snip2Clipboard(Snips.borderWithCopy)
+               SnipObj.Snip2Clipboard()
                SnipObj.flashBorder()
             }
 
@@ -1293,7 +1319,7 @@ Class Snips {
                ans := MsgBox("Snip has unsaved changes with " activeShapes " Shapes, would you like to save it first?", "Confirm Close", 0x3|0x20)
                Switch ans, "Off" {
                   Case "Yes" :
-                     SnipObj.Snip2File(SETTINGS.SavePath_Image, Snips.borderWithSave)
+                     SnipObj.Snip2File(SETTINGS.SavePath_Image)
                   Case "No" :
                      ; Just close below
                   Case "Cancel" :

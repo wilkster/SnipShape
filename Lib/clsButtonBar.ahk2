@@ -93,8 +93,9 @@ Class ButtonBar extends DrawnBar {
          cells.Push({ Gap: o, Size: bs, File: "Menu\" cat ".png", Tip: cat " Menu"
             , Kind: "Menu", Cat: cat, Sub: Shapes.ShapeCat[cat] })
       }
-      cells.Push({ Gap: o * 6, Size: bs, File: "Clipboard.ico", Tip: "Clipboard Snip (Ctrl-C)", Action: this.ClipSnip.Bind(this) })
-      cells.Push({ Gap: o, Size: bs, File: "SaveAs.ico", Tip: "Save Snip to file (Ctrl-S)", Action: this.SaveSnip.Bind(this) })
+      ; Right-click either: the snip's export edge (EdgeMenu)
+      cells.Push({ Gap: o * 6, Size: bs, File: "Clipboard.ico", Tip: "Clipboard Snip (Ctrl-C)`nRight-click: export edge", Action: this.ClipSnip.Bind(this), Edge: true })
+      cells.Push({ Gap: o, Size: bs, File: "SaveAs.ico", Tip: "Save Snip to file (Ctrl-S)`nRight-click: export edge", Action: this.SaveSnip.Bind(this), Edge: true })
       cells.Push(this._undo := { Gap: o * 3, Size: bs, File: "Undo.ico", Tip: "Undo (Ctrl-Z)", Action: this.Undo.Bind(this), Disabled: true })
       cells.Push(this._redo := { Gap: o, Size: bs, File: "Redo.ico", Tip: "Redo (Ctrl-Y)", Action: this.Redo.Bind(this), Disabled: true })
       cells.Push(this._pin  := { Gap: o * 3, Size: bs, File: "Pin.png", Tip: "Pin or Unpin Snip", Action: this.TogglePin.Bind(this) })
@@ -218,10 +219,34 @@ Class ButtonBar extends DrawnBar {
    ; The left mouse button is down now (physical state; tests replace it)
    Static _LeftDown() => DllCall("GetAsyncKeyState", "Int", 0x01, "Short") & 0x8000   ; VK_LBUTTON
    ; Right click on a category button: its shape menu, as a left click (the category's
-   ; defaults are set on the shape bar once a shape is picked)
+   ; defaults are set on the shape bar once a shape is picked). On Copy or Save: the
+   ; snip's export edge
    Static RightClick() {
-      If ((idx := this._MouseItem(&x, &y)) AND this.Items[idx].Kind = "Menu" AND NOT DrawnBar.MenuSnip)
+      If (NOT (idx := this._MouseItem(&x, &y)) OR DrawnBar.MenuSnip)
+         Return
+      If (this.Items[idx].Kind = "Menu")
          SetTimer(this._OpenMenu.Bind(this, idx), -10)
+      Else If (this.Items[idx].HasOwnProp("Edge"))
+         SetTimer(this._EdgeMenu.Bind(this, idx), -10)
+   }
+   ; The snip's Export Edge menu (the snip menu's), beside the button
+   Static _EdgeMenu(idx) {
+      If NOT (snip := this.SnipObj)
+         Return
+      cell := this.Items[idx]
+      ShowIt() {
+         SnipMenus.SyncEdgeMenu(snip)
+         WinGetPos(&wX, &wY,,, this.hWnd)
+         cm := CoordMode("Menu", "Screen")
+         Try {
+            If (this.Vertical)
+               SnipMenus.EdgeMenu.Show(wX + this.BarW, wY + cell.Y)
+            Else
+               SnipMenus.EdgeMenu.Show(wX + cell.X, wY + this.BarH)
+         } Finally
+            CoordMode("Menu", cm)
+      }
+      this._GuardedMenu(snip, ShowIt)
    }
    ; Tooltips clear of the bar: beside a vertical one, below a horizontal one
    Static _TipPos(item) {
@@ -456,7 +481,7 @@ Class ButtonBar extends DrawnBar {
    Static SaveSnip(*) {
       If (SnipObj := this.SnipObj) {
          Tooltip ; don't capture the tooltip!
-         SnipObj.Snip2File(Settings.SavePath_Image, Snips.borderWithSave)
+         SnipObj.Snip2File(Settings.SavePath_Image)
          SnipObj.flashBorder()
       }
    }
@@ -466,7 +491,7 @@ Class ButtonBar extends DrawnBar {
    Static ClipSnip(*) {
       If (SnipObj := this.SnipObj) {
          Tooltip ; don't capture the tooltip!
-         SnipObj.Snip2Clipboard(Snips.borderWithCopy)
+         SnipObj.Snip2Clipboard()
          SnipObj.flashBorder()
       }
    }
