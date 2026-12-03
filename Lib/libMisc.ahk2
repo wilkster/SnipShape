@@ -1506,18 +1506,21 @@ Class ImageList extends map {
     * GDI resources to keep them around
     * Access like you do a map. Retriving an icon will automatically provide a copy
     * that can later be discarded when done (e.g. closing a menu after a show)
-    * @param {Integer} LargeIcons =1 for large icons, 0 (default) for normal size
+    * @param {Integer} iconSize =1 for large icons, 0 (default) for normal size, otherwise specific size
     * @param {Integer} group default 1, defines which icon in a group of icons
     */
-   __New(largeIcon:=0) {
+   __New(iconSize:=0) {
 
       static ILC_COLOR32 := 0x0020
+      If (iconSize <= 1) {
+         cx := iconSize ? DllCall("GetSystemMetrics", "Int", 11) ; SM_CXICON
+            : DllCall("GetSystemMetrics", "Int", 49) ; SM_CXSMICON
 
-      cx := largeIcon ? DllCall("GetSystemMetrics", "Int", 11) ; SM_CXICON
-                     : DllCall("GetSystemMetrics", "Int", 49) ; SM_CXSMICON
-
-      cy := largeIcon ? DllCall("GetSystemMetrics", "Int", 12) ; SM_CYICON
-                     : DllCall("GetSystemMetrics", "Int", 50) ; SM_CYSMICON
+         cy := iconSize ? DllCall("GetSystemMetrics", "Int", 12) ; SM_CYICON
+            : DllCall("GetSystemMetrics", "Int", 50) ; SM_CYSMICON
+      } Else {
+         cx := cy := iconSize
+      }
 
       this.iList := DllCall("Comctl32\ImageList_Create"
          , "Int", cx
@@ -1526,12 +1529,11 @@ Class ImageList extends map {
          , "Int", 10
          , "Int", 10
          , "Ptr")
-
+      ; Read it back
       If (this.iList) {
          ; this.iList := IL_Create(10, 10, largeIcon)
          If ((res := DllCall("Comctl32\ImageList_GetIconSize", "PTR", this.iList, "Int*", &W := 0, "Int*", &H := 0)) == 0)
             warning("Failed to get the default dimensions of the ImageList")
-         ; NOTE - default size will be small or large icon system size, call Size to change prior to adding any images
          W := this.Size
          this.Width := W
          this.Height := W
