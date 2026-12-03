@@ -511,8 +511,8 @@ or a **Circle** (the default). Connectors in older saved snips open with circles
 | T          | Add Text to cursor location                                                              |
 | U          | Add Outline Text to cursor location                                                      |
 | F          | Add Text with adaptive translucent background to stand out from busy backgrounds         |
-| <          | Text inside a left-pointing arrow                                                        |
-| >          | Text inside a right-pointing arrow                                                       |
+| <          | Text inside a left-pointing arrow, its tip placed where you click                        |
+| >          | Text inside a right-pointing arrow, its tip placed where you click                       |
 
 In the text dialog, **Enter** accepts the text (as does Ctrl+Enter) and **Shift+Enter** starts a new line. While a
 drop-down list (font, style, alignment) is open, Enter picks its item. Esc cancels.
