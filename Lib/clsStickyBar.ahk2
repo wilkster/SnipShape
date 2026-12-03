@@ -126,6 +126,16 @@ Class StickyBar extends DrawnBar {
       il := ""   ; destroys the image list
    }
    Static _IconSize() => ButtonBar.ButSize
+   /**
+    * One picture file as an icon of the given size (alpha kept)
+    * @returns {Integer} HICON, ours to destroy, or 0
+    */
+   Static _FileIcon(path, size) {
+      il := ImageList()
+      il.Size := size
+      il[path] := path
+      Return il[path]   ; a copy; the image list is destroyed with il
+   }
    ; Cells in rows: MinCols columns, more for a long list (roughly square)
    Static _Layout() {
       n      := this._files.Length
@@ -227,8 +237,12 @@ Class StickyBar extends DrawnBar {
          Return
       }
       this.Cancel()
-      this.Pending := { File: this._files[idx], Icon: this._thumbs[idx] }
-      this._thumbs[idx] := 0   ; the cursor now, not freed with the bar
+      ; the cursor: the picture at the standard cursor size (else the cell's icon)
+      If NOT (icon := this._FileIcon(this._files[idx], DllCall("GetSystemMetrics", "Int", 13, "Int"))) {   ; SM_CXCURSOR
+         icon := this._thumbs[idx]
+         this._thumbs[idx] := 0   ; the cursor now, not freed with the bar
+      }
+      this.Pending := { File: this._files[idx], Icon: icon }
       name := this.Items[idx].Tip
       this.Hide()
       ToolTip("Click on the snip to place " name " (Esc cancels)")
