@@ -36,9 +36,10 @@ Class TextShape extends CommonShape {
    Static FTOLOpacity     := IniReadValue("Text", "Outline Opacity", 255)
    Static FillOutline     := IniReadValue("Text", "Rectangle Around Text", "None")
    ; Fill text and arrow text, as % of the font size: the border width, and the space
-   ; from the text to the outer edge of the border (independent of each other)
+   ; from the text to the inner edge of the border (independent of each other; the
+   ; border grows outward)
    Static FTOLFactor      := IniReadValue("Text", "Fill Text Border Percent", 15)
-   Static FTPadding       := IniReadValue("Text", "Fill Text Padding Percent", 45)
+   Static FTPadding       := IniReadValue("Text", "Fill Text Padding Percent", 30)
    ; Border color of fill and arrow text (RGB); -1 = the text color
    Static BDColor         := IniReadValue("Text", "Fill Text Border Color", -1)
 
@@ -641,6 +642,7 @@ Class TextShape extends CommonShape {
       GDIp.CreateRectF(&RCWin, 0, 0, Width, Height)
       ; Don't specify alignment, use top/left
       RCTextF := GDIpText.MeasureString(G, this._Text, hFont, hFormat, RCWin, &Lines)
+      emWorld := this._fontSize * GDIp.GetDpiY(G) / 72   ; the font's em in G's pixels (points -> px)
       GDIp.DeleteGraphics(G)
       GDI.ReleaseDC(isdc, this.GUI.hWnd)
 
@@ -689,8 +691,9 @@ Class TextShape extends CommonShape {
             ahFactor.x := 0.95 ; how far the point sticks out (rel to height)
             ahFactor.y := 0.30 ; how far the top/bot sides stick out (rel to height)
             ; Space around the text inside the body (Padding; arrow text saved before it
-            ; existed has 0, the old look). The arrowhead is sized from the padded height.
-            gap   := Round(emPx * (this.FTPadding ?? 0), 1)   ; (0.1 px: no Ceil of float noise)
+            ; existed has 0, the old look) to the border's inner edge; the border grows
+            ; outward. The arrowhead is sized from the padded height, border included.
+            gap   := Round(emPx * (this.FTPadding ?? 0), 1) + outlineThickness   ; (0.1 px: no Ceil of float noise)
             rectH := txt.H + 2 * gap    ; the arrow's body rectangle, without the head
             ahLen := ahFactor.x * rectH ; Arrowhead Length
             Inset := ahLen / 25 ; So arrow doesn't look clunky
@@ -711,15 +714,36 @@ Class TextShape extends CommonShape {
             ; Slight offset so text is somewhat in the arrowhead
          Case Shapes.SHAPE_FILLTEXT:
             ; right now it draws it at the txt locations
-            ; Text to the outer edge of the border (Padding), whatever the border width
-            gap := Round(emPx * (this.FTPadding ?? TextShape.FTPadding), 1)   ; (0.1 px: no Ceil of float noise)
-            If (this.FillOutline = "Ellipse") {
-               ; Smallest ellipse around the text box: the box scaled by Sqrt(2), so its
-               ; corners touch the ellipse. Then the same border + gap as the rectangle.
-               pad.l := pad.r := Ceil((Sqrt(2) - 1) / 2 * txt.W + gap)
-               pad.t := pad.b := Ceil((Sqrt(2) - 1) / 2 * txt.H + gap)
-            } Else
-               pad.l := pad.r := pad.t := pad.b := (this.FillOutline = "None") ? 0 : Ceil(gap)
+            ; Text to the border's inner edge (Padding); the border is drawn inside the
+            ; body, so the body grows by its width: a wider border grows outward and
+            ; doesn't crowd the text. gap is text to the body's (border's outer) edge.
+            padIn := Round(emPx * (this.FTPadding ?? TextShape.FTPadding), 1)   ; (0.1 px: no Ceil of float noise)
+            gap   := padIn + outlineThickness
+            ; The border fits around the text itself (_FitBox), not the line box, whose
+            ; leading, descent and side spacing are mostly empty. Pads can be negative
+            ; (narrow text such as "1" has more side spacing than it needs): the text box
+            ; then overhangs an empty body edge.
+            If (this.FillOutline = "None")
+               pad.l := pad.r := pad.t := pad.b := 0
+            Else {
+               box := this._FitBox(hFamily, StyleCode, emWorld, hFormat, txt, Lines)
+               If (this.FillOutline = "Ellipse") {
+                  ; Smallest ellipse around the box: scaled by Sqrt(2) so its corners
+                  ; touch the ellipse, centred on it, plus the gap
+                  hx := Sqrt(2) / 2 * box.W + gap, hy := Sqrt(2) / 2 * box.H + gap  ; semi-axes
+               } Else {
+                  hx := box.W / 2 + gap, hy := box.H / 2 + gap
+                  ; Rounded corners: enough more that the border's inner arc (radius as
+                  ; _DrawBody's) clears the box's corners
+                  If (this.FillOutline = "Rounded Rectangle") {
+                     extra := Max(0, (emPx * 45 - outlineThickness / 2) * (1 - Sqrt(0.5)) - padIn)
+                     hx += extra, hy += extra
+                  }
+               }
+               cx := box.X + box.W / 2, cy := box.Y + box.H / 2
+               pad.l := Ceil(hx - cx), pad.r := Ceil(hx - (txt.W - cx))
+               pad.t := Ceil(hy - cy), pad.b := Ceil(hy - (txt.H - cy))
+            }
             txt.x += pad.l, txt.y += pad.t
          Default:
             ; Enlarge draw rectangle by a bit for outline text to prevent clipping
@@ -743,6 +767,58 @@ Class TextShape extends CommonShape {
          ; Body size: the text rectangle plus the shape's own padding
          bodyW: txt.iW + pad.l + pad.r, bodyH: txt.iH + pad.t + pad.b
       }
+   }
+
+   /**
+    * Bounds of the text's ink (the glyph outlines), laid out as DrawString lays it out
+    * in the text box. Falls back to the text box when there is no ink (only spaces).
+    * @param {Ptr} hFamily - Font family
+    * @param {Integer} StyleCode - Font style
+    * @param {Float} emWorld - Em size in world pixels (the font's points at G's DPI)
+    * @param {Ptr} hFormat - String format used to draw the text
+    * @param {Object} txt - Text box {X, Y, W, H}
+    * @returns {Object} {X, Y, W, H}
+    */
+   _InkBounds(hFamily, StyleCode, emWorld, hFormat, txt) {
+      GDIp.CreateRectF(&rc, txt.X, txt.Y, txt.W, txt.H)
+      path := GDIp.CreatePath(0)
+      GDIpText.AddPathString(path, this._Text, -1, hFamily, StyleCode, emWorld, &rc, hFormat)
+      ink := GDIp.GetPathWorldBounds(path)
+      GDIp.DeletePath(path)
+      If (NOT IsObject(ink) OR ink.W <= 0 OR ink.H <= 0)
+         Return { X: txt.X, Y: txt.Y, W: txt.W, H: txt.H }
+      Return ink
+   }
+
+   /**
+    * The box a border fits around, relative to the text box: the ink's left and right,
+    * and from the font's cap height on the first line to the baseline of the last, grown
+    * to take in any ink beyond them (accents, descenders). The top stays put as text is
+    * typed; the line box's empty leading and side spacing are left out.
+    * @param {Ptr} hFamily - Font family
+    * @param {Integer} StyleCode - Font style
+    * @param {Float} emWorld - Em size in world pixels
+    * @param {Ptr} hFormat - String format used to draw the text
+    * @param {Object} txt - Text box {X, Y, W, H, LH}
+    * @param {Integer} Lines - Number of lines
+    * @returns {Object} {X, Y, W, H}
+    */
+   _FitBox(hFamily, StyleCode, emWorld, hFormat, txt, Lines) {
+      aa  := 1   ; px, for anti-aliasing and hinting the outline path doesn't have
+      ink := this._InkBounds(hFamily, StyleCode, emWorld, hFormat, txt)
+      ; Top of a capital on the first line (an "H" laid out the same way)
+      GDIp.CreateRectF(&rc, 0, 0, txt.W + emWorld * 2, txt.LH * 2)
+      path := GDIp.CreatePath(0)
+      GDIpText.AddPathString(path, "H", -1, hFamily, StyleCode, emWorld, &rc, hFormat)
+      cap := GDIp.GetPathWorldBounds(path)
+      GDIp.DeletePath(path)
+      capTop := IsObject(cap) ? cap.Y : 0
+      ; Baseline of the last line
+      emH      := GDIpText.GetEmHeight(hFamily, StyleCode)
+      baseline := (Lines - 1) * txt.LH + (emH ? GDIpText.GetCellAscent(hFamily, StyleCode) * emWorld / emH : txt.LH)
+      x1 := ink.X - txt.X, x2 := x1 + ink.W
+      y1 := Min(ink.Y - txt.Y, capTop), y2 := Max(ink.Y - txt.Y + ink.H, baseline)
+      Return { X: x1 - aa, Y: y1 - aa, W: x2 - x1 + 2 * aa, H: y2 - y1 + 2 * aa }
    }
 
    /**
@@ -832,7 +908,7 @@ Class TextShape extends CommonShape {
 
          Case Shapes.SHAPE_FILLTEXT:
             fillBrush := GDIp.BrushCreateSolid((this.FTOpacity << 24) | (this._BGColor & 0xFFFFFF))
-            radius := emPx * 45 ; Min(txt.W, txt.H) * 0.10
+            radius := emPx * 45 ; Min(txt.W, txt.H) * 0.10  (also in _Layout's rounded corner clearance)
             If (L.tail AND this._HasFillOutline()) {
                ;----------------------------------------------------------------------
                ; Bordered callout: triangle tail with the same fill, and one border
@@ -1513,6 +1589,20 @@ Class GDIpText {
     */
    Static SetStringFormatTrimming(pFormat, Trimming := 0) {
       return DllCall("gdiplus\GdipSetStringFormatTrimming", "Ptr", pFormat, "Int", Trimming)
+   }
+   /**
+    * Font family metrics in design units (scale by em size / EmHeight for pixels)
+    * @param {Ptr} hFamily - FontFamily
+    * @param {Integer} Style - Font style (bold, italic...)
+    * @returns {Integer} the em height, or the cell ascent (top of the line to the baseline)
+    */
+   Static GetEmHeight(hFamily, Style) {
+      DllCall("gdiplus\GdipGetEmHeight", "Ptr", hFamily, "Int", Style, "UShort*", &v := 0)
+      Return v
+   }
+   Static GetCellAscent(hFamily, Style) {
+      DllCall("gdiplus\GdipGetCellAscent", "Ptr", hFamily, "Int", Style, "UShort*", &v := 0)
+      Return v
    }
    /**
     * Create a GDI+ FontFamily object from a font name string
