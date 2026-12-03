@@ -773,6 +773,72 @@ Class GuiSnip extends Gui {
          }
       }
    }
+   /**
+    * Rename the snip (F2): ask for a new base name, folder and extension are kept.
+    * A snip with a file on disk has the file renamed (and the other files with its base
+    * name: image types and the .json sidecar). A snip never saved takes the name and
+    * the default save folder, so Ctrl-S saves it under that name.
+    * @returns {Integer} 1 if renamed
+    */
+   Rename() {
+      Static exts := ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "json"]
+      oldBase := this.BaseName
+      hook := PreDialog(this)   ; owns dialogs until it goes out of scope
+      Loop {
+         ib := InputBox("New name for the snip (no folder or extension):", "Rename Snip", "w420 h110", oldBase)
+         If (ib.Result != "OK")
+            Return 0
+         newBase := Trim(ib.Value)
+         If (newBase = "" OR newBase == oldBase)
+            Return 0
+         If (newBase ~= '[\\/:*?"<>|]') {
+            MsgBox('A name can not contain any of \ / : * ? " < > |', "Rename Snip", 0x30)
+            oldBase := newBase
+            Continue
+         }
+         Break
+      }
+      If (this.FileName) {
+         SplitPath(this.FileName, , &dir, &ext)
+      } Else {
+         dir := RTrim(SETTINGS.SavePath_Image, "\")
+         ext := SETTINGS.SavePath_Image_Ext
+      }
+      ; Files on disk with the old base name: move them all, or none if a name is taken
+      moves := []
+      If (this.FileName) {
+         SplitPath(this.FileName, , , , &fileBase)
+         For e in [ext, exts*] {
+            If (A_Index > 1 AND e = ext)
+               Continue
+            src := dir "\" fileBase "." e
+            If (FileExist(src))
+               moves.Push([src, dir "\" newBase "." e])
+         }
+         For m in moves {
+            ; A case-only rename is the same file
+            If (FileExist(m[2]) AND m[1] != m[2]) {
+               MsgBox("A file with that name already exists:`n" m[2], "Rename Snip", 0x30)
+               Return 0
+            }
+         }
+         done := []
+         For m in moves {
+            Try {
+               FileMove(m[1], m[2])
+               done.Push(m)
+            } Catch as E {
+               ; Put back what was moved so the files stay together
+               For d in done
+                  Try FileMove(d[2], d[1])
+               MsgBox("Could not rename`n" m[1] "`n" E.Message, "Rename Snip", 0x30)
+               Return 0
+            }
+         }
+      }
+      this.FileName := dir "\" newBase "." ext   ; also sets the window title
+      Return 1
+   }
       /**
     * Posta a DELETE_SHAPE event if user is clearing all the shapes
     * Call separate due to posting vs not posting

@@ -224,6 +224,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-C                   | Copy the snip and shapes to the clipboard (minimizing snip), see [Copying and saving](#copying-and-saving)              |
 | Ctrl-X                   | Cut the snip and shapes to the clipboard (closing snip)                                                                  |
 | Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it |
+| F2                       | Rename the snip (also on the snip's right-click menu). Only the base name changes; if the snip has a file, it is renamed on disk (with its `.json` sidecar), otherwise Ctrl-S saves under the new name |
 | Ctrl-J                   | Save the snip to both the clipboard and Screenshot folder                                                                |
 | Ctrl-V                   | Try to paste a new picture shape from the clipboard as either a bitmap (if available), or text (if bitmap not available) |
 | Ctrl-P                   | Open a dialog box to add a picture from a file as a new shape                                                            |
