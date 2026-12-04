@@ -119,6 +119,10 @@ Class FreeHandShape extends commonShape {
       this.MyPoints.pOutline     := this.pOutline
       this.MyPoints.OkToClose    := this.OkToClose
       this.MyPoints.shapeOpacity := this.shapeOpacity
+      ; Extreme smoothing also refines the finished points: respace, smooth (passes),
+      ; then drop the points within simplifyTol pixels of the line (tune both here)
+      this.MyPoints.smoothPasses := ((this.smoothFactor ?? "") = "Extreme") ? 3 : 0
+      this.MyPoints.simplifyTol  := 1 * this.DPIFactor
       this.lastColor             := this.Color
       this.lastFactor            := this.Factor
    }
@@ -626,6 +630,8 @@ Class FreeHandShape extends commonShape {
          this.mincutoff    := cutoff ; hand tuned
          this.beta         := beta   ; hand tuned
          this.FS           := 60     ; 60Hz default draw rate approx
+         this.smoothPasses := 0      ; refine a finished curve (RefinePoints) if > 0
+         this.simplifyTol  := 2      ; RefinePoints: allowed deviation when dropping points
       }
 
       /**
@@ -657,8 +663,9 @@ Class FreeHandShape extends commonShape {
             And create the next point at the current position and repeat 1/2.
          */
          Xc := X, Yc := Y
+         first := (this.firstPoint.X = -1000)
          ; Save first point for closing polygon check later
-         If ( this.firstPoint.X = -1000) {
+         If (first) {
             this.firstPoint := { X: X, Y: Y }
             this.lastTick := now  ; seed dt tracking so the 2nd call gets a real interval
          } else if (NOT useLines) {
@@ -682,9 +689,16 @@ Class FreeHandShape extends commonShape {
             X := X * alpha + (1 - alpha) * this.lastInX
          }
          ; Decide whether to add this as an official point
-         ; If we dwell then also place a point if using lines
-         dist := this.distance(X, this.lastX, Y, this.lastY)
-         If ((dist > minGap)) OR (now > this.nextTick AND useLines) {
+         ; If we dwelled (lines only), the cursor point is still where the mouse rested:
+         ; keep it as the corner. The caller only calls when the mouse moves, so this runs on
+         ; the first sample after the pause, which is already past the corner.
+         If (useLines AND NOT first AND now > this.nextTick
+            AND this.distance(this.lastXc, this.lastX, this.lastYc, this.lastY) > 1) {
+            this.lastX := this.lastXc, this.lastY := this.lastYc
+            this.Added++ ; cursor point at Offset becomes the corner
+            this.Offset += 8
+         } Else If (first OR this.distance(X, this.lastX, Y, this.lastY) > minGap) {
+            ; The first point is always kept: with Shift down minGap is huge (straight lines)
             this.lastX := X, this.lastY := Y
             ; Replace latest cursor point with last valid smoothed point
             NumPut("Float", X, "Float", Y, this.pBuf, this.Offset)
@@ -735,13 +749,179 @@ Class FreeHandShape extends commonShape {
        */
       CompleteCurve(G, UseLines) {
          GDIp.GraphicsClear(G)
+         ; Curves: if the end (cursor) point is close to the last kept point, drop that kept
+         ; point. A very short last segment makes the cardinal spline hook at the end.
+         ; Lines keep it: there it is a corner.
+         If (NOT UseLines AND this.Added >= 3) {
+            tail := this.Offset, prev := tail - 8
+            tX := NumGet(this.pBuf, tail, "Float"), tY := NumGet(this.pBuf, tail + 4, "Float")
+            pX := NumGet(this.pBuf, prev, "Float"), pY := NumGet(this.pBuf, prev + 4, "Float")
+            If (this.distance(tX, pX, tY, pY) < this.minGap / 2) {
+               NumPut("Float", tX, "Float", tY, this.pBuf, prev)
+               this.Added--
+               this.Offset := prev
+            }
+         }
          If (this.OkToClose AND this.distance(this.firstPoint.X, this.lastInX, this.firstPoint.Y, this.lastInY) < this.closeMinGap) {
             this.DrawFunction := UseLines ? GDIp.DrawPolygon : GDIp.DrawClosedCurve
          } Else {
             this.DrawFunction := UseLines ? GDIp.DrawLines : GDIp.DrawCurve2
+            ; Open curves only: the refining keeps the end points fixed
+            If (NOT UseLines AND this.smoothPasses)
+               this.RefinePoints()
          }
          this.OutlinePoints(G, UseLines)
          this.DrawFunction(G, this.Pen, this.pBuf.Ptr, this.Added)
+      }
+
+      /**
+       * Refine the finished points of an open curve: respace them evenly, smooth them,
+       * then drop the points the curve doesn't need (few on straight runs, more in bends).
+       * Rewrites pBuf, Added and Offset.
+       */
+      RefinePoints() {
+         n := this.Added
+         If (n < 4)
+            Return
+         xs := [], ys := []
+         Loop n {
+            o := (A_Index - 1) * 8
+            xs.Push(NumGet(this.pBuf, o, "Float"))
+            ys.Push(NumGet(this.pBuf, o + 4, "Float"))
+         }
+         this.Resample(&xs, &ys, this.minGap)
+         this.SmoothPoints(xs, ys, this.smoothPasses)
+         keep := this.Simplify(xs, ys, this.simplifyTol)
+         cnt := keep.Length
+         If (cnt * 8 + 8 > this.pBuf.Size) {
+            this.pBuf.Size := cnt * 8 + 8
+            this.maxOffset := this.pBuf.Size
+         }
+         For j, i in keep
+            NumPut("Float", xs[i], "Float", ys[i], this.pBuf, (j - 1) * 8)
+         this.Added  := cnt
+         this.Offset := (cnt - 1) * 8
+      }
+
+      /**
+       * Respace points evenly along the polyline, so the smoothing treats every part of
+       * the stroke alike (fast and slow drawing leave different spacing). The spacing is
+       * about step, adjusted so the stroke divides evenly; the end points are kept.
+       * @param {Array} xs - X values, replaced
+       * @param {Array} ys - Y values, replaced
+       * @param {Number} step - Target spacing in pixels
+       */
+      Resample(&xs, &ys, step) {
+         n := xs.Length
+         L := 0
+         Loop n - 1
+            L += this.distance(xs[A_Index + 1], xs[A_Index], ys[A_Index + 1], ys[A_Index])
+         If (L <= 0 OR step <= 0)
+            Return
+         m := Max(3, Round(L / step)) ; segments
+         d := L / m
+         rx := [xs[1]], ry := [ys[1]]
+         i := 1, segStart := 0
+         segLen := this.distance(xs[2], xs[1], ys[2], ys[1])
+         Loop m - 1 {
+            t := A_Index * d
+            While (segStart + segLen < t AND i < n - 1) {
+               segStart += segLen, i++
+               segLen := this.distance(xs[i + 1], xs[i], ys[i + 1], ys[i])
+            }
+            f := (segLen > 0) ? (t - segStart) / segLen : 0
+            rx.Push(xs[i] + f * (xs[i + 1] - xs[i]))
+            ry.Push(ys[i] + f * (ys[i + 1] - ys[i]))
+         }
+         rx.Push(xs[n]), ry.Push(ys[n])
+         xs := rx, ys := ry
+      }
+
+      /**
+       * Drop points the curve doesn't need: repeatedly remove the point whose removal
+       * moves the curve least, while every original point stays within tol of the
+       * straight line between the points kept around it. A removal is refused if the new
+       * segment would be over 3x longer than the segment next to it: the cardinal spline
+       * overshoots where spacing changes suddenly.
+       * @param {Array} xs - X values
+       * @param {Array} ys - Y values
+       * @param {Number} tol - Allowed deviation in pixels
+       * @returns {Array} Indexes into xs/ys of the points kept, in order
+       */
+      Simplify(xs, ys, tol) {
+         keep := []
+         Loop xs.Length
+            keep.Push(A_Index)
+         Loop {
+            best := 0, bestDev := 0
+            Loop keep.Length - 2 {
+               k := A_Index + 1 ; candidate position in keep
+               p := keep[k - 1], q := keep[k + 1]
+               dev := this.MaxDeviation(xs, ys, p, q)
+               If (dev > tol OR (best AND dev >= bestDev))
+                  Continue
+               newLen := this.distance(xs[q], xs[p], ys[q], ys[p])
+               If (k > 2) {
+                  r := keep[k - 2]
+                  If (newLen > 3 * this.distance(xs[p], xs[r], ys[p], ys[r]))
+                     Continue
+               }
+               If (k < keep.Length - 1) {
+                  r := keep[k + 2]
+                  If (newLen > 3 * this.distance(xs[r], xs[q], ys[r], ys[q]))
+                     Continue
+               }
+               best := k, bestDev := dev
+            }
+            If (NOT best)
+               Break
+            keep.RemoveAt(best)
+         }
+         Return keep
+      }
+
+      /**
+       * Largest distance of points p+1..q-1 from the straight line through p and q
+       * @returns {Number}
+       */
+      MaxDeviation(xs, ys, p, q) {
+         dx := xs[q] - xs[p], dy := ys[q] - ys[p]
+         len := Sqrt(dx * dx + dy * dy)
+         dev := 0
+         Loop q - p - 1 {
+            j := p + A_Index
+            If (len > 0)
+               e := Abs(dx * (ys[j] - ys[p]) - dy * (xs[j] - xs[p])) / len
+            Else
+               e := this.distance(xs[j], xs[p], ys[j], ys[p])
+            dev := Max(dev, e)
+         }
+         Return dev
+      }
+
+      /**
+       * Smooth points (Taubin): each pass pulls every inner point halfway toward the
+       * midpoint of its neighbours, then pushes it back out a little. Plain averaging
+       * would shrink each bend; the push back keeps the bends' size.
+       * The first and last points do not move.
+       * @param {Array} xs - X values, changed in place
+       * @param {Array} ys - Y values, changed in place
+       * @param {Integer} passes - Number of pull/push pairs
+       */
+      SmoothPoints(xs, ys, passes) {
+         n := xs.Length
+         If (n < 4)
+            Return
+         Loop passes {
+            For f in [0.5, -0.53] {
+               ox := xs.Clone(), oy := ys.Clone() ; values before this step
+               Loop n - 2 {
+                  i := A_Index + 1
+                  xs[i] := ox[i] + f * ((ox[i - 1] + ox[i + 1]) / 2 - ox[i])
+                  ys[i] := oy[i] + f * ((oy[i - 1] + oy[i + 1]) / 2 - oy[i])
+               }
+            }
+         }
       }
 
       /**

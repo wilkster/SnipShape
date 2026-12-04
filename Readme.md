@@ -523,6 +523,11 @@ or a **Circle** (the default). Connectors in older saved snips open with circles
 | P   | Free-hand Pen in current color, shift to stay on an axis               |
 | M   | Free-hand Wide (Marker) Pen in current color, shift to stay on an axis |
 
+**Smoothing** on the shape bar sets how much freehand strokes (pens, highlighters, arc arrows) are smoothed while they
+are drawn. At **Extreme** the finished stroke is also refined when the button is released: its points are evened out
+and smoothed again, and points on straight stretches are dropped, so the curve keeps its bends but loses the wobble of
+the hand. With Shift held, a pause marks a corner exactly where the mouse stopped.
+
 ## 🟨 Highlighters
 
 | Key | Action                                                             |
