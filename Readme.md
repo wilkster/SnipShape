@@ -226,11 +226,13 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | Ctrl-C                   | Copy the snip and shapes to the clipboard (minimizing snip), see [💾 Copying and saving](#-copying-and-saving). With a shape's focus border showing (selected, or under the mouse), copies only that shape (see [Copying and pasting shapes](#copying-and-pasting-shapes)) |
 | Ctrl-X                   | Cut the snip and shapes to the clipboard (closing snip)                                                                  |
-| Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it |
+| Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (Ctrl-dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it |
 | F2                       | Rename the snip (also on the snip's right-click menu). Only the base name changes; if the snip has a file, it is renamed on disk (with its `.json` sidecar), otherwise Ctrl-S saves under the new name |
 | Ctrl-J                   | Save the snip to both the clipboard and Screenshot folder                                                                |
 | Ctrl-V                   | Paste at the mouse: shapes copied in SnipShape (see [Copying and pasting shapes](#copying-and-pasting-shapes)), else text as a new text shape, else an image as a picture shape |
 | Ctrl-P                   | Open a dialog box to add a picture from a file as a new shape                                                            |
+| Drop image files         | Dropped on a snip (from Explorer, a browser...), each picture is added as a picture shape at the drop point, one undo step |
+| Ctrl + drop image files  | Hold Ctrl when dropping: each picture opens as a new snip instead (a saved snip opens with its shapes editable)          |
 | Ctrl-D                   | Clone the current snip and shapes if on the snip background; if focus is on a shape, duplicate the shape                 |
 | Shift-Del                | Remove all the shapes on a snip                                                                                          |
 | Ctrl-A                   | Select all the shapes on the snip as a group, see [Selecting a group of shapes](#selecting-a-group-of-shapes)            |
@@ -316,7 +318,8 @@ itself stays where it is; only the cursor moves, with a small picture of the sni
 - Apps that take pictures (Word, Outlook, Paint, OneNote...) get the image directly. Explorer, browser upload boxes and
   mail/chat attachments get a PNG file named after the snip, written to `%TEMP%\SnipShape\Drag`. Those files are kept
   until SnipShape next starts, since some apps (browsers) read the file after the drop.
-- Dropping on another snip opens the picture as a new snip; dropping it back on itself does nothing.
+- Dropping on another snip adds the picture to it as a picture shape; with Ctrl still held at the drop it opens as a
+  new snip instead. Dropping it back on itself does nothing.
 - Apps running as administrator won't accept drops from SnipShape unless it runs as administrator too (a Windows rule).
 - Ctrl-click on a shape still duplicates the shape, and Ctrl+Shift-drag still selects a group in a drawing mode.
 
@@ -479,6 +482,9 @@ snip keeps), which SnipShape pastes.
 - Shapes are scaled to the snip's zoom, so they cover the same part of the picture as where they were copied.
 - A paste is one undo step, and the pasted shapes are selected so they can be dragged into place.
 - Blur and pixelate shapes work on the picture they are pasted over.
+- The picture other apps get shows the copied shapes over the snip picture under them. When every copied shape is a
+  picture shape, it is copied on its own instead, so its transparent pixels stay transparent (in apps that read the
+  clipboard's PNG). For other shapes, use **Copy N Shapes Only (Transparent)** on the group box's right-click menu.
 - The bar moves below the snip when there is no room above it. Drag its icon to move it out of the way.
 - `F1` shows or hides the shape bar together with the toolbar.
 
@@ -884,7 +890,7 @@ aspect ratio.
 | Up/Down or the mouse wheel | Changes each shape's size the way it does for a single shape: line width, font size, blur amount |
 | 1-9 color keys             | Recolors the group                                                                           |
 | Del                        | Deletes the group                                                                            |
-| Ctrl-C                     | Copies the group, with the snip picture under it, to the clipboard. Ctrl-V on any snip pastes the shapes themselves (see [Copying and pasting shapes](#copying-and-pasting-shapes)) |
+| Ctrl-C                     | Copies the group, with the snip picture under it, to the clipboard (a group of only picture shapes is copied alone, keeping its transparency). Ctrl-V on any snip pastes the shapes themselves (see [Copying and pasting shapes](#copying-and-pasting-shapes)) |
 | RMB on the box             | Menu: copy (with the picture, or the shapes only on a transparent background), paste a copied style, align, delete |
 | Esc, or click outside the box | Clears the selection                                                                      |
 

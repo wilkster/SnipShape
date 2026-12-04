@@ -346,6 +346,40 @@ Class Shapes {
    }
 
    /**
+    * Image files dropped on a snip (Snips.DropFiles, no Ctrl): each becomes a picture
+    * shape at the drop point, later ones stepped down and right. One undo step.
+    * @param {GuiSnip} SnipObj - Snip they were dropped on
+    * @param {Array} files - Image file paths
+    * @param {Number} X - Drop point, window X
+    * @param {Number} Y - Drop point, window Y
+    * @returns {Integer} number of pictures added
+    */
+   Static DropPictures(SnipObj, files, X, Y) {
+      Static stepPx := 20
+      Try hWnd := SnipObj.hWnd   ; throws if the snip closed before the timer ran
+      Catch
+         Return 0
+      If NOT IsWindow(hWnd)
+         Return 0
+      tag   := UnDo.NewTag("DropPictures")
+      Count := 0
+      For sFile in files {
+         If NOT FileExist(sFile)
+            Continue
+         If (ShapeObj := this.CreatePicFromSource(SnipObj, sFile, X + Count * stepPx, Y + Count * stepPx)) {
+            ShapeObj.PostAction(UnDo.ADD_SHAPE, tag)
+            Count++
+         }
+      }
+      If (Count) {
+         SnipObj.Dirty++
+         WinActivate(hWnd)   ; so its hotkeys (Del, undo...) work on what was dropped
+      } Else
+         qTrayTip("Failed to add the dropped picture", 2)
+      Return Count
+   }
+
+   /**
     * Paste shapes copied in SnipShape (Clipboard "SnipShape.Shapes", see
     * ShapeGroup.CopyShapes) onto a snip: their top-left corner goes to X, Y, they are
     * scaled from the copied snip's zoom to this one's, one undo step, and they are

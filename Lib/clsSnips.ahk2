@@ -964,16 +964,26 @@ Class Snips {
          qTrayTip("Did not find a valid snip file to load", 2)
    }
    /**
-    * DropFiles handler for snip windows: each dropped image file opens as a new snip.
-    * The snip it was dropped on is not changed. Other file types are ignored.
+    * DropFiles handler for snip windows. Image files only; other file types are ignored.
+    *  - Plain drop: each picture is added to the snip as a picture shape at the drop
+    *    point (as Ctrl-V does with a clipboard image), one undo step.
+    *  - Ctrl held at the drop: each opens as a new snip; the snip dropped on is not changed.
     * Deferred with a timer so the drag source (Explorer) isn't kept waiting on the load.
-    * A snip Ctrl-dragged and dropped back on itself is ignored (dropped on another
-    * snip, it opens as a new snip).
+    * A snip Ctrl-dragged and dropped back on itself is ignored.
     */
    Static DropFiles(GuiObj, GuiCtrlObj, FileArray, X, Y) {
+      newSnips := GetKeyState("Ctrl")
+      files := []
       For sFile in FileArray
          If (sFile ~= Clipboard.ImageFileRegEx AND NOT SnipDrag.IsOwnDrop(sFile, GuiObj.hWnd))
+            files.Push(sFile)
+      If NOT files.Length
+         Return
+      If (newSnips) {
+         For sFile in files
             SetTimer(Snips.CreateSnipFromFile.Bind(Snips, sFile), -1)
+      } Else
+         SetTimer(Shapes.DropPictures.Bind(Shapes, GuiObj, files, X, Y), -1)
    }
    /**
     * Create a new snip window from an existing HBITMAP, centered on the active monitor
