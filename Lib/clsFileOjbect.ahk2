@@ -45,31 +45,9 @@ Class FileObject {
 
       ; Create the shape info objects in JSON format
       fileObj.Shapes := Array()
-      For ShapeObj in SnipObj.VisibleShapes {
-         Info := ShapeObj.InstanceInfo()
-         ; Points is a buffer, serialize the data
-         If (Info.hasProp("Points")) {
-            ; Type=Buffer
-            pts := Bitmap.BinaryToBase64(Info.Points, Info.Points.Size)
-            If (Type(pts) = "String") {
-               Info.Points := pts
-            } Else {
-               Info.Points := ""
-               MsgBox("Failed to Set Points for Shape", "Shape Error", 0x30)
-            }
-         }
-         ; Serialize embedded bitmaps
-         If (Info.HasProp("FileName") and IsInteger(Info.FileName)) {
-            hCopy := Info.FileName   ; InstanceInfo's copy of the bitmap (also in Info.hBitmap)
-            pTemp := GDIp.CreateARGBBitmapFromHBITMAP(hCopy, 0xE200B)   ; bitmap shapes are premultiplied
-            Info.FileName := BitMap.SaveBitmapToFile(pTemp, "dummy.png", , 1)
-            GDIp.DisposeImage(pTemp)
-            GDI.DeleteObject(hCopy)
-            Info.hBitmap := ""      ; don't store a dead handle in the file
-         }
-         ; Push each to front so they are restored in the proper Z-Order
-         fileObj.Shapes.InsertAt(1, Info)
-      }
+      ; Push each to front so they are restored in the proper Z-Order
+      For ShapeObj in SnipObj.VisibleShapes
+         fileObj.Shapes.InsertAt(1, this.ShapeSaveInfo(ShapeObj))
 
       ; Now we have the object constructed, get a text version we can write to a file
       txt := JSON.Stringify(fileObj)      
@@ -100,6 +78,83 @@ Class FileObject {
          MsgBox("Failed to save " scFileName, "Save Error", 0x30)
       }
       Return 0
+   }
+   /**
+    * A shape's InstanceInfo made ready for JSON (saved snips, copied shapes): the
+    * Points buffer and a picture's bitmap become base64 text, no handles are kept
+    * @param {commonShape} ShapeObj
+    * @returns {Object}
+    */
+   Static ShapeSaveInfo(ShapeObj) {
+      Info := ShapeObj.InstanceInfo()
+      ; Points is a buffer, serialize the data
+      If (Info.hasProp("Points")) {
+         ; Type=Buffer
+         pts := Bitmap.BinaryToBase64(Info.Points, Info.Points.Size)
+         If (Type(pts) = "String") {
+            Info.Points := pts
+         } Else {
+            Info.Points := ""
+            MsgBox("Failed to Set Points for Shape", "Shape Error", 0x30)
+         }
+      }
+      ; Serialize embedded bitmaps
+      If (Info.HasProp("FileName") and IsInteger(Info.FileName)) {
+         hCopy := Info.FileName   ; InstanceInfo's copy of the bitmap (also in Info.hBitmap)
+         pTemp := GDIp.CreateARGBBitmapFromHBITMAP(hCopy, 0xE200B)   ; bitmap shapes are premultiplied
+         Info.FileName := BitMap.SaveBitmapToFile(pTemp, "dummy.png", , 1)
+         GDIp.DisposeImage(pTemp)
+         GDI.DeleteObject(hCopy)
+         Info.hBitmap := ""      ; don't store a dead handle in the file
+      }
+      Return Info
+   }
+   /**
+    * Copied shapes as JSON text for the clipboard's "SnipShape.Shapes" format: the same
+    * shape info as a saved snip, bottom of the Z-order first, plus the snip's zoom
+    * @param {GuiSnip} SnipObj - Snip the shapes are on
+    * @param {Array} list - Shapes to copy (any order)
+    * @returns {String} JSON, "" if none of them is on the snip
+    */
+   Static ShapesToText(SnipObj, list) {
+      inList := Map()
+      For ShapeObj in list
+         inList[ShapeObj] := 1
+      obj := { Tag: this.FileTag ".Shapes", Version: 1, Zoom: SnipObj.ScaleFactor, Shapes: [] }
+      For ShapeObj in SnipObj.VisibleShapes
+         If inList.Has(ShapeObj)
+            obj.Shapes.InsertAt(1, this.ShapeSaveInfo(ShapeObj))
+      Return obj.Shapes.Length ? JSON.Stringify(obj) : ""
+   }
+   /**
+    * Recreate copied shapes (ShapesToText) on a snip, where they were on their own
+    * snip. No undo is posted.
+    * @param {GuiSnip} SnipObj - Snip to put them on
+    * @param {String} txt - JSON from the clipboard
+    * @param {VarRef} Zoom - receives the zoom of the snip they were copied from
+    * @returns {Array} the new shapes, bottom of the Z-order first (empty on failure)
+    */
+   Static ShapesFromText(SnipObj, txt, &Zoom?) {
+      Zoom := 1
+      list := []
+      Try {
+         obj := JSON.Parse(txt, , false)
+      } Catch as E {
+         elog(E)
+         Return list
+      }
+      If NOT ((obj.Tag ?? "") = this.FileTag ".Shapes" AND (obj.Shapes ?? "") is Array)
+         Return list
+      If (IsNumber(obj.Zoom ?? "") AND obj.Zoom > 0)
+         Zoom := obj.Zoom + 0
+      For Info in obj.Shapes {
+         Try {
+            If (ShapeObj := this._RecreateShape(SnipObj, Info))
+               list.Push(ShapeObj)
+         } Catch as E
+            elog(E)
+      }
+      Return list
    }
    /**
     * Load a snp snip file so we can continue to edit it.
@@ -472,8 +527,12 @@ Class JSON {
                      If !A && !V
                         Throw Error("Malformed JSON - missing key.", 0, t)
                      ; Push returns nothing (unset): in a ternary it throws "No value was returned" (v2.1-alpha.38), ?? 0 absorbs it
-                     ; NOTE - with 2.1 Push may return unset, so for logical checks use D[L].Push(C) ?? 0
-                     C := A_LoopField = "[" ? [] : maptype(), A ? (D[L].Push(C) ?? 0) : map_set(D[L], K, C), D.Has(++L) ? D[L] := C : (D.Push(C) ?? 0), V := "", A := Type(C) = "Array"
+                     ; BUG - with 2.1 Alpha Push return unsets and tenary doesn't handle it as the true condition
+                     C := A_LoopField = "[" ? [] : maptype()
+                     A ? (D[L].Push(C) ?? 0) : map_set(D[L], K, C) ; <- BUG workaround
+                     D.Has(++L) ? D[L] := C : (D.Push(C) ?? 0)     ; <- BUG workaround
+                     V := ""
+                     A := Type(C) = "Array"
                      Continue
                   } Else If InStr("]}", A_LoopField) {
                      If !A && V

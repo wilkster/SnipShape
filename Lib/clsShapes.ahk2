@@ -295,9 +295,10 @@ Class Shapes {
    }
 
    /**
-    * @description Attempts to paste content from the clipboard as a new shape. Prefers
-    *   text over images when both are available and both flags are set. Displays a tray
-    *   tip on failure. Mouse position is used as the insertion point unless overridden.
+    * @description Attempts to paste content from the clipboard as a new shape. Shapes
+    *   copied in SnipShape come first (with both flags set), then text, then images.
+    *   Displays a tray tip on failure. Mouse position is used as the insertion point
+    *   unless overridden.
     * @param {Integer} tryText - If 1, attempt to paste clipboard text first. Defaults to 1.
     * @param {Integer} tryImage - If 1, attempt to paste a clipboard bitmap. Defaults to 1.
     * @param {Number} [wX] - Optional X coordinate override for insertion (window-relative).
@@ -309,6 +310,11 @@ Class Shapes {
       lX := wx ?? X
       lY := wy ?? Y
       If (SnipObj := GuiFromHwnd(WinActive("A")) ?? false) {
+         ; Shapes copied in SnipShape (they also put a picture of themselves there)
+         If (tryText AND tryImage AND Clipboard.hasShapes()) {
+            this.PasteShapes(SnipObj, lX, lY)
+            Return
+         }
          ; Prefer text if desired and available
          If (tryText AND Clipboard.hasText()) {
             If NOT (Shapes.InsertText(SnipObj, lX, lY, A_Clipboard)) {
@@ -337,6 +343,57 @@ Class Shapes {
       } Else {
          qTrayTip("Nothing suitable found on Clipboard",2)
       }
+   }
+
+   /**
+    * Paste shapes copied in SnipShape (Clipboard "SnipShape.Shapes", see
+    * ShapeGroup.CopyShapes) onto a snip: their top-left corner goes to X, Y, they are
+    * scaled from the copied snip's zoom to this one's, one undo step, and they are
+    * selected. The clipboard is unchanged, so they can be pasted again.
+    * @param {GuiSnip} SnipObj - Snip to paste onto
+    * @param {Number} X - Window X for the shapes' top-left corner
+    * @param {Number} Y - Window Y
+    * @returns {Array} the new shapes
+    */
+   Static PasteShapes(SnipObj, X, Y) {
+      txt  := Clipboard.ShapesText()
+      list := txt ? FileObject.ShapesFromText(SnipObj, txt, &srcZoom) : []
+      If NOT list.Length {
+         qTrayTip("Failed to paste the copied shapes", 2)
+         Return list
+      }
+      ; Same size on the picture as where they were copied: relative to the zoom
+      If ((rel := SnipObj.ScaleFactor / srcZoom) != 1)
+         For ShapeObj in list
+            ShapeObj.Scale(rel)
+      ; Top-left of the shapes (and of any callout tip) goes to the paste point
+      minX := minY := 1e9
+      For ShapeObj in list {
+         C := ShapeObj.shapeCoord
+         minX := Min(minX, C.X), minY := Min(minY, C.Y)
+         If (ShapeObj.Source = "Text" AND IsObject(ShapeObj.Tip ?? ""))
+            minX := Min(minX, ShapeObj.Tip.X), minY := Min(minY, ShapeObj.Tip.Y)
+      }
+      dX := Round(X - minX), dY := Round(Y - minY)
+      tag := UnDo.NewTag("PasteShapes")
+      For ShapeObj in list {
+         If (dX OR dY) {
+            ; As a group move (ShapeGroup._MoveTo): a callout tip moves with its text
+            ShapeObj.GetPos(&sX, &sY)
+            If (ShapeObj.Source = "Text" AND IsObject(ShapeObj.Tip ?? ""))
+               ShapeObj.Tip := { X: ShapeObj.Tip.X + dX, Y: ShapeObj.Tip.Y + dY }
+            ShapeObj.Move(sX + dX, sY + dY)
+         }
+         ShapeObj.PostAction(UnDo.ADD_SHAPE, tag)
+      }
+      SnipObj.Dirty++
+      ; Selected, ready to be dragged into place
+      If (list.Length = 1) {
+         ShapeGroup.Clear()
+         ShapeSelect.Select(list[1])
+      } Else
+         ShapeGroup.Select(SnipObj, list)
+      Return list
    }
 
    /**

@@ -33,6 +33,48 @@ Class Clipboard {
     
    Static __New() {
       Clipboard.png := this.RegisterClipboardFormat("PNG")
+      ; Copied shapes (FileObject.ShapesToText JSON, UTF-8): pasted back as shapes
+      Clipboard.shapes := this.RegisterClipboardFormat("SnipShape.Shapes")
+   }
+   /**
+    * Checks whether the clipboard holds shapes copied in SnipShape
+    * @returns {Integer} true if the "SnipShape.Shapes" format is available
+    */
+   Static hasShapes() => this.IsClipboardFormatAvailable(this.shapes)
+   /**
+    * The copied shapes' JSON text (see hasShapes)
+    * @returns {String} "" if there is none
+    */
+   Static ShapesText() {
+      txt := ""
+      If NOT this.IsClipboardFormatAvailable(this.shapes)
+         Return txt
+      If NOT this.OpenClipboard(A_ScriptHwnd)
+         Return txt
+      If ((hGlobal := this.GetClipboardData(this.shapes)) AND (size := this.GlobalSize(hGlobal))
+          AND (p := this.GlobalLock(hGlobal))) {
+         txt := StrGet(p, size, "UTF-8")   ; stops at the null written by _TextToGlobal
+         this.GlobalUnlock(hGlobal)
+      }
+      this.CloseClipboard()
+      Return txt
+   }
+   /**
+    * Put text in a moveable global block as null-terminated UTF-8 (for SetClipboardData)
+    * @param {String} str
+    * @returns {Ptr} HGLOBAL (the clipboard owns it once set), 0 on failure
+    */
+   Static _TextToGlobal(str) {
+      bytes := StrPut(str, "UTF-8")   ; includes the null
+      If NOT (hGlobal := this.GlobalAlloc(GMEM_MOVEABLE := 2, bytes))
+         Return 0
+      If NOT (p := this.GlobalLock(hGlobal)) {
+         this.GlobalFree(hGlobal)
+         Return 0
+      }
+      StrPut(str, p, bytes, "UTF-8")
+      this.GlobalUnlock(hGlobal)
+      Return hGlobal
    }
    /**
     * Retrieves an HBITMAP handle from the clipboard and returns its dimensions.
@@ -104,9 +146,11 @@ Class Clipboard {
     * @param {String} pszText Optional plain text to place on the clipboard alongside the image
     * @param {Number} [dpi] DPI of the monitor the picture was shown on, stored in the PNG
     *        and DIB so apps size it as seen (0 = system DPI)
+    * @param {String} [shapesText] Copied shapes (FileObject.ShapesToText) for the
+    *        "SnipShape.Shapes" format, so SnipShape can paste them back as shapes
     * @returns {Integer} 0 on success, or negative error code on failure
     */
-   Static SetHBITMAPToClipboard(hBitmap, pszText := "", dpi := 0) {
+   Static SetHBITMAPToClipboard(hBitmap, pszText := "", dpi := 0, shapesText := "") {
       ;--------------------------------------------------------------------
       ; Validate we were given a DIB section (DDBs have no bmBits), do this
       ; before touching the clipboard so a bad call doesn't empty it
@@ -141,6 +185,17 @@ Class Clipboard {
       ; and translucent pictures darker. Our own CF_DIBV5 with an alpha mask
       ; was tried and didn't help OneNote, so it was dropped.
       ;--------------------------------------------------------------------
+      ; Copied shapes (optional): only SnipShape reads this format, the image formats
+      ; below are what other apps paste
+      If (shapesText) {
+         If (hShapes := this._TextToGlobal(shapesText)) {
+            If not this.SetClipboardData(Clipboard.shapes, hShapes) {
+               warning("Clipboard: Failed to set SnipShape.Shapes Format")
+               this.GlobalFree(hShapes) ; only free if failed
+            }
+         } Else
+            warning("Clipboard: Failed to allocate memory for shapes")
+      }
       ; Optional format: on failure warn and continue with BITMAP/DIB.
       ; Never pass a NULL handle, that requests delayed rendering we don't service.
       If (hPng := this.ToPNG(hBitmap, dpi)) {

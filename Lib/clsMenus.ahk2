@@ -162,6 +162,7 @@ Class SnipMenus {
          Case ItemName ~= "Close All Snips": Snips.CloseAll()                                                    
          Case ItemName ~= "Paste Clipboard Text": Shapes.PasteNewShape(1, 0, this.MenuX, this.MenuY)
          Case ItemName ~= "Paste Clipboard Image": Shapes.PasteNewShape(0, 1, this.MenuX, this.MenuY)
+         Case ItemName ~= "Paste Shapes": Shapes.PasteShapes(SnipObj, this.MenuX, this.MenuY)
          Default:
       }
    }
@@ -236,6 +237,7 @@ Class SnipMenus {
       this.SyncBB()
       Try this.csMenu.Delete("Paste Clipboard Text (Ctrl-V)")
       Try this.csMenu.Delete("Paste Clipboard Image (Ctrl-V)")
+      Try this.csMenu.Delete("Paste Shapes (Ctrl-V)")
       ; Add Menu entries and icons only if we have that format available
       ; Position: after "Button Bar (F1)" (counts the Export Edge entry)
       If Clipboard.hasText() {
@@ -245,6 +247,11 @@ Class SnipMenus {
       If Clipboard.hasImage() {
          this.csMenu.Insert("20&", "Paste Clipboard Image (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
          this.csMenu.SetIcon("Paste Clipboard Image (Ctrl-V)", SETTINGS.CursorPath . "Paste.ico")
+      }
+      ; Shapes copied in SnipShape: first, as Ctrl-V pastes them before text or a picture
+      If Clipboard.hasShapes() {
+         this.csMenu.Insert("20&", "Paste Shapes (Ctrl-V)",this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.SetIcon("Paste Shapes (Ctrl-V)", SETTINGS.CursorPath . "Paste.ico")
       }
       ; NOTE Keep positional rename since menu is renamed dynamically
       this.csMenu.Rename('4&', "Rename: "  SnipObj.BaseName " (F2)")
