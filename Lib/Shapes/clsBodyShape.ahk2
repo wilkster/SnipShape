@@ -49,8 +49,12 @@ Class BodyShape extends commonShape {
          GDIp.SetBrushColor(this.fBrush, this.fillOpacity << 24 | newColor)
       }
    }
-    /**
-    * Draw a new body shape at X/Y & W/H
+   /**
+    * Body shapes turn to any angle (commonShape)
+    */
+   CanRotate => true
+   /**
+    * Draw a new or unturned body shape at X/Y & W/H (and keep that as its geometry)
     * @param G Graphics Handle
     * @param X X Location of upper left
     * @param Y Y Location of upper left
@@ -58,6 +62,51 @@ Class BodyShape extends commonShape {
     * @param H Height of shape to draw
     */
    Draw(G, X, Y, W, H) {
+      this._DrawBody(G, X, Y, W, H)
+      this.sCoord := { X1: X, X2: X + W, Y1: Y, Y2: Y + H, W: W, H: H, X: X, Y: Y }
+      this._SetUnturned(W, H)
+      this._DrawRotateGrab(G)
+   }
+   /**
+    * Draw the body shape for a geometry, turned about its centre, and keep that geometry
+    * (shapeCoord = the bounding box)
+    * @param G Graphics Handle
+    * @param {OrientedBox} box - Centre, own size and angle (snip coordinates)
+    */
+   DrawBox(G, box) {
+      If NOT box.Angle {
+         this.Draw(G, box.CX - box.W / 2, box.CY - box.H / 2, box.W, box.H)
+         Return
+      }
+      saved := GDIp.SaveWorldTransform(G)
+      GDIp.TurnWorldTransform(G, box.CX, box.CY, box.Angle)
+      this._DrawBody(G, -box.W / 2, -box.H / 2, box.W, box.H)
+      GDIp.RestoreWorldTransform(G, saved)
+      this._SetGeometry(box)
+      this._DrawRotateGrab(G)
+   }
+   /**
+    * Grab circle at the rotate handle (snip coordinates, commonShape)
+    * @param G Graphics Handle
+    */
+   _DrawRotateGrab(G) {
+      rp := this.Box.RotatePoint(this.RotateGap)
+      super._DrawRotateGrab(G, rp.X, rp.Y, this.bGrab)
+   }
+   /**
+    * How far a turned shape's pens can reach past its corners: the widest pen (the grab
+    * pen or the outline), its half width times Sqrt(2) at a corner, plus a little
+    * @returns {Integer}
+    */
+   _PenReach() {
+      Static GrabPad := 15 * activeDPIFactor()   ; the grab pen's width (commonShape.Startup)
+      wide := Max(GrabPad, this.shapeThickness * Max(1, this.outlineThickFactor ?? 0))
+      Return Ceil(wide * 0.75) + 2
+   }
+   /**
+    * Draw the unturned body shape at X/Y & W/H (in the graphics' current transform)
+    */
+   _DrawBody(G, X, Y, W, H) {
       Switch this.Shape {
          Case Shapes.SHAPE_RECT, Shapes.SHAPE_RORECT:
             ; Corner radius from Roundness: shorter side x 0.05 x Roundness (0 = square,
@@ -90,7 +139,6 @@ Class BodyShape extends commonShape {
 
          Default:
       }
-      this.sCoord := { X1: X, X2: X + W, Y1: Y, Y2: Y + H, W: W, H: H, X: X, Y: Y }
       Return
 
       RoundedEdge(pen) {
@@ -115,16 +163,25 @@ Class BodyShape extends commonShape {
          ; and RenderBitmap disagree with what's on screen (and a grown border is
          ; clipped). If the measured extent needs different padding (thickness
          ; change), redraw once with it before placing the window.
+         ; First make room for the rotate handle's grab circle and a turned shape's
+         ; pens: what is clipped can't be measured.
          ;----------------------------------------------------------------------
+         need := this._TurnPads(this.Angle ? this._PenReach() : 0)
+         P := this.sPad
+         If (P.L < need.L OR P.T < need.T OR P.R < need.R OR P.B < need.B)
+            this.savePadding(Max(P.L, need.L), Max(P.T, need.T), Max(P.R, need.R), Max(P.B, need.B))
          Loop 2 {
             P := this.sPad
             r := this._DrawSurface(C, P)
             If (A_Index = 2)
                Break
+            ; The outward search stops at the first empty row, so it doesn't reach the
+            ; rotate handle's circle past the gap: keep at least the room it needs
             ext := r.Surf.FindExtent(P.L, P.T, C.W, C.H, Shapes.shapePad)
-            If (ext.L = P.L AND ext.T = P.T AND ext.R = P.R AND ext.B = P.B)
+            eL := Max(ext.L, need.L), eT := Max(ext.T, need.T), eR := Max(ext.R, need.R), eB := Max(ext.B, need.B)
+            If (eL = P.L AND eT = P.T AND eR = P.R AND eB = P.B)
                Break
-            this.savePadding(ext.L, ext.T, ext.R, ext.B)
+            this.savePadding(eL, eT, eR, eB)
             r := ""
          }
          ; Locate shape on surface
@@ -168,7 +225,10 @@ Class BodyShape extends commonShape {
       Surf := DIBSurface(P.L + P.R + C.W, P.T + P.B + C.H, this.Hwnd)
       ; Draw shape (translate by snip position)
       Surf.Translate(-shapeX, -shapeY)
-      this.Draw(Surf.G, C.X1, C.Y1, C.W, C.H)
+      If (this.Angle)
+         this.DrawBox(Surf.G, this.Box)
+      Else
+         this.Draw(Surf.G, C.X1, C.Y1, C.W, C.H)
       Return { Surf: Surf, X: shapeX, Y: shapeY }
    }
 }

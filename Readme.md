@@ -76,6 +76,7 @@ mark up the snip.
   - [🎯 Hovering and Focus Rectangle](#-hovering-and-focus-rectangle)
     - [Selecting a shape](#selecting-a-shape)
     - [Hotkeys on Shapes](#hotkeys-on-shapes)
+    - [⭮ Rotating a Shape](#-rotating-a-shape)
     - [Text / Graphics](#text--graphics)
     - [Moving Shapes](#moving-shapes)
     - [Deleting Shapes](#deleting-shapes)
@@ -449,19 +450,15 @@ Some defaults are shared by several kinds of shape:
   It doesn't react to the wheel.
 - **Edit** (for a selected text shape): edit the text, the same as Alt-click.
 - **Rotate and flip** (for a selected picture shape): rotate +90 / -90, flip left/right / top/bottom. Each can be
-  undone. Rotate +45 / -45 is in the ⋯ menu.
+  undone. Drag the picture's rotate handle to turn it to any angle.
 - **⋯ (More)** (for one selected shape): a menu of the less used actions; its tooltip lists them. Only the ones that
   apply are there:
   - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
-    picture back to its own size, or a text shape back to its original font size. Undo puts it back.
+    picture back to its own size and level (no turn), or a text shape back to its original font size. Undo puts it back.
   - **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
     step down (the same as Alt-Click). Undo puts it back where it was. For a selected Redact, Pixelate, Blur or
     Gaussian Blur box these two are buttons on the bar instead, and it has no ⋯ menu.
   - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
-  - **Rotate +45 / Rotate -45** (pictures): turns the picture by 45 degrees. It grows to fit the turned picture,
-    with transparent corners (they can still be clicked to grab it), keeps the size it is shown at and stays
-    where it was. Clear edges are trimmed off, so a picture with transparent margins (or one turned back) doesn't
-    keep growing. Undo puts it back.
   - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
     transparent. Undo puts it back.
 - **Duplicate** (left of the clipboard icon, for one selected shape): the same as Ctrl-D. The copy is then selected, so
@@ -708,6 +705,8 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 | Bracket                                 | Tip of the center triangle       | Along the bracket moves the triangle; away from or towards the bracket makes it deeper or shallower. |
 | Connector                               | Middle of the center segment     | Slides the middle segment left/right (or up/down), between the two ends.                        |
 | Text shapes                             | Callout tip                      | See [💬 Callouts](#-callouts).                                                                       |
+| Picture, Rectangle, Ellipse, Text       | Above the middle of the top edge | Turns the shape to any angle about its center. Hold Shift for 15 degree steps; without Shift it snaps to level, upright and 45 degrees within 4 degrees. The cursor shows which way it turns. |
+
 
 ## 🎯 Hovering and Focus Rectangle
 
@@ -726,7 +725,8 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 indicates the shape can be moved, resized, or adjusted. The cursor will change
 to a resize icon or open hand icon depending on where you hover.
 - Resize a shape by clicking and dragging one of the resize handles (shown with
-the resize cursor). All shapes and text objects can be resized this way. A picture shape's handles can be grabbed
+the resize cursor). All shapes and text objects can be resized this way; the corner or edge opposite the one you drag
+stays where it is (for text the font size follows the width). A picture shape's handles can be grabbed
 a little outside the picture too, as for drawn shapes. Control points may exist to extend callouts or adjust the shape in other ways.
 - Move a shape by clicking and dragging the focus rectangle when the hand cursor is displayed.
 - When hovering, use the arrow keys (Up, Down, Left, Right) to move the shape without using the
@@ -760,6 +760,7 @@ The hotkeys while hovering over a shape, or with one selected:
 
 ### Hotkeys on Shapes
 
+
 | **Shape HotKey**     | **Action**                               |
 | -------------------- | ---------------------------------------- |
 | Ctrl-Click<br>Ctrl-D | Duplicate the shape.                     |
@@ -770,6 +771,28 @@ The hotkeys while hovering over a shape, or with one selected:
 | Esc                  | Deselect the selected shape (a second Esc closes the snip). |
 | 1 to 9               | While moving or resizing the shape: apply the associated color to it. |
 | Scroll up/down       | Adjust thickness or obfuscation amount.  |
+
+### ⭮ Rotating a Shape
+
+Pictures, text shapes, rectangles and ellipses can be rotated. When you hover over them you will see a rotation point above the shape.
+You can grab this point and rotate as desired.
+
+A turned picture keeps its rotate and resize handles on its own edges, and the focus rectangle follows its outline.
+Resizing it keeps the opposite corner or edge where it is, along the picture's own sides. Rotate +90 / -90, flip,
+undo and saving all keep the turn; Reset Picture Size levels it again. Each turn is drawn from the original picture, so turning a
+picture many times doesn't blur it. The clear corners around a turned picture let clicks through to what is under
+them.
+
+Rectangles (square or rounded) and ellipses turn the same way: the resize handles and focus rectangle follow the
+turned shape, resizing keeps the opposite corner or edge where it is (Shift keeps it square), and moving, snip zoom,
+undo, duplicating and saving keep the angle. Thickness, outline, fill and color changes keep it too.
+
+Every text type turns too (plain, fill, outline, tag and arrow text). Dragging a corner or side handle changes the font
+size with the opposite handle held where it is. Editing a turned text grows it along its own top edge from the side
+it is aligned to, and changing its type keeps its center. A callout's tip stays where it points: the tail or arrow
+leaves the turned text toward it.
+
+<img width="500" alt="Rotated Shapes" src="Snips/RotationExample.png"/>
 
 ### Text / Graphics
 

@@ -190,9 +190,10 @@ Class TextShape extends CommonShape {
     * @param {String} [Style] - Font style string; updates the stored value if provided
     * @param {Integer} [Color] - ARGB font color; updates the stored value if provided
     * @param {Integer} [BGColor] - RGB background fill color; updates the stored value if provided
+    * @param {Object} [place] - Turned placement, see Render
     * @returns {Integer} 1 on success, 0 if the font is invalid or no text was found
     */
-   DrawText(lX?, lY?, Size?, Text?, FontName?, Alignment?, Style?, Color?, BGColor?) {
+   DrawText(lX?, lY?, Size?, Text?, FontName?, Alignment?, Style?, Color?, BGColor?, place := 0) {
       If (IsSet(Size))
          this._fontSize := Size
       If (IsSet(Text))
@@ -207,30 +208,42 @@ Class TextShape extends CommonShape {
          this._fontStyle := Style
       If (IsSet(BGColor))
          this._BGColor := BGColor & 0xFFFFFF
-      Return this.Render(lX?, lY?)
+      Return this.Render(lX?, lY?, place)
    }
 
    /**
     * Render the shape and update its layered window.
     * The text "body" (the box the text and its border/fill occupy) is placed at bX/bY.
-    * shapeCoord is the body; sPad is how far the window extends beyond it (0 unless a
-    * callout tail sticks out), the same convention the drawn shapes use.
+    * shapeCoord is the body; sPad is how far the window extends beyond it (the rotate
+    * handle above it, a callout tail), the same convention the drawn shapes use.
+    * A turned text (Angle) keeps its geometry in Box and shapeCoord is the turned body's
+    * bounding box: bX/bY then move that box, and when the text is laid out at a new size
+    * the body's own top left stays put (commonShape, free rotation).
     * @param {Integer} [bX] - Snip X of the body's left edge (default: current position)
     * @param {Integer} [bY] - Snip Y of the body's top edge (default: current position)
+    * @param {Object} [place] - {Box, C}: put the body in Box's place at its new size with
+    *   handle C (0 = the centre) held still, at Box's angle (rotate, resize, zoom)
     * @returns {Integer} 1 on success, 0 if the font is invalid or no text was found
     */
-   Render(bX?, bY?) {
+   Render(bX?, bY?, place := 0) {
       bX ??= this.sCoord.X
       bY ??= this.sCoord.Y
-      If !(r := this._RenderSurface(bX, bY))
+      If !(r := this._RenderSurface(bX, bY, place))
          Return 0
       ; Update the window with the text (different than the underlying picture control)
       r.Surf.UpdateLayer(r.X, r.Y)
       r.Surf := ""
-      ; Body coordinates: window minus padding
       win := r.win
-      this.sPad := { L: win.offX, T: win.offY, R: win.W - win.offX - r.bodyW, B: win.H - win.offY - r.bodyH }
-      this.UpdateCoord()
+      If (r.box) {
+         ; Turned: keep the geometry; padding = window around the bounding box
+         sC := this._SetGeometry(r.box)
+         this.sPad := { L: sC.X - r.X, T: sC.Y - r.Y, R: r.X + win.W - sC.X2, B: r.Y + win.H - sC.Y2 }
+      } Else {
+         ; Body coordinates: window minus padding
+         this._SetUnturned(r.bodyW, r.bodyH)
+         this.sPad := { L: win.offX, T: win.offY, R: win.W - win.offX - r.bodyW, B: win.H - win.offY - r.bodyH }
+         this.UpdateCoord()
+      }
       Return 1
    }
 
@@ -250,11 +263,28 @@ Class TextShape extends CommonShape {
     * @returns {Object|Integer} {Surf, X, Y (window position), win, bodyW, bodyH}, or 0
     *          if the font is invalid or there is no text
     */
-   _RenderSurface(bX, bY) {
+   _RenderSurface(bX, bY, place := 0) {
       If !(L := this._Layout())
          Return 0
       ;----------------------------------------------------------------------
-      ; Window = body, plus any callout tail. off = body origin inside the window
+      ; Turned: where the body goes at its (new) size. Back at 0 degrees it is
+      ; an unturned body at that box's top left.
+      ;----------------------------------------------------------------------
+      box := 0
+      If (place)
+         box := place.Box.Resized(L.bodyW, L.bodyH, place.C)
+      Else If (this.Angle) {
+         C := this.sCoord
+         box := this.Box.Offset(bX - C.X, bY - C.Y).Resized(L.bodyW, L.bodyH, 1)
+      }
+      If (box AND NOT box.Angle) {
+         bX := Round(box.CX - L.bodyW / 2), bY := Round(box.CY - L.bodyH / 2)
+         box := 0
+      }
+      L.box := box
+      ;----------------------------------------------------------------------
+      ; Window = body, plus the rotate handle and any callout tail. off = body
+      ; origin inside the window (unturned)
       ;----------------------------------------------------------------------
       win := this._WindowBox(L, bX, bY)
       mySurf := DIBSurface(win.W, win.H, this.hWnd)
@@ -266,21 +296,39 @@ Class TextShape extends CommonShape {
       GDIp.SetInterpolationMode(G, 7)            ; High Quality Bicubic
       GDIp.SetCompositingQuality(G, 5)           ; Linear, not sRGB
       GDIp.SetCompositingMode(G, 0)              ; Alpha blend, Source over
-      GDIpText.SetTextRenderingHint(G, L.Rendering) ; AntiAliasGridFit for Text
+      ; AntiAliasGridFit for Text; turned text plain anti-aliased (grid fitting is for
+      ; upright glyphs and spaces turned ones unevenly)
+      GDIpText.SetTextRenderingHint(G, box ? 4 : L.Rendering)
       GDIpText.SetStringFormatAlign(L.hFormat, this._Alignment = "Left" ? 0 : (this._Alignment = "Center" ? 1 : 2))
       GDIpText.GdipSetStringFormatLineAlign(L.hFormat, 1) ; Vertical alignment is center
       GDIp.GraphicsClear(G, 0)
-      ; Draw in body coordinates
-      If (win.offX OR win.offY)
+      ; Draw in body coordinates (turned: about the body's centre)
+      If (box)
+         GDIp.TurnWorldTransform(G, box.CX - win.X, box.CY - win.Y, box.Angle, -L.bodyW / 2, -L.bodyH / 2)
+      Else If (win.offX OR win.offY)
          mySurf.Translate(win.offX, win.offY)
       this._DrawBody(G, L, mySurf, win)
       If (L.tail)
          this._DrawTipGrab(G, L)
+      this._DrawRotateGrab(G, L.bodyW / 2, -this.RotateGap)   ; above the body's top middle
       ; Clean up the font objects
       GDIpText.DeleteStringFormat(L.hFormat)
       GDIpText.DeleteFont(L.hFont)
       GDIpText.DeleteFontFamily(L.hFamily)
-      Return { Surf: mySurf, X: bX - win.offX, Y: bY - win.offY, win: win, bodyW: L.bodyW, bodyH: L.bodyH }
+      Return { Surf: mySurf, X: win.X, Y: win.Y, win: win, bodyW: L.bodyW, bodyH: L.bodyH, box: box }
+   }
+
+   /**
+    * Body point (from the body's top left, in its own axes) to snip coordinates
+    * @param {Object} L - Layout (L.box set when turned)
+    * @param {Number} bX - Snip X of an unturned body
+    * @param {Number} bY - Snip Y of an unturned body
+    * @returns {Object} {X, Y}
+    */
+   _BodyToSnip(L, bX, bY, lx, ly) {
+      If (L.box)
+         Return L.box.ToWorld(lx - L.bodyW / 2, ly - L.bodyH / 2)
+      Return { X: bX + lx, Y: bY + ly }
    }
 
    /**
@@ -288,27 +336,37 @@ Class TextShape extends CommonShape {
     * @param {Object} L - Layout from _Layout()
     * @param {Number} bX - Snip X of the body
     * @param {Number} bY - Snip Y of the body
-    * @returns {Object} {offX, offY, W, H}: body offset inside the window, and window size
+    * @returns {Object} {offX, offY, W, H, X, Y}: body offset inside the window (unturned),
+    *   window size and its snip position
     */
    _WindowBox(L, bX, bY) {
       L.tail := this._TailPolygon(L, bX, bY)
-      If (NOT L.tail)
-         Return { offX: 0, offY: 0, W: L.bodyW, H: L.bodyH }
-      ; Only the tip can stick out (the tail base / arrow start is on or inside the body)
-      ; Margin covers the arrowhead (4 line widths wide) or tail anti-aliasing, and the
-      ; grab circle drawn at the tip
-      If (this._IsArrowCallout)
-         m := Max(this._ArrowWidth() * 3, this._ArrowGrabWidth() / 2) + 3
-      Else
-         m := this._HasFillOutline() ? L.outlineThickness + 3 : 3
-      m := Max(m, Cursor.ResizeBox + 2)
-      tip := L.tail[2]
-      x1 := Min(0, tip[1] - m), y1 := Min(0, tip[2] - m)
-      x2 := Max(L.bodyW, tip[1] + m), y2 := Max(L.bodyH, tip[2] + m)
-      ; Whole pixels in snip coordinates
-      wx1 := Floor(bX + x1), wy1 := Floor(bY + y1)
-      wx2 := Ceil(bX + x2),  wy2 := Ceil(bY + y2)
-      Return { offX: bX - wx1, offY: bY - wy1, W: wx2 - wx1, H: wy2 - wy1 }
+      W := L.bodyW, H := L.bodyH
+      ; Points to cover, in body coordinates, each with a margin: the body's corners (a
+      ; turned body's edges are anti-aliased past them), the rotate handle's grab circle
+      ; and the callout tip (the tail base / arrow start is on or inside the body)
+      a   := L.box ? 2 : 0
+      pts := [[0, 0, a], [W, 0, a], [W, H, a], [0, H, a], [W / 2, -this.RotateGap, Ceil(Cursor.ResizeBox) + 1]]
+      If (L.tail) {
+         ; Margin covers the arrowhead (4 line widths wide) or tail anti-aliasing, and the
+         ; grab circle drawn at the tip
+         If (this._IsArrowCallout)
+            m := Max(this._ArrowWidth() * 3, this._ArrowGrabWidth() / 2) + 3
+         Else
+            m := this._HasFillOutline() ? L.outlineThickness + 3 : 3
+         tip := L.tail[2]
+         pts.Push([tip[1], tip[2], Max(m, Cursor.ResizeBox + 2)])
+      }
+      x1 := y1 := 1e9, x2 := y2 := -1e9
+      For p in pts {
+         s  := this._BodyToSnip(L, bX, bY, p[1], p[2])
+         x1 := Min(x1, s.X - p[3]), y1 := Min(y1, s.Y - p[3])
+         x2 := Max(x2, s.X + p[3]), y2 := Max(y2, s.Y + p[3])
+      }
+      ; Whole pixels in snip coordinates (+1: a turned body's rounded bounding box fits)
+      wx1 := Floor(x1) - (L.box ? 1 : 0), wy1 := Floor(y1) - (L.box ? 1 : 0)
+      wx2 := Ceil(x2) + (L.box ? 1 : 0),  wy2 := Ceil(y2) + (L.box ? 1 : 0)
+      Return { offX: bX - wx1, offY: bY - wy1, W: wx2 - wx1, H: wy2 - wy1, X: wx1, Y: wy1 }
    }
 
    ;======================================================================
@@ -415,7 +473,12 @@ Class TextShape extends CommonShape {
       If (a <= 0 OR b <= 0)
          Return 0
       cx := base.X + a, cy := base.Y + b
-      tx := this.Tip.X - bX, ty := this.Tip.Y - bY
+      ; The tip (snip coordinates) in the body's own axes
+      If (L.box) {
+         lp := L.box.ToLocal(this.Tip.X, this.Tip.Y)
+         tx := lp.X + L.bodyW / 2, ty := lp.Y + L.bodyH / 2
+      } Else
+         tx := this.Tip.X - bX, ty := this.Tip.Y - bY
       dx := tx - cx, dy := ty - cy
       len := Sqrt(dx * dx + dy * dy)
       If (len < 1)
@@ -996,13 +1059,13 @@ Class TextShape extends CommonShape {
                pFull := mySurf.getARGBpBitmap()
                ; blur it by setting amount, font size and DPI adjusted
                pBlur := BitMap.BlurBitmap(pFull, round(this.OLBlur * emVal/128))
-               ; write blur back into graphics (whole surface, so draw untranslated)
+               ; write blur back into graphics (whole surface, so draw untransformed,
+               ; then put the body's translate/turn back)
                GDIp.GraphicsClear(G)   ; remove old outline
-               If (win.offX OR win.offY)
-                  GDIp.ResetWorldTransform(G)
+               saved := GDIp.SaveWorldTransform(G)
+               GDIp.ResetWorldTransform(G)
                GDIp.DrawImage(G, pBlur, 0, 0, mySurf.Width, mySurf.Height, 0, 0, mySurf.Width, mySurf.Height)
-               If (win.offX OR win.offY)
-                  mySurf.Translate(win.offX, win.offY)
+               GDIp.RestoreWorldTransform(G, saved)
                ; cleanup
                GDIp.DisposeImage(pBlur)
                ; Also look at gradient brushes (PathGradientBrush) where the outside color is the background color
@@ -1046,6 +1109,12 @@ Class TextShape extends CommonShape {
       If (Obj.Result = "OK") {
          this.Shape := Obj.Shape
          this.ShapeName := TextShape.TypeName(this.Shape)
+         If (this.Angle) {
+            ; Turned: grow along its own top edge from the side it is aligned to
+            anchor := Map("Left", 1, "Center", 8, "Right", 2).Get(Obj.Alignment, 1)
+            this.DrawText(, , Obj.Size, Trim(Obj.Value, " `n"), Obj.Font, Obj.ALignment, Obj.FontStyle, RGBval(Obj.Color), , { Box: this.Box, C: anchor })
+            Return
+         }
          this.DrawText(C.X1, C.Y1, Obj.Size, Trim(Obj.Value, " `n"), Obj.Font, Obj.ALignment, Obj.FontStyle, RGBval(Obj.Color))
          ; Reposition if alignment not left after editing
          Cn := this.shapeCoord
@@ -1158,8 +1227,16 @@ Class TextShape extends CommonShape {
       this.PostAction(UnDo.TEXT_CHANGE, undoTag)
       this.PostAction(UnDo.MOVE_SHAPE, undoTag)
       C := this.shapeCoord, cx := C.X + C.W / 2, cy := C.Y + C.H / 2
+      turnBox := this.Angle ? this.Box : 0
       this.Shape     := newShape
       this.ShapeName := TextShape.TypeName(newShape)
+      If (turnBox) {
+         ; Turned: same centre and angle; sample the background for the fill types
+         this.UpdateBackground()
+         this.Render(, , { Box: turnBox, C: 0 })
+         this.Gui.Dirty++
+         Return
+      }
       this.DrawText(C.X1, C.Y1)
       ; Keep it centred where it was (each type pads the text differently). Move also
       ; samples the background color for the fill and arrow types.
@@ -1177,6 +1254,7 @@ Class TextShape extends CommonShape {
    Close(skipUndo?) {
       Super.Close(skipUndo?)
       this.Tip := ""   ; undo info was captured above; don't draw a tail on the blanked window
+      this.Angle := 0
       this.DrawText(0,0,2,".",,,,0x0)
       ; this.OnEvent("DoubleClick", this.bindDClick, false)
    }
@@ -1236,7 +1314,60 @@ Class TextShape extends CommonShape {
       sc := this.shapeCoord
       If (IsObject(this.Tip))
          this.Tip := { X: this.Tip.X * amount, Y: this.Tip.Y * amount }
+      If (this.Angle) {
+         ; Turned: the centre scales with the snip, the size with the font
+         b := this.Box
+         this._fontSize *= amount
+         this.UpdateBackground()
+         this.Render(, , { Box: OrientedBox(b.CX * amount, b.CY * amount, b.W, b.H, b.Angle), C: 0 })
+         Return
+      }
       this.Move(sc.X * amount, sc.Y * amount, this._fontSize * amount)
+   }
+   /**
+    * Text turns to any angle (commonShape, free rotation)
+    */
+   CanRotate => true
+   /**
+    * Take a turn (the rotate handle): text keeps its laid-out size, so
+    * only the box's centre and angle are used
+    * @param {OrientedBox} box
+    * @param {Integer} [Quality] - (pictures only)
+    */
+   SetBox(box, Quality := 7) {
+      this.Render(, , { Box: box, C: 0 })
+   }
+   /**
+    * Start of a handle drag (Shapes.MoveSize): the font size scales from the one now
+    * @param {OrientedBox} startBox
+    * @returns {Object} drag state for ResizeDrag
+    */
+   ResizeDragStart(startBox) => { Box: startBox, Font: this.FontSize, Fact: 1 }
+   /**
+    * One step of a handle drag: the font size follows the width along the text, and the
+    * handle opposite the dragged one stays where it was (turned or not)
+    * @param {Object} drag - From ResizeDragStart
+    * @param {OrientedBox} newBox - OrientedBox.Resize of the start box
+    * @param {Integer} corner - Handle being dragged
+    */
+   ResizeDrag(drag, newBox, corner) {
+      fact := newBox.W / drag.Box.W
+      If (Abs(fact - drag.Fact) <= 0.001)
+         Return
+      drag.Fact := fact
+      this.ResizeFont(Round(drag.Font * fact, 2), drag.Box, corner)
+   }
+   /**
+    * Resize text from a handle: new font size, with the handle opposite the dragged one
+    * held where it was at the start of the drag
+    * @param {Number} fontSize
+    * @param {OrientedBox} fromBox - The geometry at the start of the drag
+    * @param {Integer} corner - Handle being dragged
+    */
+   ResizeFont(fontSize, fromBox, corner) {
+      this._fontSize := fontSize
+      this.UpdateBackground()
+      this.Render(, , { Box: fromBox, C: OrientedBox.Opposite(corner) })
    }
    /**
     * Redraw the text shape at its current position and sync the focus border.
@@ -1296,10 +1427,9 @@ Class TextShape extends CommonShape {
     * @returns {Array} Array of objects with C (corner index), X, and Y properties
     */
    FocusPoints() {
-      C := this.shapeCoord
-      pts := [{ C: 1, X: 0, Y: 0 },         { C: 2, X: C.w, Y: 0 },
-              { C: 3, X: C.w, Y: C.h / 2 }, { C: 4, X: C.w, Y: C.h },
-              { C: 7, x: 0, Y: C.h/2 },     { C: 6, x: 0, Y: C.h }]
+      ; Corners and the left/right middles (the font size follows the width), on the
+      ; turned body when it is turned, and the rotate handle above the top middle
+      pts := this._TurnedFocusPoints([1, 2, 3, 4, 7, 6]), C := this.shapeCoord
       ; Callout tip (C 9, round handle). Checked first so it wins over a corner it overlaps.
       If (this.CalloutCapable) {
          tip := this.TipPoint()
@@ -1316,8 +1446,8 @@ Class TextShape extends CommonShape {
    TipPoint() {
       If (IsObject(this.Tip))
          Return { X: this.Tip.X, Y: this.Tip.Y }
-      C := this.shapeCoord
-      Return { X: C.X + C.W / 2, Y: C.Y + C.H - Min(C.H / 4, Cursor.ResizeBox) }
+      box := this.Box   ; (turned with the body)
+      Return box.ToWorld(0, box.H / 2 - Min(box.H / 4, Cursor.ResizeBox))
    }
    /**
     * True if a snip point is on the callout's tail/arrow rather than the text body.
@@ -1329,8 +1459,8 @@ Class TextShape extends CommonShape {
    IsOnCallout(mX, mY) {
       If (NOT this.HasCallout)
          Return false
-      C := this.shapeCoord
-      Return NOT (mX >= C.X AND mX <= C.X + C.W AND mY >= C.Y AND mY <= C.Y + C.H)
+      box := this.Box, p := box.ToLocal(mX, mY)   ; (the turned body when turned)
+      Return NOT (Abs(p.X) <= box.W / 2 AND Abs(p.Y) <= box.H / 2)
    }
    /**
     * Control point drag (see commonShape): "Tip" moves the callout tip, redrawing live.
@@ -1342,17 +1472,21 @@ Class TextShape extends CommonShape {
       If (name = "Tip") {
          this.Tip := { X: X, Y: Y }
          this.Refresh()           ; redraws and syncs the focus border
-      }
+      } Else
+         super.ControlDrag(name, X, Y)   ; "Rotate"
    }
    /**
     * End of a control point drag: a tip dropped back inside the shape removes the callout.
     * @param {String} name - Ctrl name
     */
    ControlDragEnd(name) {
-      If (name = "Tip" AND NOT this._tailShown AND IsObject(this.Tip)) {
-         this.Tip := ""
-         this.Refresh()
-      }
+      If (name = "Tip") {
+         If (NOT this._tailShown AND IsObject(this.Tip)) {
+            this.Tip := ""
+            this.Refresh()
+         }
+      } Else
+         super.ControlDragEnd(name)   ; "Rotate"
    }
    /**
     * InstanceInfo
@@ -1386,20 +1520,20 @@ Class TextShape extends CommonShape {
     * @returns {Object}
     */
    ResizeInfo() {
-      Return {
+      Return this._AddTurn({
          sCoord        : this.sCoord.clone(),
          sPad          : this.sPad.clone(),
          _fontSize     : this._fontSize,
          _ogFontSize   : this._ogFontSize,
          Tip           : IsObject(this.Tip) ? this.Tip.Clone() : ""
-      }
+      })
    }
    /**
     * Text info needed if text formatting changes
     * @returns {Object} 
     */
    TextInfo() {
-      Return {
+      info := {
          Shape     : this.Shape,
          ShapeName : this.ShapeName,
          TagScheme : this.TagScheme,
@@ -1410,7 +1544,13 @@ Class TextShape extends CommonShape {
          _fontStyle: this._fontStyle,
          _fontSize : this._fontSize
       }
-
+      ; Turned: also its place, so undo puts it back exactly (an edit can anchor it by
+      ; its middle or right side)
+      If (this.Angle) {
+         info.sCoord := this.sCoord.Clone(), info.sPad := this.sPad.Clone()
+         this._AddTurn(info)
+      }
+      Return info
    }
 }
 

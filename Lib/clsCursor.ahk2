@@ -500,9 +500,12 @@ Class focusBorder {
          ; Will show up on any surface
          dashPen := GDIp.CreatePen(0xFF000000, this.BW)
          GDIp.SetPenAlignment(dashPen, 0)
+         ; A turned shape (picture) gives its outline; others are their box
+         outline := this.ShapeObj.HasMethod("FocusOutline") ? this.ShapeObj.FocusOutline() : 0
+         outBuf  := outline ? GDIp.PointsFromArray(outline, oX, oY) : 0
          ; Solid black
          GDIp.SetPenDashStyle(dashPen, 0)
-         GDIp.DrawRectangle(G, dashPen, oX, oY, W, H)
+         DrawOutline()
          ; Solid White overlay
          GDIp.SetPenColor(dashPen, 0xFFFFFFFF)
          ; Even spaced dash line on top of solid line so it shows on any background.
@@ -512,7 +515,7 @@ Class focusBorder {
          dash := ShapeSelect.IsSelected(this.ShapeObj) ? RW2 : RW2 / 2
          GDIp.SetPenDashArray(dashPen,[dash, dash])
          ; DllCall("gdiplus\GdipSetPenDashArray", "Ptr", dashPen, "Ptr", PointsF, "int", 2)
-         GDIp.DrawRectangle(G, dashPen, oX, oY, W, H)
+         DrawOutline()
          ; Put appropriate resize points
          compBrush := GDIp.BrushCreateSolid(0xC4000000 | cColor)
          colorPen  := GDIp.CreatePen(0xFF000000 | this.ShapeObj.Color, this.BW)
@@ -564,7 +567,14 @@ Class focusBorder {
       resizeSquare(inX, inY) {
          GDIp.FillRectangle(G, compBrush, inX + RW2, inY + RW2, RW, RW)
          GDIp.DrawRectangle(G, colorPen, inX + RW2, inY + RW2, RW, RW)
-      } 
+      }
+      ; The shape's box, or its turned outline
+      DrawOutline() {
+         If (outBuf)
+            GDIp.DrawPolygon(G, dashPen, outBuf, outline.Length)
+         Else
+            GDIp.DrawRectangle(G, dashPen, oX, oY, W, H)
+      }
 
    }
 }

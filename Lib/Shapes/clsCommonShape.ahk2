@@ -138,6 +138,11 @@ Class commonShape extends Gui.Pic {
       this.outlineOpacity := Shapes.outlineOpacity
       
       this.Corner         := 0
+      ; Turned shapes (CanRotate): angle, own size and exact centre, see Box
+      this.Angle          := 0
+      this.BoxW           := 0
+      this.BoxH           := 0
+      this._geo           := 0
       this.shapeCoord     := { X1: 0, Y1: 0, X2: 0, Y2: 0}
       this.shapeStart     := { X: 0, Y: 0}
       this.sPad           := { L: 0, T: 0, R: 0, B: 0}
@@ -331,6 +336,12 @@ Class commonShape extends Gui.Pic {
    Scale(amount) {
       sc := this.shapeCoord
       this.shapeThickness *= amount
+      If (this.Angle) {
+         ; Turned: scale the true geometry (the bounding box alone doesn't say how)
+         b := this.Box
+         this.SetBox(OrientedBox(b.CX * amount, b.CY * amount, b.W * amount, b.H * amount, b.Angle))
+         Return
+      }
       this.Move(sc.X * amount, sc.Y * amount, sc.W * amount, sc.H * amount)
    }
    /**
@@ -510,11 +521,153 @@ Class commonShape extends Gui.Pic {
     * @returns {Array} Array of objects with C (corner index), X, and Y fields
     */
    FocusPoints() {
+      If (this.CanRotate)
+         Return this._TurnedFocusPoints()
       C := this.shapeCoord
       return [{ C: 1, X: 0, Y: 0 },         { C: 2, X: C.w, Y: 0 },
-              { C: 3, X: C.w, Y: C.h / 2 }, { C: 4, X: C.w, Y: C.h }, 
-              { C: 5, X: C.w / 2, Y: C.h }, { C: 6, x: 0, Y: C.h }, 
+              { C: 3, X: C.w, Y: C.h / 2 }, { C: 4, X: C.w, Y: C.h },
+              { C: 5, X: C.w / 2, Y: C.h }, { C: 6, x: 0, Y: C.h },
               { C: 7, X: 0, Y: C.h/2 },     { C: 8, x: C.W/2, Y: 0 }]
+   }
+   ;----------------------------------------------------------------------
+   ; Free rotation (shapes with CanRotate: pictures, body shapes)
+   ; The true geometry is Box (an OrientedBox): the centre, the shape's own width and
+   ; height (BoxW, BoxH) and Angle (+ = clockwise). shapeCoord is the bounding box of the
+   ; turned shape, so moving, groups and z-order don't need to know about the angle.
+   ; A rotate handle above the top middle (control point "Rotate") turns it about its
+   ; centre: Shift gives 15 degree steps, else it snaps to a multiple of 45 within 4 degrees.
+   ; A class that can turn sets CanRotate and draws itself turned in SetBox/Refresh.
+   ;----------------------------------------------------------------------
+   /**
+    * True for shape classes that can be turned to any angle
+    */
+   CanRotate => false
+   /**
+    * Distance from the top edge to the rotate handle: clear of the top middle handle
+    * @type {Integer}
+    */
+   RotateGap => Round(Cursor.ResizeBox * 3)
+   /**
+    * The shape's true geometry (centre, own size, angle). Unturned it is shapeCoord.
+    * @type {OrientedBox}
+    */
+   Box {
+      get {
+         C := this.sCoord
+         If (NOT this.Angle OR NOT this.BoxW)
+            Return OrientedBox.FromCoord(C)
+         ; The exact centre from the last draw, moved as the box was: the rounded box's
+         ; centre would creep by half a pixel with each turn. Anything else changed
+         ; (undo, a saved snip): the box's centre.
+         g := this._geo ?? 0
+         If (g AND g.W = C.W AND g.H = C.H AND g.Angle = this.Angle AND g.BoxW = this.BoxW AND g.BoxH = this.BoxH)
+            Return OrientedBox(g.CX + C.X - g.X, g.CY + C.Y - g.Y, this.BoxW, this.BoxH, this.Angle)
+         Return OrientedBox(C.X + C.W / 2, C.Y + C.H / 2, this.BoxW, this.BoxH, this.Angle)
+      }
+   }
+   /**
+    * Keep a geometry: Angle, BoxW/BoxH, shapeCoord (the rounded bounding box) and the
+    * exact centre. Doesn't draw.
+    * @param {OrientedBox} box
+    * @returns {Object} the new shapeCoord
+    */
+   _SetGeometry(box) {
+      b := box.Bounds()
+      X := Round(b.X), Y := Round(b.Y)
+      W := Max(Round(b.W), 1), H := Max(Round(b.H), 1)
+      this.Angle  := box.Angle, this.BoxW := box.W, this.BoxH := box.H
+      this.sCoord := { X1: X, Y1: Y, X2: X + W, Y2: Y + H, W: W, H: H, X: X, Y: Y }
+      this._geo   := { CX: box.CX, CY: box.CY, X: X, Y: Y, W: W, H: H, Angle: box.Angle, BoxW: box.W, BoxH: box.H }
+      Return this.sCoord
+   }
+   /**
+    * Keep an unturned geometry of its own size W x H (shapeCoord is set by the caller)
+    * @param {Number} W
+    * @param {Number} H
+    */
+   _SetUnturned(W, H) {
+      this.Angle := 0, this.BoxW := W, this.BoxH := H, this._geo := 0
+   }
+   /**
+    * Take a new geometry and redraw (a resize or turn of a turned shape). Pictures draw
+    * it themselves; others keep it and Refresh.
+    * @param {OrientedBox} box
+    * @param {Integer} [Quality=7] - Interpolation mode for pictures (3 while dragging)
+    */
+   SetBox(box, Quality := 7) {
+      this._SetGeometry(box)
+      this.Refresh()
+   }
+   /**
+    * Turn the shape to an angle about its centre (the caller posts the undo)
+    * @param {Number} a - Degrees, + = clockwise
+    * @param {Integer} [Quality=7]
+    */
+   SetAngle(a, Quality := 7) {
+      this.SetBox(this.Box.Rotated(OrientedBox.NormAngle(a)), Quality)
+   }
+   /**
+    * Outline for the focus border when the shape is turned (corners relative to the
+    * bounding box); 0 = the plain rectangle
+    * @returns {Array|Integer}
+    */
+   FocusOutline() {
+      If NOT (this.CanRotate AND this.Angle)
+         Return 0
+      C := this.sCoord, pts := []
+      For p in this.Box.Corners()
+         pts.Push({ X: p.X - C.X, Y: p.Y - C.Y })
+      Return pts
+   }
+   /**
+    * Resize handles on the (turned) shape plus the rotate handle above its top middle,
+    * relative to the bounding box. A turned handle gets the cursor of the direction it
+    * points in.
+    * @param {Array} [Which] - Handles to show (OrientedBox.FocusPoints; default all 8)
+    * @returns {Array}
+    */
+   _TurnedFocusPoints(Which?) {
+      box := this.Box, C := this.sCoord
+      pts := box.FocusPoints(Which?, C.X, C.Y)
+      If (box.Angle) {
+         For p in pts
+            p.Cur := Cursor.ResizeCursors[box.CursorCorner(p.C)]
+      }
+      ; First, so it wins where it overlaps a resize handle (a small shape)
+      rp := box.RotatePoint(this.RotateGap)
+      pts.InsertAt(1, { C: 9, Ctrl: "Rotate", Cur: "RotateCW", X: rp.X - C.X, Y: rp.Y - C.Y, Round: true })
+      Return pts
+   }
+   /**
+    * Room needed between the bounding box and the window for the rotate handle's grab
+    * circle (and Extra all round, e.g. a turned shape's pens or a picture's margin)
+    * @param {Number} [Extra=0]
+    * @param {OrientedBox} [box] - Geometry (default: the shape's Box)
+    * @param {Object} [C] - Its bounding box {X, Y, W, H} (default: shapeCoord)
+    * @returns {Object} {L, T, R, B}
+    */
+   _TurnPads(Extra := 0, box?, C?) {
+      m  := Ceil(Cursor.ResizeBox)
+      C  ??= this.sCoord
+      rp := (box ?? this.Box).RotatePoint(this.RotateGap)
+      Return { L: Ceil(Max(Extra, C.X - rp.X + m)),      T: Ceil(Max(Extra, C.Y - rp.Y + m)),
+               R: Ceil(Max(Extra, rp.X + m - C.X - C.W)), B: Ceil(Max(Extra, rp.Y + m - C.Y - C.H)) }
+   }
+   /**
+    * Grab circle (alpha 1, not seen) at the rotate handle, so a click there reaches this
+    * shape's window
+    * @param {Ptr} G - Graphics handle
+    * @param {Number} X - Rotate handle centre, in G's coordinates
+    * @param {Number} Y
+    * @param {Ptr} [brush] - Alpha 1 brush (default: a temporary one)
+    */
+   _DrawRotateGrab(G, X, Y, brush := 0) {
+      m := Ceil(Cursor.ResizeBox)
+      If NOT (b := brush)
+         b := GDIp.BrushCreateSolid(0x01000000)
+      GDIp.FillEllipse(G, b, X - m, Y - m, 2 * m, 2 * m)
+      If NOT brush
+         GDIp.DeleteBrush(b)
    }
    ;----------------------------------------------------------------------
    ; Rendering for export (GuiSnip.RenderBitmap)
@@ -548,18 +701,51 @@ Class commonShape extends Gui.Pic {
    ; for duplicate/recreate).
    ;----------------------------------------------------------------------
    /**
+    * Start of a resize handle drag (Shapes.MoveSize: text, pictures, freehand)
+    * @param {OrientedBox} startBox - The shape's geometry at the start of the drag
+    * @returns {Object} drag state passed to each ResizeDrag
+    */
+   ResizeDragStart(startBox) => { Box: startBox }
+   /**
+    * One step of a resize handle drag: take the new geometry. Default: its bounding box
+    * (freehand); pictures and text override.
+    * @param {Object} drag - From ResizeDragStart
+    * @param {OrientedBox} newBox - OrientedBox.Resize of the start box
+    * @param {Integer} corner - Handle being dragged
+    */
+   ResizeDrag(drag, newBox, corner) {
+      bx := newBox.Bounds()
+      this.Move(bx.X, bx.Y, bx.W, bx.H)
+   }
+   /**
     * Move the named control point to X/Y and redraw. Override in shapes with control points.
     * @param {String} name - Ctrl name from FocusPoints()
     * @param {Number} X - Snip X of the mouse
     * @param {Number} Y - Snip Y of the mouse
     */
    ControlDrag(name, X, Y) {
+      If (name = "Rotate" AND this.CanRotate) {
+         ; Turn about the centre so the handle follows the mouse, from the box at the
+         ; start of the drag (no rounding creeps in). Shift: 15 degree steps, else a multiple
+         ; of 45 snaps within 4 degrees (as arrows snap to level, upright and diagonal). The cursor shows the way it turns.
+         this._turnBox := this._turnBox ?? this.Box
+         a := this._turnBox.AngleTo(X, Y)
+         a := GetKeyState("Shift", "P") ? OrientedBox.SnapAngle(a, 15) : OrientedBox.SnapAngle(a, 0, 4, 45)
+         If (a = this.Angle)
+            Return
+         Cursor.SetCursorMode(OrientedBox.NormAngle(a - this.Angle) > 0 ? "RotateCW" : "RotateCCW")
+         this.SetBox(this._turnBox.Rotated(a), 3)   ; pictures: bilinear while dragging
+      }
    }
    /**
     * Called once when a control point drag ends. Override to tidy up (e.g. snap or reset).
     * @param {String} name - Ctrl name from FocusPoints()
     */
    ControlDragEnd(name) {
+      If (name = "Rotate" AND this.HasOwnProp("_turnBox")) {
+         this.SetBox(this._turnBox.Rotated(this.Angle))   ; full quality
+         this.DeleteProp("_turnBox")
+      }
    }
    /**
     * Determine which resize handle, if any, the mouse is currently over.
@@ -833,7 +1019,22 @@ Class commonShape extends Gui.Pic {
       For pr in commonShape.StyleProps
          If this.HasOwnProp(pr)
             infoObj.%pr% := this.%pr%
+      this._AddTurn(infoObj)
       Return infoObj
+   }
+   /**
+    * Add a turned shape's angle and own size to undo/save info (snips saved before
+    * rotation have none and open unturned)
+    * @param {Object} info
+    * @returns {Object} info
+    */
+   _AddTurn(info) {
+      If (this.CanRotate) {
+         info.Angle := this.Angle
+         info.BoxW  := this.BoxW
+         info.BoxH  := this.BoxH
+      }
+      Return info
    }
    /**
     * Color info for undo/redo
@@ -926,27 +1127,19 @@ Class commonShape extends Gui.Pic {
     * @returns {Object} 
     */
    MoveInfo() {
-      Return {
+      Return this._AddTurn({
          sCoord        : this.sCoord.clone(),
          sPad          : this.sPad.clone(),
          OG            : this.OG,
          Factor        : this.Factor,
          shapeThickness: this.shapeThickness
-      }
+      })
    }
    /**
-    * Resize info for undo/redo
-    * @returns {Object} 
+    * Resize info for undo/redo (also a turn): the same as MoveInfo here
+    * @returns {Object}
     */
-   ResizeInfo() {
-      Return {
-         sCoord        : this.sCoord.clone(),
-         sPad          : this.sPad.clone(),
-         OG            : this.OG,
-         Factor        : this.Factor,
-         shapeThickness: this.shapeThickness
-      }
-   }
+   ResizeInfo() => this.MoveInfo()
    /**
     * Wrapper for bitmap info, overridden by bitmap class
     * @returns nothing 

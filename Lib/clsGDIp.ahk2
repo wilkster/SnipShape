@@ -2358,6 +2358,21 @@ Class GDIp {
       Return PointsCount
    }
    /**
+    * Create a buffer of floating-point points from an array of {X, Y} objects, each moved
+    * by an offset (e.g. snip coordinates to a surface's own)
+    * @param {Array} points - [{X, Y}, ...]
+    * @param {Number} [dX=0] - Added to every X
+    * @param {Number} [dY=0] - Added to every Y
+    * @returns {Buffer} X/Y float pairs; the count is points.Length
+    */
+   Static PointsFromArray(points, dX := 0, dY := 0) {
+      buf := Buffer(8 * points.Length, 0)
+      For i, p in points {
+         NumPut("Float", p.X + dX, "Float", p.Y + dY, buf, 8 * (i - 1))
+      }
+      Return buf
+   }
+   /**
     * Create an integer rectangle structure (stRECTI) from x, y, w, h values
     * @param {VarRef} RectI Returns the stRECTI structure
     * @param x Left coordinate
@@ -2414,6 +2429,65 @@ Class GDIp {
     */
    Static ResetWorldTransform(pGraphics) {
       Return DllCall("gdiplus\GdipResetWorldTransform", "Ptr", pGraphics)
+   }
+   /**
+    * Copy the world transform of a Graphics object into a matrix (to put it back later
+    * with SetWorldTransform)
+    * @param pGraphics Handle to the Graphics object
+    * @param pMatrix Handle to a matrix that receives it (CreateMatrix)
+    * @returns {Integer} GDI+ status code
+    */
+   Static GetWorldTransform(pGraphics, pMatrix) {
+      If (res := DllCall("gdiplus\GdipGetWorldTransform", "Ptr", pGraphics, "Ptr", pMatrix))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Set the world transform of a Graphics object from a matrix
+    * @param pGraphics Handle to the Graphics object
+    * @param pMatrix Handle to the matrix
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetWorldTransform(pGraphics, pMatrix) {
+      If (res := DllCall("gdiplus\GdipSetWorldTransform", "Ptr", pGraphics, "Ptr", pMatrix))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Keep a copy of a Graphics object's world transform, to put back with
+    * RestoreWorldTransform (which frees the copy)
+    * @param pGraphics Handle to the Graphics object
+    * @returns {Ptr} Matrix holding the transform
+    */
+   Static SaveWorldTransform(pGraphics) {
+      saved := this.CreateMatrix()
+      this.GetWorldTransform(pGraphics, saved)
+      Return saved
+   }
+   /**
+    * Put back a world transform kept by SaveWorldTransform and free its matrix
+    * @param pGraphics Handle to the Graphics object
+    * @param saved Matrix from SaveWorldTransform
+    */
+   Static RestoreWorldTransform(pGraphics, saved) {
+      this.SetWorldTransform(pGraphics, saved)
+      this.DeleteMatrix(saved)
+   }
+   /**
+    * Turn the drawing about a point: what is drawn next at (dX, dY) + (x, y) lands turned
+    * by Angle about (CX, CY). Prepends to the current transform.
+    * @param pGraphics Handle to the Graphics object
+    * @param CX Centre X (current coordinates)
+    * @param CY Centre Y
+    * @param Angle Degrees, + = clockwise
+    * @param dX Origin of the turned drawing relative to the centre (e.g. -W/2)
+    * @param dY
+    */
+   Static TurnWorldTransform(pGraphics, CX, CY, Angle, dX := 0, dY := 0) {
+      this.TranslateWorldTransform(pGraphics, CX, CY)
+      this.RotateWorldTransform(pGraphics, Angle)
+      If (dX OR dY)
+         this.TranslateWorldTransform(pGraphics, dX, dY)
    }
 
    /**

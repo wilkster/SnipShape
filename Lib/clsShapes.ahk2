@@ -389,6 +389,10 @@ Class Shapes {
          ; shapeColor            := ShapeObj.Color
          ShapeStart.W          := coord.W
          ShapeStart.H          := coord.H
+         ; Body shapes resize from where the drag started (MoveSize put the mouse on the
+         ; handle) and the shape's true geometry (Box when turned): OrientedBox.Resize
+         rsMouse  := { X: shapeStart.X, Y: shapeStart.Y }
+         startBox := ShapeObj.Angle ? ShapeObj.Box : OrientedBox.FromCoord(coord)
          ;----------------------------------------------------------------------
          ; Lines complicate this logic because they have a direction
          ;----------------------------------------------------------------------
@@ -543,6 +547,10 @@ Class Shapes {
             If (GetKeyState("Space","P")) {
                shapeStart.X += dX
                shapeStart.Y += dY
+               If (ResizeMode) {
+                  rsMouse.X += dX, rsMouse.Y += dY
+                  startBox.Offset(dX, dY)
+               }
             }
             ;----------------------------------------------------------------------
             ; Compute the new unadjusted shape dimensions
@@ -605,45 +613,47 @@ Class Shapes {
                   ShapeObj.Draw(surfSource.G, X1, Y1, X2, Y2)
 
                Case "BodyShape", "BlurShape", "ToolShape":
-                  ; If on a middle grab then lock the opposing edge
-                  Switch ShapeObj.Corner {
-                     Case 5:
-                        ; Grab bottom middle, Lock the right edge
-                        W := shapeStart.W
-                     Case 8:
-                        ; Grab top middle, Lock the right edge
-                        W := shapeStart.W
-                        X := shapeStart.X - W ; drawn reverse
-                     Case 3:
-                        ; Grab right middle, Lock the Height
-                        H := shapeStart.H
-                     Case 7:
-                        ; Grab left middle, Lock the Height
-                        H := shapeStart.H
-                        Y := shapeStart.Y - H ; drawn reverse
-                     Default:
-                        ; If we are on a corner, check for shift key to maintain square shape
-                        If (GetKeyState("Shift", "P")) {
-                           H := W := Max(H,W)
-                           ; If U/L from start then lock the other side
-                           if (mouseNew.X < shapeStart.X)
-                              X := shapeStart.X - W
-                           if (mouseNew.Y < shapeStart.Y)
-                              Y := shapeStart.Y - H
-                        } 
+                  If (ResizeMode) {
+                     ; Resize in the shape's own axes with the opposite corner or edge
+                     ; held still: corners are free (Shift: square), a side changes one
+                     ; size, and dragging past the opposite edge turns the shape over
+                     ; there. A size of 0 keeps the last one.
+                     If NOT (newBox := startBox.Resize(ShapeObj.Corner, mouseNew.X - rsMouse.X, mouseNew.Y - rsMouse.Y
+                                                     , GetKeyState("Shift", "P") ? 1 : 0, true))
+                        newBox := lastBox ?? startBox
+                     lastBox := newBox
+                     If (newBox.Angle) {
+                        ; Turned: drawn about its centre; X/Y/W/H = its bounding box
+                        ShapeObj.DrawBox(surfSource.G, newBox)
+                        bx := ShapeObj.shapeCoord
+                     } Else {
+                        bx := newBox.Bounds()
+                        ShapeObj.Draw(surfSource.G, bx.X, bx.Y, bx.W, bx.H)
+                     }
+                     X := bx.X, Y := bx.Y, W := bx.W, H := bx.H
+                  } Else {
+                     If (GetKeyState("Shift", "P")) {
+                        ; New shape: Shift keeps it square
+                        H := W := Max(H,W)
+                        ; If U/L from start then lock the other side
+                        if (mouseNew.X < shapeStart.X)
+                           X := shapeStart.X - W
+                        if (mouseNew.Y < shapeStart.Y)
+                           Y := shapeStart.Y - H
+                     }
+                     ;-------------------------------------------------------
+                     ; Ellipse is drawn from center out, but resized normally
+                     ;-------------------------------------------------------
+                     If (Shape = this.SHAPE_ELLIPSE) {
+                        X := round(shapeStart.X - W)
+                        Y := round(shapeStart.Y - H)
+                        W *= 2, H *= 2
+                     }
+                     ;----------------------------------------------------------------------
+                     ; Draw 2-D Shapes
+                     ;----------------------------------------------------------------------
+                     ShapeObj.Draw(surfSource.G, X, Y, W, H)
                   }
-                  ;-------------------------------------------------------
-                  ; Ellipse is drawn from center out, but resized normally
-                  ;-------------------------------------------------------
-                  If (NOT ResizeMode AND Shape = this.SHAPE_ELLIPSE) {
-                     X := round(shapeStart.X - W)
-                     Y := round(shapeStart.Y - H)
-                     W *= 2, H *= 2
-                  }
-                  ;----------------------------------------------------------------------
-                  ; Draw 2-D Shapes
-                  ;----------------------------------------------------------------------
-                  ShapeObj.Draw(surfSource.G, X, Y, W, H)
 
                Case "FreeHand":
                   ;----------------------------------------------------------------------
@@ -885,18 +895,18 @@ Class Shapes {
             ;-----------------------------------------------------
             ; Resize The Non-Shape Control (Text, File, Clip, Freehand)
             ;-----------------------------------------------------
-            ; Determine if text box with text in it
-            If (ShapeObj.Source = "Text") {
-               cFact := 1
-               fSize := ShapeObj.FontSize
-            }
             ;-----------------------------------------------------
             ; Initialize some variables with starting info
             ;-----------------------------------------------------
-            Aspect := shapeStart.H / shapeStart.W
             MouseGetPos(&mouseStart.X, &mouseStart.Y)
             W := shapeStart.W, H := shapeStart.H
             mouseLast := mouseStart.Clone()
+            ; The shape's true geometry at the start of the drag: a turned shape has its
+            ; own (Box), the others are their unturned rectangle. Each step hands the
+            ; resized box to the shape (ResizeDrag: text scales its font, pictures draw it)
+            startBox := ShapeObj.Angle ? ShapeObj.Box : OrientedBox.FromRect(shapeStart.X, shapeStart.Y, shapeStart.W, shapeStart.H)
+            Aspect   := startBox.H / startBox.W
+            drag     := ShapeObj.ResizeDragStart(startBox)
 
             ;-----------------------------------------------------
             ; Resize Non shape items like text, freehand or pictures
@@ -930,41 +940,14 @@ Class Shapes {
                if ((abs(dx) + abs(dy)) > 0) {
                   mouseDiff.X := mouseNew.X - mouseStart.X
                   mouseDiff.Y := mouseNew.Y - mouseStart.Y
-                  ; Adjust dimensions depending on the corner
-                  Switch corner {
-                     ; Corners maintain aspect ratio
-                     Case 1: ;UL 
-                        q := (Aspect * -mouseDiff.X > -mouseDiff.Y) ? (mouseDiff.Y := Aspect * mouseDiff.X) : (mouseDiff.X := mouseDiff.Y / Aspect)
-                        X := shapeStart.X + mouseDiff.X, W := (shapeStart.W - mouseDiff.X)
-                        Y := shapeStart.Y + mouseDiff.Y, H := (shapeStart.H - mouseDiff.Y)
-                     Case 2: ;UR
-                        q := (Aspect * mouseDiff.X > -mouseDiff.Y) ? (mouseDiff.Y := -Aspect * mouseDiff.X) : (mouseDiff.X := -mouseDiff.Y / Aspect)
-                        X := shapeStart.X,               W := (shapeStart.W + mouseDiff.X)
-                        Y := shapeStart.Y + mouseDiff.Y, H := (shapeStart.H - mouseDiff.Y)
-                     Case 6: ;LL
-                        q := (Aspect * -mouseDiff.X > -mouseDiff.Y) ? (mouseDiff.Y := -Aspect * mouseDiff.X) : (mouseDiff.X := -mouseDiff.Y / Aspect)
-                        X := shapeStart.X + mouseDiff.X, W := (shapeStart.W - mouseDiff.X)
-                        Y := shapeStart.Y,               H := (shapeStart.H + mouseDiff.Y)
-                     Case 4: ;LR
-                        q := (Aspect * mouseDiff.X > mouseDiff.Y) ? (mouseDiff.Y := Aspect * mouseDiff.X) : (mouseDiff.X := mouseDiff.Y / Aspect)
-                        X := shapeStart.X, W := (shapeStart.W + mouseDiff.X)
-                        Y := shapeStart.Y, H := (shapeStart.H + mouseDiff.Y)
-                        
-                     Case 3: ;Right Middle
-                        X := shapeStart.X, W := (shapeStart.W + mouseDiff.X)
-                        Y := shapeStart.Y, H := shapeStart.H
-                     Case 5: ;Bottom Middle
-                        X := shapeStart.X, W := shapeStart.W
-                        Y := shapeStart.Y, H := (shapeStart.H + mouseDiff.Y)
-                     Case 7: ;left Middle
-                        X := shapeStart.X + mouseDiff.X, W := (shapeStart.W - mouseDiff.X)
-                        Y := shapeStart.Y, H := shapeStart.H
-                     Case 8: ;top Middle
-                        X := shapeStart.X, W := shapeStart.W
-                        Y := shapeStart.Y + mouseDiff.Y, H := (shapeStart.H - mouseDiff.Y) 
-                     Default: ; not a corner, won't happen
-                        X := Min(shapeStart.X, mouseNew.X), W := (mouseDiff.X)
-                        Y := Min(shapeStart.Y, mouseNew.Y), H := (mouseDiff.Y)
+                  ; Resize in the shape's own axes with the opposite corner or edge held
+                  ; still; corners keep the aspect ratio (OrientedBox.Resize). A size
+                  ; that would reach 0 leaves the shape as it is.
+                  If (newBox := startBox.Resize(corner, mouseDiff.X, mouseDiff.Y, Aspect)) {
+                     bx := newBox.Bounds()
+                     X := bx.X, Y := bx.Y, W := bx.W, H := bx.H
+                  } Else {
+                     W := H := 0
                   }
                   ; If W and H are of shape are positiive then process change
                   If (W > 0 AND H > 0) {
@@ -973,19 +956,10 @@ Class Shapes {
                         ; These kick in the next loop
                         mouseStart.X += dX, mouseStart.Y += dY
                         shapeStart.X += dX, shapeStart.Y += dY
+                        startBox.Offset(dX, dY)
                         ShapeObj.Move(X, Y)
-                     } Else If (ShapeObj.Source = "Text") {
-                        If (Abs(W / shapeStart.W - cFact) > 0.001) {
-                           ; W is new width, controlStart.W is og width
-                           cFact := W / shapeStart.W
-                           ; ALso shift the control up/down to maintain the centerline
-                           deltaY := shapeStart.H * (1 - cFact) / 2
-                           ShapeObj.Move(Round(X), Round(shapeStart.Y + deltaY), Round(fSize * cFact, 2))
-                        }
                      } Else {
-                        ; Resize the shape, control coords, not shape
-                        ; pictures are done here along with freehand
-                        ShapeObj.Move(X, Y, W, H)
+                        ShapeObj.ResizeDrag(drag, newBox, corner)
                      }
                      focusBorder.Sync()
                   }
@@ -1127,7 +1101,11 @@ Class Shapes {
             }
             ; InstanceInfo made a bitmap copy; the new shape made its own from it
             GDI.DeleteObject(Info.hBitmap)
-            CloneObj.Move(csX, csY + cH, cW, cH)
+            ; Draw the copied geometry (size, angle) first, then only move it: a Move with
+            ; a size would scale from the first, unturned draw's window
+            ; Shifted down by the picture's own height (a turned one's box is taller)
+            CloneObj.Refresh()
+            CloneObj.Move(csX, csY + Round(ShapeObj.BoxH))
             CloneObj.PostAction(UnDo.ADD_SHAPE)
 
          Case "BlurShape", "BodyShape", "LineShape", "FreeHand":
@@ -1153,7 +1131,8 @@ Class Shapes {
             For pr, v in Info.OwnProps() {
                Try CloneObj.%pr% := v ; Can't set GUI (read only)
             }
-            vShift  := Info.shapeCoord.H
+            ; Its own height (a turned one's box is taller)
+            vShift  := Round(ShapeObj.BoxH)
             ; Copy points its callout at the same offset from its body as the original
             If (IsObject(Info.Tip ?? ""))
                CloneObj.Tip := { X: Info.Tip.X, Y: Info.Tip.Y + vShift }
