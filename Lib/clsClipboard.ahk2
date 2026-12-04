@@ -20,7 +20,7 @@ Class Clipboard {
    Static IsClipboardFormatAvailable(fmt)     => DllCall('User32.dll\IsClipboardFormatAvailable', 'UInt', fmt, "Int")
    Static GetClipboardData(fmt)               => DllCall('User32.dll\GetClipboardData', 'UInt', fmt, 'Ptr')
    Static SetClipboardData(fmt, data)         => DllCall('User32.dll\SetClipboardData', 'UInt', fmt, 'Ptr', data, 'Ptr')
-   Static OpenClipboard(hWnd := 0)            => DllCall('User32.dll\OpenClipboard', 'Ptr', hWnd, "Int")
+   ; OpenClipboard: further down (retries while another program has it open)
    Static CloseClipboard()                    => DllCall('User32.dll\CloseClipboard', 'Ptr')
    Static EmptyClipboard()                    => DllCall('User32.dll\EmptyClipboard', 'Ptr')
    Static GlobalLock(addr)                    => DllCall('Kernel32.dll\GlobalLock', 'Ptr',addr, 'Ptr')
@@ -35,6 +35,22 @@ Class Clipboard {
    ; OneNote keeps transparent pixels (see SetHBITMAPToClipboard). Set from the tray
    ; menu through Snips.noBitmapClip.
    Static NoBitmap := false
+
+   /**
+    * Open the clipboard. Only one window can have it open, and programs that watch it
+    * (clipboard history, clipboard managers, remote desktop) open it for a moment after
+    * every change, so a copy right after another could fail: retry briefly first.
+    * @param {Ptr} [hWnd] Owner window (A_ScriptHwnd for SetClipboardData after EmptyClipboard)
+    * @returns {Integer} true if opened (close it with CloseClipboard)
+    */
+   Static OpenClipboard(hWnd := 0) {
+      Loop 10 {
+         If DllCall('User32.dll\OpenClipboard', 'Ptr', hWnd, "Int")
+            Return true
+         Sleep(20)
+      }
+      Return false
+   }
 
    Static __New() {
       Clipboard.png := this.RegisterClipboardFormat("PNG")
