@@ -31,6 +31,11 @@ Class Clipboard {
    Static CopyMemory(dest, src, length)       => DllCall('NtDll.dll\RtlCopyMemory', 'Ptr',dest, 'Ptr', src, "Uint", length, "Int")
    Static RtlMoveMemory(pDest, pSource, Size) => DllCall("RtlMoveMemory", "Ptr", pDest, "Ptr", pSource, "UPtr", Size)
     
+   ; true: copies put an enhanced metafile on the clipboard instead of the DIB, so
+   ; OneNote keeps transparent pixels (see SetHBITMAPToClipboard). Set from the tray
+   ; menu through Snips.noBitmapClip.
+   Static NoBitmap := false
+
    Static __New() {
       Clipboard.png := this.RegisterClipboardFormat("PNG")
       ; Copied shapes (FileObject.ShapesToText JSON, UTF-8): pasted back as shapes
@@ -221,22 +226,33 @@ Class Clipboard {
       ; }
 
       ;--------------------------------------------------------------------
-      ; DIB Format for alpha support and more modern app support
+      ; NoBitmap (tray "Include Metafile in Clipboard"): an enhanced metafile
+      ; instead of the DIB. OneNote Desktop takes a DIB whenever the clipboard lists
+      ; one (Windows makes CF_DIB from CF_DIBV5/CF_BITMAP too, so those don't help)
+      ; and drops its alpha; with no bitmap at all it reads the EMF and keeps the
+      ; transparent pixels (tested 2026-12-04). Paint, Office, browsers keep alpha too
+      ; (PNG or EMF); only apps that read nothing but bitmaps can't paste. On by default.
+      ; If the metafile can't be made, the DIB goes on as usual.
       ;--------------------------------------------------------------------
-      If not (hDIB := this.ToDIB(hBitmap, dpi)) {
-         warning("Clipboard: Failed to allocate memory")
-         DllCall("CloseClipboard")
-         Gdi.DeleteObject(hBitmap)
-         Return -3
-      }
+      If NOT (this.NoBitmap AND this._SetEMF(hBitmap, dpi)) {
+         ;--------------------------------------------------------------------
+         ; DIB Format for alpha support and more modern app support
+         ;--------------------------------------------------------------------
+         If not (hDIB := this.ToDIB(hBitmap, dpi)) {
+            warning("Clipboard: Failed to allocate memory")
+            DllCall("CloseClipboard")
+            Gdi.DeleteObject(hBitmap)
+            Return -3
+         }
 
-      ; Place the DIB on the clipboard — on success clipboard owns hdib, do NOT free it
-      If not this.SetClipboardData(CF_DIB := 8, hDIB) {
-         warning("Clipboard: Failed to set CF_DIB Format")
-         this.GlobalFree(hDIB) ; only free if failed
-         this.CloseClipboard()
-         Gdi.DeleteObject(hBitmap)
-         Return -4
+         ; Place the DIB on the clipboard — on success clipboard owns hdib, do NOT free it
+         If not this.SetClipboardData(CF_DIB := 8, hDIB) {
+            warning("Clipboard: Failed to set CF_DIB Format")
+            this.GlobalFree(hDIB) ; only free if failed
+            this.CloseClipboard()
+            Gdi.DeleteObject(hBitmap)
+            Return -4
+         }
       }
 
       ; ------------------------------------------------------------------
@@ -290,6 +306,57 @@ Class Clipboard {
       this.CloseClipboard()
       Gdi.DeleteObject(hBitmap)
       Return 0
+   }
+   /**
+    * Put the picture on the open clipboard as CF_ENHMETAFILE: one AlphaBlend record of
+    * the premultiplied picture, so the transparent pixels survive (see NoBitmap)
+    * @param hBitmap 32 bpp premultiplied DIB section (not changed)
+    * @param {Number} [dpi] Monitor DPI: the frame is the size it appears on screen
+    * @returns {Integer} true if the clipboard took it
+    */
+   Static _SetEMF(hBitmap, dpi := 0) {
+      If NOT (hEmf := this.ToEMF(hBitmap, dpi))
+         Return false
+      If this.SetClipboardData(CF_ENHMETAFILE := 14, hEmf)
+         Return true   ; the clipboard owns it
+      warning("Clipboard: Failed to set CF_ENHMETAFILE Format")
+      GDI.DeleteEnhMetaFile(hEmf)
+      Return false
+   }
+   /**
+    * Record a picture as an enhanced metafile: one AlphaBlend (AC_SRC_ALPHA) record, so
+    * readers that play it keep the alpha. Frame = the size it appears on screen.
+    * @param hBitmap 32 bpp premultiplied DIB section (not changed)
+    * @param {Number} [dpi] Monitor DPI the picture is shown at (0 = system DPI)
+    * @returns {Ptr} HENHMETAFILE (caller owns it), 0 on failure
+    */
+   Static ToEMF(hBitmap, dpi := 0) {
+      GDI.GetHBitmapDimensions(hBitmap, &W, &H)
+      If NOT (W AND H)
+         Return 0
+      ; Frame in 0.01 mm at the monitor's DPI, so it pastes at the size it was seen
+      mm := 2540 / (dpi || A_ScreenDPI)
+      fW := Round(W * mm), fH := Round(H * mm)
+      frame := Buffer(16, 0)
+      NumPut("Int", 0, "Int", 0, "Int", fW, "Int", fH, frame)
+      hdcRef := GDI.GetDC(0)
+      ; The drawing is recorded in the reference device's pixels, whose size comes from
+      ; its HORZSIZE/HORZRES (e.g. 697 mm / 3840 px = 140 dpi on a 144 dpi screen), not
+      ; from our DPI: scale the picture to exactly the frame in those pixels, or it is
+      ; bigger or smaller than the frame and pastes cut off at the right and bottom
+      vW := Round(fW * GDI.GetDeviceCaps(hdcRef, 8) / (GDI.GetDeviceCaps(hdcRef, 4) * 100))    ; HORZRES / HORZSIZE
+      vH := Round(fH * GDI.GetDeviceCaps(hdcRef, 10) / (GDI.GetDeviceCaps(hdcRef, 6) * 100))   ; VERTRES / VERTSIZE
+      hdcEmf := GDI.CreateEnhMetaFile(hdcRef, frame)
+      GDI.ReleaseDC(hdcRef)
+      If NOT hdcEmf
+         Return 0
+      GDI.SetScaling(hdcEmf, W, H, vW, vH)   ; logical = picture pixels
+      hdcSrc := GDI.CreateCompatibleDC(0)
+      obm    := GDI.SelectObject(hdcSrc, hBitmap)
+      GDI.AlphaBlend(hdcEmf, 0, 0, W, H, hdcSrc)
+      GDI.SelectObject(hdcSrc, obm)
+      GDI.DeleteDC(hdcSrc)
+      Return GDI.CloseEnhMetaFile(hdcEmf)
    }
    /**
     * Pack a DIB section as a CF_DIB block (BITMAPINFOHEADER + pixels) in a moveable

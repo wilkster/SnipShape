@@ -281,8 +281,15 @@ taking a screen capture, so:
   menu **Export Edge**, or right-click the toolbar's Clipboard or Save button. **Default (...)** there makes the snip
   follow the tray setting again. A snip's own choice is kept when it is duplicated or saved and reopened. The border
   color and width and the shadow's blur, strength and offset are in the [settings file](#-configuration-files).
-- The shadow's margin is transparent. Apps that show transparent pixels as black (OneNote, for example) show it as a
-  dark frame: set `Edge Shadow Background` (e.g. to `0xFFFFFF`) to fill it with the page color instead.
+- The shadow's margin is transparent. Apps that show transparent pixels as black show it as a dark frame: set
+  `Edge Shadow Background` (e.g. to `0xFFFFFF`) to fill it with the page color instead. OneNote keeps it transparent
+  while **Include Metafile in Clipboard** (below) is on.
+- **Include Metafile in Clipboard** (tray menu toggle, on by default): copies go on the clipboard as a PNG and an
+  enhanced metafile, without a bitmap. OneNote uses a bitmap whenever the clipboard has one and loses the
+  transparency; without it, OneNote reads the metafile and keeps transparent corners, shadows and picture shapes.
+  Paint, Word, PowerPoint, browsers and chat apps paste the PNG or the metafile and keep the transparency too. Turn
+  it off only for an older app that reads nothing but bitmaps (copies then carry a PNG and a bitmap, and OneNote
+  shows transparent pixels as black).
 - A snip made from the clipboard (`EditClipboard`), or a picture pasted onto a snip with Ctrl-V, keeps the copied
   image's transparency: the clipboard's PNG is used first when the copying app (a browser, SnipShape itself) put one
   there, then its bitmap formats.
@@ -927,6 +934,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Snips Always On Top (toggle)
 - Minimize Snip After Capture (toggle)
 - Auto Update Clipboard on snip (toggle)
+- Include Metafile in Clipboard (toggle, on by default): copies keep their transparent pixels in OneNote as well as
+  other apps; turn it off only for an older app that reads nothing but bitmaps (see [Copying and saving](#-copying-and-saving))
 - Auto Save clips to the screenshot folder on snip (toggle)
 - Allow Edits to Saved Snips (toggle): saves the shapes with the PNG so a reopened snip can still be edited
 - Confirm Snip Close if it has Shapes (toggle)

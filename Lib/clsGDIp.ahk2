@@ -239,6 +239,31 @@ Class GDI {
          Warning("Failed to release DC " res)
    }
    /**
+    * Start recording an enhanced metafile in memory
+    * @param {Ptr} hdcRef Reference DC (0 = the screen)
+    * @param {Buffer|Ptr} rect Frame RECT in 0.01 mm units (0 = from what is drawn)
+    * @returns {Ptr} The metafile DC (draw on it, then CloseEnhMetaFile), 0 on failure
+    */
+   Static CreateEnhMetaFile(hdcRef := 0, rect := 0) => DllCall("Gdi32\CreateEnhMetaFileW", "Ptr", hdcRef, "Ptr", 0, "Ptr", rect, "Ptr", 0, "Ptr")
+   /**
+    * Finish recording an enhanced metafile (the metafile DC is gone after this)
+    * @param {Ptr} hdcEmf DC from CreateEnhMetaFile
+    * @returns {Ptr} HENHMETAFILE (free with DeleteEnhMetaFile unless the clipboard took it)
+    */
+   Static CloseEnhMetaFile(hdcEmf) => DllCall("Gdi32\CloseEnhMetaFile", "Ptr", hdcEmf, "Ptr")
+   Static DeleteEnhMetaFile(hEmf)  => DllCall("Gdi32\DeleteEnhMetaFile", "Ptr", hEmf, "Int")
+   ; Device facts: HORZSIZE 4 / VERTSIZE 6 (mm), HORZRES 8 / VERTRES 10 (px), LOGPIXELSX 88
+   Static GetDeviceCaps(hdc, index) => DllCall("Gdi32\GetDeviceCaps", "Ptr", hdc, "Int", index, "Int")
+   /**
+    * Scale a DC's logical units: MM_ANISOTROPIC, logical W x H (window) maps to
+    * device vW x vH (viewport)
+    */
+   Static SetScaling(hdc, W, H, vW, vH) {
+      DllCall("Gdi32\SetMapMode", "Ptr", hdc, "Int", 8)   ; MM_ANISOTROPIC
+      DllCall("Gdi32\SetWindowExtEx", "Ptr", hdc, "Int", W, "Int", H, "Ptr", 0)
+      DllCall("Gdi32\SetViewportExtEx", "Ptr", hdc, "Int", vW, "Int", vH, "Ptr", 0)
+   }
+   /**
     * Delete a DC previously created with CreateCompatibleDC
     * @param {pointer} hdc handle to delete
     */
