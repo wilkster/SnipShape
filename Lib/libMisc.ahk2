@@ -1495,6 +1495,29 @@ myAngle(H, W) {
 SetControlTheme(hwnd, stMode) {
    DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "str", stMode, "ptr", 0)
 }
+/**
+ * Simple timer class to return accurate milli and microseconds since boot
+ * Not a replacement for A_TickCount as A_TickCount can be used for clocks
+ */
+Class Timer {
+   static freq := 0
+   Static __new() {
+      DllCall("Kernel32.dll\QueryPerformanceFrequency", "Int64*", &freq:=-1)
+      this.freq := freq
+   }
+   /**
+    * Return the fractional milliseconds since boot
+    * @returns {Float} time since boot
+    */
+   Static MilliSeconds() {
+      DllCall("Kernel32.dll\QueryPerformanceCounter", "Int64*", &nowt:=0)
+      return nowt/ this.freq * 1000.0
+   }
+   Static MicroSeconds() {
+      DllCall("Kernel32.dll\QueryPerformanceCounter", "Int64*", &nowt:=0)
+      return round(nowt/this.freq,0)
+   }
+}
 
 /**
  * Class Wrapper for ImageLists, can store like sized bitmaps in memory without using GDI resources
