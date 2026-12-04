@@ -119,10 +119,8 @@ Class FreeHandShape extends commonShape {
       this.MyPoints.pOutline     := this.pOutline
       this.MyPoints.OkToClose    := this.OkToClose
       this.MyPoints.shapeOpacity := this.shapeOpacity
-      ; Extreme smoothing also refines the finished points: respace, smooth (passes),
-      ; then drop the points within simplifyTol pixels of the line (tune both here)
-      this.MyPoints.smoothPasses := ((this.smoothFactor ?? "") = "Extreme") ? 3 : 0
-      this.MyPoints.simplifyTol  := 1 * this.DPIFactor
+      ; Extreme smoothing also refines the finished points: respaced, drawn as a B-spline
+      this.MyPoints.refine       := ((this.smoothFactor ?? "") = "Extreme")
       this.lastColor             := this.Color
       this.lastFactor            := this.Factor
    }
@@ -571,6 +569,8 @@ Class FreeHandShape extends commonShape {
 
          if UseLines
             oPath.AddPathLines(pBuf, pBuf.Size // 8)
+         else if (this.DrawFunction.Name = "GDIp.DrawBSpline")
+            oPath.AddPathBSpline(pBuf, pBuf.Size // 8)
          else
             oPath.AddPathCurve(pBuf, pBuf.Size // 8)
          oPath.WidenPath(this.pPrime)
@@ -630,8 +630,7 @@ Class FreeHandShape extends commonShape {
          this.mincutoff    := cutoff ; hand tuned
          this.beta         := beta   ; hand tuned
          this.FS           := 60     ; 60Hz default draw rate approx
-         this.smoothPasses := 0      ; refine a finished curve (RefinePoints) if > 0
-         this.simplifyTol  := 2      ; RefinePoints: allowed deviation when dropping points
+         this.refine       := 0      ; refine a finished open curve (RefinePoints)
       }
 
       /**
@@ -767,7 +766,7 @@ Class FreeHandShape extends commonShape {
          } Else {
             this.DrawFunction := UseLines ? GDIp.DrawLines : GDIp.DrawCurve2
             ; Open curves only: the refining keeps the end points fixed
-            If (NOT UseLines AND this.smoothPasses)
+            If (NOT UseLines AND this.refine)
                this.RefinePoints()
          }
          this.OutlinePoints(G, UseLines)
@@ -775,9 +774,11 @@ Class FreeHandShape extends commonShape {
       }
 
       /**
-       * Refine the finished points of an open curve: respace them evenly, smooth them,
-       * then drop the points the curve doesn't need (few on straight runs, more in bends).
-       * Rewrites pBuf, Added and Offset.
+       * Refine the finished points of an open curve: respace them evenly and draw them as
+       * the control points of a B-spline (GDIp.DrawBSpline). The curve starts and ends on
+       * the end points and bends toward the others, which smooths out the jitter; the
+       * spacing (minGap) sets how much.
+       * Rewrites pBuf, Added, Offset and DrawFunction.
        */
       RefinePoints() {
          n := this.Added
@@ -790,17 +791,16 @@ Class FreeHandShape extends commonShape {
             ys.Push(NumGet(this.pBuf, o + 4, "Float"))
          }
          this.Resample(&xs, &ys, this.minGap)
-         this.SmoothPoints(xs, ys, this.smoothPasses)
-         keep := this.Simplify(xs, ys, this.simplifyTol)
-         cnt := keep.Length
+         cnt := xs.Length
          If (cnt * 8 + 8 > this.pBuf.Size) {
             this.pBuf.Size := cnt * 8 + 8
             this.maxOffset := this.pBuf.Size
          }
-         For j, i in keep
-            NumPut("Float", xs[i], "Float", ys[i], this.pBuf, (j - 1) * 8)
+         Loop cnt
+            NumPut("Float", xs[A_Index], "Float", ys[A_Index], this.pBuf, (A_Index - 1) * 8)
          this.Added  := cnt
          this.Offset := (cnt - 1) * 8
+         this.DrawFunction := GDIp.DrawBSpline
       }
 
       /**
@@ -838,93 +838,6 @@ Class FreeHandShape extends commonShape {
       }
 
       /**
-       * Drop points the curve doesn't need: repeatedly remove the point whose removal
-       * moves the curve least, while every original point stays within tol of the
-       * straight line between the points kept around it. A removal is refused if the new
-       * segment would be over 3x longer than the segment next to it: the cardinal spline
-       * overshoots where spacing changes suddenly.
-       * @param {Array} xs - X values
-       * @param {Array} ys - Y values
-       * @param {Number} tol - Allowed deviation in pixels
-       * @returns {Array} Indexes into xs/ys of the points kept, in order
-       */
-      Simplify(xs, ys, tol) {
-         keep := []
-         Loop xs.Length
-            keep.Push(A_Index)
-         Loop {
-            best := 0, bestDev := 0
-            Loop keep.Length - 2 {
-               k := A_Index + 1 ; candidate position in keep
-               p := keep[k - 1], q := keep[k + 1]
-               dev := this.MaxDeviation(xs, ys, p, q)
-               If (dev > tol OR (best AND dev >= bestDev))
-                  Continue
-               newLen := this.distance(xs[q], xs[p], ys[q], ys[p])
-               If (k > 2) {
-                  r := keep[k - 2]
-                  If (newLen > 3 * this.distance(xs[p], xs[r], ys[p], ys[r]))
-                     Continue
-               }
-               If (k < keep.Length - 1) {
-                  r := keep[k + 2]
-                  If (newLen > 3 * this.distance(xs[r], xs[q], ys[r], ys[q]))
-                     Continue
-               }
-               best := k, bestDev := dev
-            }
-            If (NOT best)
-               Break
-            keep.RemoveAt(best)
-         }
-         Return keep
-      }
-
-      /**
-       * Largest distance of points p+1..q-1 from the straight line through p and q
-       * @returns {Number}
-       */
-      MaxDeviation(xs, ys, p, q) {
-         dx := xs[q] - xs[p], dy := ys[q] - ys[p]
-         len := Sqrt(dx * dx + dy * dy)
-         dev := 0
-         Loop q - p - 1 {
-            j := p + A_Index
-            If (len > 0)
-               e := Abs(dx * (ys[j] - ys[p]) - dy * (xs[j] - xs[p])) / len
-            Else
-               e := this.distance(xs[j], xs[p], ys[j], ys[p])
-            dev := Max(dev, e)
-         }
-         Return dev
-      }
-
-      /**
-       * Smooth points (Taubin): each pass pulls every inner point halfway toward the
-       * midpoint of its neighbours, then pushes it back out a little. Plain averaging
-       * would shrink each bend; the push back keeps the bends' size.
-       * The first and last points do not move.
-       * @param {Array} xs - X values, changed in place
-       * @param {Array} ys - Y values, changed in place
-       * @param {Integer} passes - Number of pull/push pairs
-       */
-      SmoothPoints(xs, ys, passes) {
-         n := xs.Length
-         If (n < 4)
-            Return
-         Loop passes {
-            For f in [0.5, -0.53] {
-               ox := xs.Clone(), oy := ys.Clone() ; values before this step
-               Loop n - 2 {
-                  i := A_Index + 1
-                  xs[i] := ox[i] + f * ((ox[i - 1] + ox[i + 1]) / 2 - ox[i])
-                  ys[i] := oy[i] + f * ((oy[i - 1] + oy[i + 1]) / 2 - oy[i])
-               }
-            }
-         }
-      }
-
-      /**
        * Draw an outline around the points
        * @param {Ptr} G - Graphics Object
        * @param {Boolean} UseLines - True for lines, false for curves
@@ -935,6 +848,8 @@ Class FreeHandShape extends commonShape {
             oPath := GDIp.Path(G)
             if UseLines
                oPath.AddPathLines(this.pBuf, this.Added)
+            else if (this.DrawFunction.Name = "GDIp.DrawBSpline")
+               oPath.AddPathBSpline(this.pBuf, this.Added)
             else
                oPath.AddPathCurve(this.pBuf, this.Added)
             oPath.WidenPath(this.Pen)

@@ -880,6 +880,18 @@ Class GDIp {
 
       }
       /**
+       * Add a curve shaped by B-spline control points (see GDIp.DrawBSpline)
+       * @param bufObj Buffer of float control points
+       * @param cnt Number of control points (default: all in the buffer)
+       */
+      AddPathBSpline(bufObj, cnt?) {
+         cnt := cnt ?? bufObj.Size // 8
+         If (cnt < 2)
+            Return
+         bz := GDIp.BSplineToBeziers(bufObj, cnt)
+         this.AddPathBeziers(bz, bz.Size // 8)
+      }
+      /**
        * Retrieve all path data points into a new buffer
        * @param {VarRef} count Returns the number of points
        * @returns {Buffer} Buffer containing float X/Y pairs for each point
@@ -2937,7 +2949,64 @@ Class GDIp {
     * @param count Number of points
     * @returns {Integer} GDI+ status code
     */
-   Static DrawBeziers(graphics, pen, pPoints, count)                   => DllCall('Gdiplus\GdipDrawBeziersI', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, 'uint')
+   Static DrawBeziersI(graphics, pen, pPoints, count)                  => DllCall('Gdiplus\GdipDrawBeziersI', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, 'uint')
+   /**
+    * Draw a sequence of cubic Bezier splines through floating-point points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of float point pairs (must be 3n+1 points)
+    * @param count Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawBeziers(graphics, pen, pPoints, count)                   => DllCall('Gdiplus\GdipDrawBeziers', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, 'uint')
+   /**
+    * Draw a smooth curve shaped by float control points (uniform cubic B-spline): it
+    * starts on the first point and ends on the last, and bends toward the others without
+    * passing through them, which smooths out jitter. Drawn as Beziers (BSplineToBeziers).
+    * Used as a shape's DrawFunction, so `this` may be the shape: GDIp is named explicitly.
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of float point pairs (control points)
+    * @param count Number of control points
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawBSpline(graphics, pen, pPoints, count) {
+      If (count < 2)
+         Return 0
+      bz := GDIp.BSplineToBeziers(pPoints, count)
+      Return DllCall('Gdiplus\GdipDrawBeziers', 'ptr', graphics, 'ptr', pen, 'ptr', bz, 'int', bz.Size // 8, 'uint')
+   }
+   /**
+    * Convert the control points of an open uniform cubic B-spline to Bezier points
+    * (3(n-1)+1 of them). A mirrored point is added before the first and after the last
+    * control point (2*P1-P2), so the curve starts and ends exactly on the end points,
+    * heading toward their neighbours. Each segment j uses Q[j..j+3]:
+    * start (Q0+4Q1+Q2)/6, controls (2Q1+Q2)/3 and (Q1+2Q2)/3, end (Q1+4Q2+Q3)/6.
+    * @param pPoints Pointer to (or Buffer of) float point pairs
+    * @param count Number of control points (2 or more)
+    * @returns {Buffer} Float point pairs for GdipDrawBeziers / GdipAddPathBeziers
+    */
+   Static BSplineToBeziers(pPoints, count) {
+      qx := [], qy := []
+      Loop count {
+         o := (A_Index - 1) * 8
+         qx.Push(NumGet(pPoints, o, "Float")), qy.Push(NumGet(pPoints, o + 4, "Float"))
+      }
+      qx.InsertAt(1, 2 * qx[1] - qx[2]), qy.InsertAt(1, 2 * qy[1] - qy[2])
+      qx.Push(2 * qx[count + 1] - qx[count]), qy.Push(2 * qy[count + 1] - qy[count])
+      bz := Buffer((3 * (count - 1) + 1) * 8)
+      NumPut("Float", qx[2], "Float", qy[2], bz, 0)   ; the first point (exact)
+      o := 8
+      Loop count - 1 {
+         j := A_Index
+         x1 := qx[j + 1], y1 := qy[j + 1], x2 := qx[j + 2], y2 := qy[j + 2]
+         NumPut("Float", (2 * x1 + x2) / 3, "Float", (2 * y1 + y2) / 3
+              , "Float", (x1 + 2 * x2) / 3, "Float", (y1 + 2 * y2) / 3
+              , "Float", (x1 + 4 * x2 + qx[j + 3]) / 6, "Float", (y1 + 4 * y2 + qy[j + 3]) / 6, bz, o)
+         o += 24
+      }
+      Return bz
+   }
 
    ; Starts a new figure without closing the current figure.
    ; Subsequent points added to this path are added to the new figure.

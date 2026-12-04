@@ -39,6 +39,7 @@ mark up the snip.
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
     - [⌨️ Hotkeys on Snip Surface](#️-hotkeys-on-snip-surface)
       - [💾 Copying and saving](#-copying-and-saving)
+      - [☁️ Uploading a snip](#️-uploading-a-snip)
       - [📤 Dragging a snip into another app](#-dragging-a-snip-into-another-app)
       - [Snip Right Mouse Button menu](#snip-right-mouse-button-menu)
   - [🧰 Toolbar - F1 to toggle while snip active, Sample ShapeBars shown on right](#-toolbar---f1-to-toggle-while-snip-active-sample-shapebars-shown-on-right)
@@ -524,9 +525,9 @@ or a **Circle** (the default). Connectors in older saved snips open with circles
 | M   | Free-hand Wide (Marker) Pen in current color, shift to stay on an axis |
 
 **Smoothing** on the shape bar sets how much freehand strokes (pens, highlighters, arc arrows) are smoothed while they
-are drawn. At **Extreme** the finished stroke is also refined when the button is released: its points are evened out
-and smoothed again, and points on straight stretches are dropped, so the curve keeps its bends but loses the wobble of
-the hand. With Shift held, a pause marks a corner exactly where the mouse stopped.
+are drawn. At **Extreme** the finished stroke is smoothed again when the button is released, so it loses the wobble of
+the hand. The Arc Arrow uses this setting by default. With Shift held, straight lines are drawn, and a pause marks a 
+corner exactly where the mouse stopped.
 
 ## 🟨 Highlighters
 
