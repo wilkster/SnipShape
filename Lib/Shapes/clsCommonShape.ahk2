@@ -548,6 +548,14 @@ Class commonShape extends Gui.Pic {
     */
    RotateGap => Round(Cursor.ResizeBox * 3)
    /**
+    * Radius of the rotate handle's grab circle and hit test: larger than a resize
+    * handle's (Cursor.ResizeBox), as nothing around it catches a near miss and the
+    * pointer aimed at it (tip hotspot) turns into the rotate cursor (centre hotspot).
+    * Stays clear of the top middle handle: ResizeBox + this < RotateGap.
+    * @type {Integer}
+    */
+   RotateGrabR => Ceil(Cursor.ResizeBox * 1.5)
+   /**
     * The shape's true geometry (centre, own size, angle). Unturned it is shapeCoord.
     * @type {OrientedBox}
     */
@@ -635,7 +643,7 @@ Class commonShape extends Gui.Pic {
       }
       ; First, so it wins where it overlaps a resize handle (a small shape)
       rp := box.RotatePoint(this.RotateGap)
-      pts.InsertAt(1, { C: 9, Ctrl: "Rotate", Cur: "RotateCW", X: rp.X - C.X, Y: rp.Y - C.Y, Round: true })
+      pts.InsertAt(1, { C: 9, Ctrl: "Rotate", Cur: "RotateCW", X: rp.X - C.X, Y: rp.Y - C.Y, Round: true, HitR: this.RotateGrabR })
       Return pts
    }
    /**
@@ -647,7 +655,7 @@ Class commonShape extends Gui.Pic {
     * @returns {Object} {L, T, R, B}
     */
    _TurnPads(Extra := 0, box?, C?) {
-      m  := Ceil(Cursor.ResizeBox)
+      m  := this.RotateGrabR
       C  ??= this.sCoord
       rp := (box ?? this.Box).RotatePoint(this.RotateGap)
       Return { L: Ceil(Max(Extra, C.X - rp.X + m)),      T: Ceil(Max(Extra, C.Y - rp.Y + m)),
@@ -662,10 +670,14 @@ Class commonShape extends Gui.Pic {
     * @param {Ptr} [brush] - Alpha 1 brush (default: a temporary one)
     */
    _DrawRotateGrab(G, X, Y, brush := 0) {
-      m := Ceil(Cursor.ResizeBox)
+      m := this.RotateGrabR
       If NOT (b := brush)
          b := GDIp.BrushCreateSolid(0x01000000)
+      ; No anti-aliasing: alpha 1 times a partial edge coverage rounds to 0 (click-through)
+      sm := GDIp.GetSmoothingMode(G)
+      GDIp.SetSmoothingMode(G, 3)   ; SmoothingModeNone
       GDIp.FillEllipse(G, b, X - m, Y - m, 2 * m, 2 * m)
+      GDIp.SetSmoothingMode(G, sm)
       If NOT brush
          GDIp.DeleteBrush(b)
    }
@@ -758,12 +770,12 @@ Class commonShape extends Gui.Pic {
       smX := mX - this.sCoord.X
       smY := mY - this.sCoord.Y
       For obj in this.FocusPoints() {
-         If (IsInBox(smX - obj.X, smY - obj.Y)) {
+         If (IsInBox(smX - obj.X, smY - obj.Y, obj.HitR ?? Cursor.ResizeBox)) {
             return obj
          }
       }
       Return { C: 0, X: smX, Y: smY }
-      IsInBox(x, y) => (Sqrt(x ** 2 + y ** 2) < Cursor.ResizeBox)
+      IsInBox(x, y, r) => (Sqrt(x ** 2 + y ** 2) < r)
    }
    /**
     * Adjust the shape line thickness dynamically by a percentage amount.
