@@ -48,7 +48,7 @@ Class Cursor {
       ; logGDI("Loading Cursor Files")
       Loop Files SETTINGS.CursorPath . "*.*" {
          If (A_LoopFileExt ~= "i)cur|ani") {
-            SplitPath(A_LoopFileFullPath, &fileName, , , &baseName)
+            SplitPath(A_LoopFileFullPath, , , , &baseName)
             ; 3 GDI + 1 user objects per cursor
             this.Cursors[baseName] := this.LoadFileCursor(A_LoopFileFullPath) ; 3 gdi resources per cursor
             ; logGDI("Cursor File " A_LoopFileFullPath)
@@ -93,7 +93,7 @@ Class Cursor {
     * @returns {Integer} 1 if the cursor was set by this handler, 0 or empty to continue default processing.
     */
    Static WM_SETCURSOR(wParam, lParam, msg, hWnd) {
-      Static lastControl := ""
+      ; Static lastControl := ""
       ; debug(wParam ", " lParam ", " msg ", " hWnd)
       If (hWnd = Snips.guiSSR.hWnd) {
          ; Selection GUI active
@@ -225,7 +225,7 @@ Class Cursor {
    Static LoadFileCursor(fName) {
       Static IMAGE_CURSOR    := 2
       Static LR_DEFAULTSIZE  := 0x00000040
-      Static LR_SHARED       := 0x00008000
+      ; Static LR_SHARED       := 0x00008000
       Static LR_LOADFROMFILE := 0x00000010
       ; Docs say do not use LR_SHARED for images loaded from files
       Return DllCall("User32.dll\LoadImage", "Ptr", 0, "Str", fName, "UInt", IMAGE_CURSOR, "Int", 0, "Int", 0, "UInt", LR_LOADFROMFILE | LR_DEFAULTSIZE, "Ptr")
@@ -429,18 +429,18 @@ Class focusBorder {
     * @param pause to stop the focus border for showing
     * @returns {unset?} 
     */
-   Static PauseResumeFocus(pause) {
-      static FR ; Saving the focusRectangle state
-      If (pause) {
-         FR := Settings.focusRectangle
-         Settings.focusRectangle := false
-         this._Hide()
-         SetTimer(this.PauseResumeFocus.Bind(this, false), -100)
-      } Else {
-         ; Resume
-         Settings.focusRectangle := FR
-      }
-   }
+   ; Static PauseResumeFocus(pause) {
+   ;    static FR ; Saving the focusRectangle state
+   ;    If (pause) {
+   ;       FR := Settings.focusRectangle
+   ;       Settings.focusRectangle := false
+   ;       this._Hide()
+   ;       SetTimer(this.PauseResumeFocus.Bind(this, false), -100)
+   ;    } Else {
+   ;       ; Resume
+   ;       Settings.focusRectangle := FR
+   ;    }
+   ; }
    /**
     * @description Schedules the Block flag to be cleared after a 20 ms delay,
     *   preventing rapid cursor callbacks from causing focus rectangle flicker
