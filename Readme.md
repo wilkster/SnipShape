@@ -141,9 +141,7 @@ Additional tray icon options are shown in [Tray Menu Options](#️-tray-menu-opt
 ### Snip Annotation Examples
 
 <img src="Snips/Example1.png" alt="Example with various shapes" width="900">
-![image](https://github.com/user-attachments/assets/fd92e254-630b-4a71-8e19-38bf83763307)
-
-![image](https://github.com/user-attachments/assets/5735443f-1795-4545-ac45-db7e03526897)
+<img src="Snips/Example2.png" alt="Example with various shapes" width="900">
 
 SnipShape supports **two methods for capturing a screen region**.
 
