@@ -493,17 +493,65 @@ GetClientRect(&x?, &y?, &w?, &h?, hWnd := 0) {
    } Else
       Return false
 }
+;----------------------------------------------------------------------------
+; Mouse position without CoordMode: each function says which coordinates it
+; gives, and a window-relative one names its window (CoordMode "Window" is
+; relative to the active window, which may not be the one meant).
+;----------------------------------------------------------------------------
 /**
- * Return the cursor location in raw screen coordinates
+ * Return the mouse location in screen coordinates (GetCursorPos)
  * @param X Return X location
  * @param Y Return Y location
- * @returns {Integer} GetCursorPos Result 
+ * @returns {Integer} GetCursorPos Result
  */
-GetCursorPos(&X, &Y) {
+MouseGetScreenPos(&X, &Y) {
    res := DllCall("User32\GetCursorPos", stPointI.Ptr, &pt)
    X   := pt.X ; NumGet(pt, 0, "uint")
    Y   := pt.Y ;NumGet(pt, 4, "uint")
    return res
+}
+/**
+ * Return the mouse location relative to a window's top-left corner (its frame, as
+ * WinGetPos; the same as its client area for a window without a caption or border)
+ * @param hWnd Handle to the window
+ * @param X Return X location
+ * @param Y Return Y location
+ * @returns {Integer} true on success; false if the window has no rectangle (X/Y are
+ *   then screen coordinates)
+ */
+MouseGetWindowPos(hWnd, &X, &Y) {
+   MouseGetScreenPos(&X, &Y)
+   If NOT WinGetRect(&wX, &wY, , , hWnd)
+      Return false
+   X -= wX, Y -= wY
+   Return true
+}
+/**
+ * Move the mouse to a location relative to a window's top-left corner (its frame)
+ * @param hWnd Handle to the window
+ * @param X location
+ * @param Y location
+ * @returns {Integer} SetCursorPos Result (0 if the window has no rectangle)
+ */
+MouseSetWindowPos(hWnd, X, Y) {
+   If NOT WinGetRect(&wX, &wY, , , hWnd)
+      Return 0
+   Return SetCursorPos(wX + X, wY + Y)
+}
+/**
+ * Show a menu at a screen position. Menu.Show reads X/Y in the Menu CoordMode
+ * (default: relative to the active window), so this sets Screen and puts the
+ * caller's mode back afterwards.
+ * @param {Menu} M - Menu to show
+ * @param X Screen X
+ * @param Y Screen Y
+ */
+MenuShowScreen(M, X, Y) {
+   cm := CoordMode("Menu", "Screen")
+   Try
+      M.Show(X, Y)   ; blocks until the menu closes
+   Finally
+      CoordMode("Menu", cm)
 }
 /**
  * Move the cursor in screen coordinates

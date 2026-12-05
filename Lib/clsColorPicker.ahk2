@@ -64,7 +64,6 @@ class ColorPicker {
    ; Entry point
    ;======================================================================
    static Run(viewMode := "grid") {
-      CoordMode("Mouse", "Screen")
       this.SetSysCursor("reset")
       ; Ignore another instance if already running
       If WinExist(this.title) {
@@ -207,12 +206,9 @@ class ColorPicker {
    ; Capture screen and update the GUI with its contents
    ;======================================================================
    static CaptureAndPreview() {
-      Try {
-         MouseGetPos(&cursorX, &cursorY)
-      } Catch Error As e {
-         elog(e, "MouseGetPos")
+      ; Fails on the secure desktop (UAC, lock screen): skip the update
+      If NOT MouseGetScreenPos(&cursorX, &cursorY)
          Return
-      }
       If (NOT this.isDirty AND cursorX == this.lastX AND cursorY == this.lastY)
          Return
 

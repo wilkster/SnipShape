@@ -305,8 +305,7 @@ Class Shapes {
     * @param {Number} [wY] - Optional Y coordinate override for insertion (window-relative).
     */
    Static PasteNewShape(tryText :=1, tryImage :=1, wX?, wY?) {
-      CoordMode('Mouse', 'Window')
-      MouseGetPos(&X, &Y, &mhWnd)
+      MouseGetWindowPos(WinActive("A"), &X, &Y)
       lX := wx ?? X
       lY := wy ?? Y
       If (SnipObj := GuiFromHwnd(WinActive("A")) ?? false) {
@@ -452,8 +451,7 @@ Class Shapes {
       Static mouseOld   := {X:0, Y:0} ; Copy of prior mouseNew, used to detect delta movement
       Static pressedKey :="lButton"
       this.ColorQueue.Length := 0
-      CoordMode('Mouse', 'Window')
-      MouseGetPos(&shapeStart.X, &shapeStart.Y)
+      MouseGetWindowPos(SnipObj.hWnd, &shapeStart.X, &shapeStart.Y)
       SnipObj.GetPos(&winX, &winY, &winW, &winH)
       DPIFactor      := WinDPI(SnipObj.hWnd)/96
       snapGrid       := DPIFactor * 10
@@ -586,7 +584,6 @@ Class Shapes {
       ; Otherwise draw the shape (e.g. for a duplicate action)
       ;----------------------------------------------------------------------
       lastShiftKey := GetKeyState("Shift","P")
-      CoordMode('Mouse', 'Window')
       if (pressedKey) {
          this.DrawActive := True
          If (ResizeMode) {
@@ -607,7 +604,7 @@ Class Shapes {
             }
             
             Sleep(10)
-            MouseGetPos(&mouseNew.X, &mouseNew.Y)
+            MouseGetWindowPos(SnipObj.hWnd, &mouseNew.X, &mouseNew.Y)
             dX := mouseNew.X - mouseOld.X, dY := mouseNew.Y - mouseOld.Y
 
             ;----------------------------------------------------------------------
@@ -941,8 +938,7 @@ Class Shapes {
       ; Latest control clicked will be on top of others (shapes are always over bitmaps for some reason)
       SnipObj := ShapeObj.Gui
       ShapeObj.RaiseToTop()   ; posts a SHAPE_ZORDER undo only if it wasn't on top
-      CoordMode('Mouse', 'Window')
-      MouseGetPos(&mouseStart.X, &mouseStart.Y)
+      MouseGetWindowPos(SnipObj.hWnd, &mouseStart.X, &mouseStart.Y)
 
       ; outer coordinates used for moving and box size
       ShapeObj.GetPos(&shapeStart.X, &shapeStart.Y, &shapeStart.W, &shapeStart.H)
@@ -964,7 +960,7 @@ Class Shapes {
       ;-----------------------------------------------------
       If (corner) {
          ShapeObj.PostAction(Undo.RESIZE_SHAPE)
-         MouseMove(ccX, ccY, 0)
+         MouseSetWindowPos(SnipObj.hWnd, ccX, ccY)
 
          ; If ShapeObj.Source = "FreeHand" {
          ;    ShapeObj.scaleFreeHand := GetKeyState("Shift","P")
@@ -989,7 +985,7 @@ Class Shapes {
             ;-----------------------------------------------------
             ; Initialize some variables with starting info
             ;-----------------------------------------------------
-            MouseGetPos(&mouseStart.X, &mouseStart.Y)
+            MouseGetWindowPos(SnipObj.hWnd, &mouseStart.X, &mouseStart.Y)
             W := shapeStart.W, H := shapeStart.H
             mouseLast := mouseStart.Clone()
             ; The shape's true geometry at the start of the drag: a turned shape has its
@@ -1026,7 +1022,7 @@ Class Shapes {
                   ShapeObj.Refresh()
                }
                
-               MouseGetPos(&mouseNew.X, &mouseNew.Y)
+               MouseGetWindowPos(SnipObj.hWnd, &mouseNew.X, &mouseNew.Y)
                dX := mouseNew.X - mouseLast.X, dY := mouseNew.Y - mouseLast.Y
                if ((abs(dx) + abs(dy)) > 0) {
                   mouseDiff.X := mouseNew.X - mouseStart.X
@@ -1077,7 +1073,7 @@ Class Shapes {
          moveTip  := (ShapeObj.Source = "Text" AND ShapeObj.IsOnCallout(mouseStart.X, mouseStart.Y))
          tipStart := moveTip ? ShapeObj.Tip.Clone() : 0
 
-         MouseGetPos(&mouseNew.X, &mouseNew.Y)
+         MouseGetWindowPos(SnipObj.hWnd, &mouseNew.X, &mouseNew.Y)
          mouseLast := mouseNew.Clone()
          focusBorder.ShowFocus(ShapeObj.hWnd, true)
          ;----------------------------------------------------------------------
@@ -1085,7 +1081,7 @@ Class Shapes {
          ;----------------------------------------------------------------------
          Loop {
             Sleep(10)
-            MouseGetPos(&mouseNew.X, &mouseNew.Y)
+            MouseGetWindowPos(SnipObj.hWnd, &mouseNew.X, &mouseNew.Y)
             dX := mouseNew.X - mouseLast.X, dY := mouseNew.Y - mouseLast.Y
             if ((abs(dx) + abs(dy)) > 0) {
                PostMove()
@@ -1154,11 +1150,11 @@ Class Shapes {
     */
    Static DragControl(Key, ShapeObj, name) {
       focusBorder.ShowFocus(ShapeObj.hWnd, true)
-      CoordMode('Mouse', 'Window')
-      MouseGetPos(&lastX, &lastY)
+      hSnip := ShapeObj.Gui.hWnd
+      MouseGetWindowPos(hSnip, &lastX, &lastY)
       Loop {
          Sleep(10)
-         MouseGetPos(&mX, &mY)
+         MouseGetWindowPos(hSnip, &mX, &mY)
          If (mX != lastX OR mY != lastY) {
             ShapeObj.ControlDrag(name, mX, mY)
             focusBorder.Sync(ShapeObj)
@@ -1537,8 +1533,7 @@ Class Shapes {
       scheme := seq.Length ? seq[-1].shape.TagScheme : TextShape.TagScheme
       nextChar := TextShape.TagLabel(next, scheme) ; a string: numbers cause an issue for render
 
-      CoordMode('Mouse', 'Window')
-      MouseGetPos(&mX, &mY)
+      MouseGetWindowPos(SnipObj.hWnd, &mX, &mY)
       BGColor := SnipObj.BackgroundPICColorFromXY(mX, mY, 32)
       TextObj := SnipObj.AddNewShape(Shapes.SHAPE_TAG)
       TextObj.TagScheme := scheme
@@ -1580,8 +1575,6 @@ Class Shapes {
       ; Keep the text on the GUI
 
       SnipObj.GetPos(&gX, &gY, &gW, &gH)
-      CoordMode('Mouse', 'Screen')
-      MouseGetPos(&mX, &mY)
       GDIp.CreateRect(&Rect, 0, 0, gW, gH)
       Pt := wY << 32 | wX
       If ( NOT PtInRect(Rect, Pt)) {
@@ -1616,8 +1609,7 @@ Class Shapes {
     * @returns {Integer} 1 on success, 0 if the dialog was cancelled or the draw failed.
     */
    Static AddDispText(hWnd, Shape, letter := "", factor := 1) {
-      CoordMode('Mouse', 'Window')
-      MouseGetPos(&sX, &sY)
+      MouseGetWindowPos(hWnd, &sX, &sY)
       ; Commpute the appropriate background color
       if (letter)
          KeyWait(letter, "t2") ; wait for key to not be pressed (repeats)
