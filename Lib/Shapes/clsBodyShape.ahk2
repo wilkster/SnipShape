@@ -17,6 +17,7 @@ Class BodyShape extends commonShape {
       this.outlineThickFactor := Shapes.outlineThickFactor
       this.fillOpacity        := Shapes.fillOpacity
       this.shapeThickness := Shapes.rawLineThickness * this.DPIFactor * this.Factor
+      this.LineType       := Shapes.ShapeLineType
       If (this.Shape = Shapes.SHAPE_RORECT)
          this.Roundness := Shapes.Roundness
    }
@@ -29,13 +30,29 @@ Class BodyShape extends commonShape {
          Case Shapes.SHAPE_ELLIPSE, Shapes.SHAPE_RECT, Shapes.SHAPE_RORECT:
             this.fBrush := this.myBrushes.Add(this.fillOpacity << 24 | this.Color)
             ; Outline pen to set behind color pen
-            this.pOutline := this.OutlinePen()   ; 0 = no outline
+            If (this.Dashed) {
+               ; Drawn around each widened dash (_DashOutline), so it shows the part
+               ; wider than the line: shapeThickness x (outlineThickFactor - 1)
+               f := this.outlineThickFactor
+               this.pOutline := (f > 1) ? this.OutlinePen(f / (f - 1)) : 0
+            } Else
+               this.pOutline := this.OutlinePen()   ; 0 = no outline
             ; Center
             GDIp.SetPenAlignment(this.pPrime, 0)
             If (this.pOutline)
                GDIp.SetPenAlignment(this.pOutline, 0)
             GDIp.SetPenLineJoin(this.pPrime, 2)  ;1=bevel, 2=rounded
+            this.SetLineType(this.pPrime)
       }
+   }
+   /**
+    * Outline of a dashed edge: the edge widened by the dashed pen, outlined (as the
+    * arrows' outlines are), so the outline follows the dashes
+    * @param {GDIp.Path} oPath - path holding the edge
+    */
+   _DashOutline(oPath) {
+      oPath.WidenPath(this.pPrime)
+      oPath.DrawPath(this.pOutline)
    }
    /**
     * Set the primary pen and body brush color
@@ -116,16 +133,30 @@ Class BodyShape extends commonShape {
             GDIp.DrawRectangle(G, this.pGrab, X, Y, W, H) ; so we can grab corners
             If (radius < 0.5) {
                GDIp.FillRectangle(G, this.fBrush, X, Y, W, H) ; zero upper/left corner always
-               If (this.pOutline)
-                  GDIp.DrawRectangle(G, this.pOutline, X, Y, W, H) ; zero upper/left corner always
+               If (this.pOutline) {
+                  If (this.Dashed) {
+                     oPath := GDIp.Path(G)
+                     oPath.AddPathRectangle(X, Y, W, H)
+                     this._DashOutline(oPath)
+                  } Else
+                     GDIp.DrawRectangle(G, this.pOutline, X, Y, W, H) ; zero upper/left corner always
+               }
                GDIp.DrawRectangle(G, this.pPrime, X, Y, W, H) ; zero upper/left corner always
             } Else {
                ; Pens centred on the box edge like the square one (DrawRoundedRectangle
                ; insets by half the pen width, so widen the box by that), so the size doesn't
                ; jump between Roundness 0 and a little more
                GDIp.FillRoundedRectangle(G, this.fBrush, X, Y, W, H, radius)
-               If (this.pOutline)
-                  RoundedEdge(this.pOutline)
+               If (this.pOutline) {
+                  If (this.Dashed) {
+                     ; The same edge as RoundedEdge(this.pPrime) draws
+                     pw := GDIp.GetPenWidth(this.pPrime) / 2
+                     oPath := GDIp.Path(G)
+                     oPath.AddPathRoundedRectangle(this.pPrime, X - pw, Y - pw, W + pw * 2, H + pw * 2, radius)
+                     this._DashOutline(oPath)
+                  } Else
+                     RoundedEdge(this.pOutline)
+               }
                RoundedEdge(this.pPrime)
             }
 
@@ -133,8 +164,14 @@ Class BodyShape extends commonShape {
             ; If I want handles I need to fill in a dim rectangle
             GDIp.DrawRectangle(G, this.pGrab, X, Y, W, H)
             GDIp.FillEllipse(G, this.fBrush, X, Y, W, H) ; zero upper/left corner always
-            If (this.pOutline)
-               GDIp.DrawEllipse(G, this.pOutline, X, Y, W, H)
+            If (this.pOutline) {
+               If (this.Dashed) {
+                  oPath := GDIp.Path(G)
+                  oPath.AddPathEllipse(X, Y, W, H)
+                  this._DashOutline(oPath)
+               } Else
+                  GDIp.DrawEllipse(G, this.pOutline, X, Y, W, H)
+            }
             GDIp.DrawEllipse(G, this.pPrime, X, Y, W, H)
 
          Default:

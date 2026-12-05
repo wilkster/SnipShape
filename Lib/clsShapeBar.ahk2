@@ -137,7 +137,7 @@ Class ShapeBar extends DrawnBar {
             }
          }
          defs.Push({ Key: d.Key, Title: d.Title, Param: d.Param, Unit: d.Unit, Values: d.Values
-            , Apply: d.Apply, Range: rng, Keys: c.Keys })
+            , Labels: d.Labels, Apply: d.Apply, Range: rng, Keys: c.Keys })
       }
       Return defs
    }
@@ -174,7 +174,7 @@ Class ShapeBar extends DrawnBar {
       names := []
       For tType in fam.Types
          names.Push(commonShape.TypeName(tType))
-      Return { Key: "Type", Title: "Type", Param: "Type", Unit: "", Values: names, Apply: "Type", Range: 0 }
+      Return { Key: "Type", Title: "Type", Param: "Type", Unit: "", Values: names, Labels: 0, Apply: "Type", Range: 0 }
    }
    ; New shapes of this type have a color that can be set (whiteout and redact sample theirs)
    Static _DrawHasColor(mode) => Shapes.ColorCat.Has(mode)
@@ -403,8 +403,10 @@ Class ShapeBar extends DrawnBar {
       stp := d.Range.Step * Max(1, Round((d.Range.Max - d.Range.Min) / d.Range.Step / 60))
       Return this.Snap(d, value + dir * stp)
    }
-   ; Text shown for a value
+   ; Text shown for a value (a list's Labels: line glyphs for the line type names)
    Static ValueText(d, value) {
+      If ((lbl := d.Labels ?? 0) AND lbl.Has(value))
+         Return lbl[value]
       If NOT (IsObject(d.Range) AND IsNumber(value))
          Return value
       Switch d.Unit {
@@ -543,12 +545,14 @@ Class ShapeBar extends DrawnBar {
       d   := item.Def
       cur := this._Get(d, &mixed)
       M   := Menu()
+      lbl := d.Labels ?? 0
       For val in d.Values {
-         M.Add(val, this._ValuePicked.Bind(this, d))
+         txt := (lbl AND lbl.Has(val)) ? lbl[val] : val   ; shown as its label, if it has one
+         M.Add(txt, this._ValuePicked.Bind(this, d))
          If (d.Apply = "Type")
-            Try M.SetIcon(val, SETTINGS.CursorPath . val . ".cur")
+            Try M.SetIcon(txt, SETTINGS.CursorPath . val . ".cur")
          If (val = cur AND NOT mixed)
-            M.Check(val)
+            M.Check(txt)
       }
       WinGetPos(&wX, &wY,,, this.hWnd)
       ; Menu.Show activates the script's main window: the snip ignores that meanwhile
@@ -556,8 +560,9 @@ Class ShapeBar extends DrawnBar {
       this._GuardedMenu(this.SnipObj, ShowIt)
       ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
    }
-   Static _ValuePicked(d, ItemName, *) {
-      this.SetValue(d, ItemName)
+   ; The menu shows labels: the value is the one at the item's position
+   Static _ValuePicked(d, ItemName, ItemPos, *) {
+      this.SetValue(d, d.Values[ItemPos])
    }
    /**
     * Right-click on the Color cell: a menu to make the color shown the default of all

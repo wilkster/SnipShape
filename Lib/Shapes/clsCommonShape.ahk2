@@ -1110,7 +1110,29 @@ Class commonShape extends Gui.Pic {
       "fillOpacity", "outlineThickFactor", "textOpacity", "TCOpacity", "FTOpacity",
       "FTOLOpacity", "FillOutline", "OLOpacity", "OLBlur", "OLFillThickness", "Roundness",
       "ArrowStart", "ConnectStart", "ConnectEnd", "FTPadding", "FTOLFactor", "BDColor",
-      "MagnifyForm"]
+      "MagnifyForm", "LineType"]
+   ; Line types (LineType): dash and gap lengths in pen widths. The shape bar shows the
+   ; LineTypeGlyphs instead of the names, to keep its menu narrow.
+   Static LineTypes := Map("Solid", 0, "Dash", [4, 2], "Dot", [1, 2],
+      "Dash Dot", [4, 2, 1, 2], "Dash Dot Dot", [4, 2, 1, 2, 1, 2])
+   Static LineTypeNames  := ["Solid", "Dash", "Dot", "Dash Dot", "Dash Dot Dot"]
+   Static LineTypeGlyphs := Map("Solid", "─────", "Dash", "─ ─ ─", "Dot", "···········",
+      "Dash Dot", "─ · ─ ·", "Dash Dot Dot", "─ ·· ─ ··")
+   /**
+    * True if the shape is drawn with a dashed or dotted line (LineType)
+    */
+   Dashed => IsObject(commonShape.LineTypes.Get(this.LineType ?? "Solid", 0))
+   /**
+    * Dash a pen by the shape's LineType. Call it last in Startup: SetPenLineCaps resets
+    * the dash cap. Round dash caps fit inside each dash, so dots are circles.
+    * @param {Ptr} pen
+    */
+   SetLineType(pen) {
+      If NOT (pattern := commonShape.LineTypes.Get(this.LineType ?? "Solid", 0))
+         Return
+      GDIp.SetPenDashArray(pen, pattern)
+      GDIp.SetPenDashCap(pen, 2)
+   }
    /**
     * Style info for undo/redo (SHAPE_STYLE): the style props this shape has, and its
     * padding (a thicker line was drawn with more)

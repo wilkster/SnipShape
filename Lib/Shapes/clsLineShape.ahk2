@@ -36,8 +36,10 @@ Class LineShape extends commonShape {
             this.shapeThickness := Shapes.arrowLineThickness * this.Factor * this.DPIFactor
             If (this.Shape = Shapes.SHAPE_OARROW)
                this.ArrowStart := Shapes.ArrowStart
+            this.LineType := Shapes.ArrowLineType
          Case Shapes.SHAPE_LINE, Shapes.SHAPE_BRACKET, Shapes.SHAPE_CONNECT:
             this.shapeThickness := Shapes.rawLineThickness * this.Factor * this.DPIFactor
+            this.LineType := Shapes.ShapeLineType
             If (this.Shape = Shapes.SHAPE_CONNECT)
                this.ConnectStart := Shapes.ConnectStart, this.ConnectEnd := Shapes.ConnectEnd
          Default:
@@ -102,6 +104,9 @@ Class LineShape extends commonShape {
             If (NOT this.HasOwnProp("MidPos") OR this.MidPos = "")
                this.MidPos := 0.5
       }
+      ; Dashed or dotted (last: the caps above reset the dash cap). An outline is the
+      ; widened pen path, so it follows the dashes.
+      this.SetLineType(this.pPrime)
    }
 
    /**
@@ -146,6 +151,14 @@ Class LineShape extends commonShape {
       bend := this._BendPoints(X1, Y1, X2, Y2)
       Switch this.shape {
          Case Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
+            ; No outline to grab it by, or a dashed one with gaps: the grab strip of a
+            ; plain arrow
+            If (NOT this.pOutline OR this.Dashed) {
+               If (bend)
+                  this._DrawCurve(G, this.pGrab, bend)
+               Else
+                  GDIp.DrawLine(G, this.pGrab, X1, Y1, X2, Y2)
+            }
             If (this.pOutline) {
                oPath := GDIp.Path(G)
                If (bend)
@@ -160,12 +173,6 @@ Class LineShape extends commonShape {
                    oPath.SolidFillPath(this.blankBrush)
                }
                oPath := ""
-            } Else {
-               ; No outline to grab it by: same grab strip as a plain arrow
-               If (bend)
-                  this._DrawCurve(G, this.pGrab, bend)
-               Else
-                  GDIp.DrawLine(G, this.pGrab, X1, Y1, X2, Y2)
             }
             If (bend)
                this._DrawCurve(G, this.pPrime, bend)       ; inside pen

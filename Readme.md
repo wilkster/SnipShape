@@ -466,6 +466,7 @@ Some defaults are shared by several kinds of shape:
 | Outline opacity and width  | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline) |
 | Start                      | Arrow and arc arrow: the start end is a second arrowhead, square (flat), round, a circle or pointed |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
+| Line                       | The line type: solid, dash, dot, dash dot or dash dot dot (the bar shows each as a line, ──── ─ ─ ─ ···· ─ · ─ · ─ ·· ─ ··). Arrow and arc arrow share one default; lines, connectors, brackets, rectangles and ellipses share another. A group of both shares the cell. Outlines follow the dashes |
 | Blur amount, Block Size    | Blur, Gaussian Blur and Smudge; Pixelate. One scale (1 to 60, in picture pixels) for all three, so the same value obscures about as much with each, on any monitor scale |
 | Roundness                  | Rectangles only                                                                      |
 | Shape, Magnify             | Magnify only: rectangle or ellipse, and how much it enlarges. Its Border Width and Border Opacity are its Thickness and Opacity, so a group with lines or boxes shares them |
@@ -553,6 +554,10 @@ or **Pointed** (a short tip). The arrowhead end has no choice. The outline follo
 same **Start**, and shares its default with the Arrow. Arc arrows in older saved snips open with a Pointed start, the
 look they had.
 
+**Line** on the shape bar draws the Arrow or arc arrow solid, dashed, dotted, dash dot or dash dot dot. The arrowhead
+stays whole and the outline goes around each dash. The tapered arrow is always solid. Shapes in older saved snips open
+solid.
+
 The plain (never outlined) arrow that V used to draw and the double arrow that / drew are gone: use Arrow with an
 outline width of 0, or Start set to Arrow. Double arrows in saved snips open as Arrows with an arrow start (so Start
 can be changed); plain arrows still open and can be edited.
@@ -573,6 +578,9 @@ as rectangles with Roundness 0, and rounded ones with Roundness 2.
 
 A connector's **Start** and **End** on the shape bar set each of its ends to an **Arrow** (the same head as the arrow's)
 or a **Circle** (the default). Connectors in older saved snips open with circles at both ends.
+
+**Line** on the shape bar sets the line type of lines, connectors, brackets, rectangles and ellipses: solid, dash, dot,
+dash dot or dash dot dot. Dots are round, and a rectangle's or ellipse's outline goes around each dash.
 
 ## ✏️ Freehand drawing
 
