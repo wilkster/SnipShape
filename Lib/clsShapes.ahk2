@@ -97,7 +97,10 @@ Class Shapes {
          ["SHAPE_OLTEXT"       , "Outline Text - U"          , "Text"],
          ["SHAPE_TAG"          , "Tag - N"                   , "Text"],
          ["SHAPE_LEFTARROWTEXT", "Left Arrow Text - <"       , "Text"],
-         ["SHAPE_RIGHTARROWTEXT", "Right Arrow Text - >"     , "Text"]
+         ["SHAPE_RIGHTARROWTEXT", "Right Arrow Text - >"     , "Text"],
+         ; Added 2026-12-05 at the end (shape numbers are saved): a texture shape (ObscureShape)
+         ; that shows the picture under it enlarged
+         ["SHAPE_MAGNIFY"      , "Magnify - Z"               , "Highlighters"]
       ]
       ;----------------------------------------------------------------------
       ; Build the required data for drawing/menus/buttonbar
@@ -122,6 +125,8 @@ Class Shapes {
             this.ColorCat[I] := "Arrows"   ; retired plain and double arrows
          Else If (V[1] = "SHAPE_RECT")
             this.ColorCat[I] := "Shapes"   ; retired square rectangle
+         Else If (V[1] = "SHAPE_MAGNIFY")
+            this.ColorCat[I] := "Magnify"   ; its border: not the highlighter color
          Else If (cat != "Redact" AND cat != "Tool")
             this.ColorCat[I] := cat
       }
@@ -140,6 +145,8 @@ Class Shapes {
       ; Default color per category (Highlighters use highlightColor below)
       For cat in ["Arrows", "Shapes", "Free Hand", "Text", "Tags"]
          this.CatColors[cat] := RGBval(IniReadValue("Default Color", cat, hex(this.globalShapeColor)))
+      ; Magnify border: dark gray until one is chosen
+      this.CatColors["Magnify"] := RGBval(IniReadValue("Default Color", "Magnify", "0x404040"))
       this.shapeOpacity          := IniReadValue("Common Shape", "Shape Opacity", 0xFF)
       ; Arrows   
       this.arrowLineThickness    := IniReadValue("Arrow Shape", "Arrow Thickness", 5)
@@ -167,6 +174,11 @@ Class Shapes {
       ; Obscuring
       this.PixelateBlockSize     := IniReadValue("Obscure Shape", "Pixelate Block Size", 4)
       this.BlurDivisor           := IniReadValue("Obscure Shape", "Blur Factor", 10)
+      ; Magnify: enlargement, form ("Rectangle" or "Ellipse") and border
+      this.MagnifyFactor         := IniReadValue("Magnify Shape", "Magnification", 2)
+      this.MagnifyForm           := IniReadValue("Magnify Shape", "Form", "Ellipse")
+      this.magnifyThickness      := IniReadValue("Magnify Shape", "Border Width", 3)
+      this.magnifyOpacity        := IniReadValue("Magnify Shape", "Border Opacity", 255)
 
       ; Text
       this.TagReset               := 1
@@ -404,8 +416,8 @@ Class Shapes {
       For ShapeObj in list {
          C := ShapeObj.shapeCoord
          minX := Min(minX, C.X), minY := Min(minY, C.Y)
-         If (ShapeObj.Source = "Text" AND IsObject(ShapeObj.Tip ?? ""))
-            minX := Min(minX, ShapeObj.Tip.X), minY := Min(minY, ShapeObj.Tip.Y)
+         If (tip := ShapeObj.CalloutTip)
+            minX := Min(minX, tip.X), minY := Min(minY, tip.Y)
       }
       dX := Round(X - minX), dY := Round(Y - minY)
       tag := UnDo.NewTag("PasteShapes")
@@ -413,8 +425,8 @@ Class Shapes {
          If (dX OR dY) {
             ; As a group move (ShapeGroup._MoveTo): a callout tip moves with its text
             ShapeObj.GetPos(&sX, &sY)
-            If (ShapeObj.Source = "Text" AND IsObject(ShapeObj.Tip ?? ""))
-               ShapeObj.Tip := { X: ShapeObj.Tip.X + dX, Y: ShapeObj.Tip.Y + dY }
+            If (tip := ShapeObj.CalloutTip)
+               ShapeObj.Tip := { X: tip.X + dX, Y: tip.Y + dY }
             ShapeObj.Move(sX + dX, sY + dY)
          }
          ShapeObj.PostAction(UnDo.ADD_SHAPE, tag)
@@ -1070,9 +1082,9 @@ Class Shapes {
          C := ShapeObj.shapeCoord
          controlOffset.X := shapeStart.X - mouseStart.X
          controlOffset.Y := shapeStart.Y - mouseStart.Y
-         ; Grabbing a text callout's arrow/tail moves the whole thing (body and tip);
-         ; grabbing the text body moves only the body (the tip stays where it points)
-         moveTip  := (ShapeObj.Source = "Text" AND ShapeObj.IsOnCallout(mouseStart.X, mouseStart.Y))
+         ; Grabbing a callout's arrow/tail (text) or its cone (magnifier) moves the whole
+         ; thing (body and tip); grabbing the body moves only the body (the tip stays put)
+         moveTip  := ShapeObj.IsOnCallout(mouseStart.X, mouseStart.Y)
          tipStart := moveTip ? ShapeObj.Tip.Clone() : 0
 
          MouseGetWindowPos(SnipObj.hWnd, &mouseNew.X, &mouseNew.Y)
@@ -1208,6 +1220,9 @@ Class Shapes {
             For pr, v in Info.OwnProps() {
                Try CloneObj.%pr% := v ; Can't set GUI (read only)
             }
+            ; A magnifier's callout tip shifts with it
+            If (tip := CloneObj.CalloutTip)
+               CloneObj.Tip := { X: tip.X, Y: tip.Y + vShift }
             ; Redraw then shift the cloned shape
             CloneObj.Refresh()
             CloneObj.Move(csX, csY + vShift)
@@ -1318,7 +1333,7 @@ Class Shapes {
 
    /**
     * Color new shapes of a type get: that of its category (Arrows, Shapes, Free Hand, Text,
-    * Tags, Highlighters), or the overall color for types without one (tools, pictures)
+    * Tags, Magnify, Highlighters), or the overall color for types without one (tools, pictures)
     * @param {Integer} Shape - shape type number
     * @returns {Integer} RGB
     */

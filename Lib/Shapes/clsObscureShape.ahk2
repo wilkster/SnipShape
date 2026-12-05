@@ -13,7 +13,7 @@
 #include ..\Settings.ahk2
 
 ;----------------------------------------------------------------------
-; Blur and other obscure shapes
+; Blur and other obscure shapes, and the magnifier
 ; These all use the background as part of the shape
 ;----------------------------------------------------------------------
 Class ObscureShape extends commonShape {
@@ -37,9 +37,22 @@ Class ObscureShape extends commonShape {
             this.shapeOpacity := Shapes.highlightOpacity
          Case Shapes.SHAPE_REDAC:
             this.Color  := this.GetCursorBGColor(this.SnipObj, 16, 16)
+         Case Shapes.SHAPE_MAGNIFY:
+            ; Factor = how much it enlarges (Alt-drawn: twice the default); the border is
+            ; drawn with the shape's color, thickness and opacity
+            this.Factor         *= Shapes.MagnifyFactor
+            this.MagnifyForm    := Shapes.MagnifyForm
+            this.Color          := Shapes.DefaultColor(this.Shape)
+            this.shapeThickness := Shapes.magnifyThickness * this.DPIFactor
+            this.shapeOpacity   := Shapes.magnifyOpacity
+            ; Callout tip {X, Y} in snip coordinates: the point it enlarges, "" = the
+            ; middle of the view (no callout)
+            this.Tip            := ""
          Default:
       }
    }
+   ; Most a magnifier enlarges (the shape bar's slider maximum)
+   Static MaxMagnify := 10
    /**
     * Shape unique startup actions, detect if this is the first startup to create
     * the brushes
@@ -132,6 +145,22 @@ Class ObscureShape extends commonShape {
                warning("Failed to retrieve the Snip picture for " this.ShapeName)
             }
 
+         Case Shapes.SHAPE_MAGNIFY:
+            ; The snip picture as it is: the enlargement and centre are the brush's
+            ; transform (_DrawView), so every magnifier on the snip shares one brush
+            brushKey := "Magnify" . scaleTag
+            If (this.imageBrush := this.SnipObj.GetBrush(this.Shape, brushKey)) {
+               ; debug("Reusing a " this.shapeName " brush")
+            } Else If (pBitInput := GDIp.CreateARGBBitmapFromHBITMAP(this.GUI.handle, 0xE200B)) {
+               ; PARGB: the snip picture is premultiplied. Clamp (the default): no tiles
+               ; past the picture's edges
+               this.imageBrush := GDIp.BrushCreateTexture(pBitInput)
+               GDIp.DisposeImage(pBitInput)
+               this.SnipObj.AddBrush(this.imageBrush, this.Shape, brushKey)
+            } Else {
+               warning("Failed to retrieve the Snip picture for " this.ShapeName)
+            }
+
          Case Shapes.SHAPE_HILITE: ; , Shapes.SHAPE_HILITER: ; Time 33ms
             ; The blend (light or dark) follows the background under the shape, not the snip's
             bgColor ??= this.HighlightBGColor()
@@ -183,6 +212,14 @@ Class ObscureShape extends commonShape {
     * @returns {number} returns
     */
    SetColor(newColor) {
+      If (this.Shape = Shapes.SHAPE_MAGNIFY) {
+         ; Only the border and callout have the color, drawn with its own brush (_DrawInk). While it
+         ; is being drawn the next frame shows it; a shape being moved is redrawn here.
+         this.Color := newColor
+         If (this.Visible AND this.sCoord.W > 0)
+            this.RefillFace()
+         Return
+      }
       super.SetColor(newColor)
       ; Only need this for Highlights
       if (this.Shape = Shapes.SHAPE_HILITE)
@@ -197,9 +234,290 @@ Class ObscureShape extends commonShape {
     * @param H Height of shape to draw
     */
    Draw(G, X, Y, W, H) {
-      brush := this.imageBrush ? this.imageBrush : this.redactBrush
-      GDIp.FillRoundedRectangle(G, brush, X, Y, W, H, 5 * this.DPIFactor)
+      If (this.Shape = Shapes.SHAPE_MAGNIFY) {
+         this._DrawMagnify(G, X, Y, W, H)   ; snip window coordinates, callout too
+      } Else {
+         brush := this.imageBrush ? this.imageBrush : this.redactBrush
+         GDIp.FillRoundedRectangle(G, brush, X, Y, W, H, 5 * this.DPIFactor)
+      }
       this.sCoord := { X1: X, X2: X + W, Y1: Y, Y2: Y + H, W: W, H: H, X: X, Y: Y }
+   }
+   ;----------------------------------------------------------------------
+   ; Magnifier callout
+   ; With no Tip the view enlarges the picture under its own middle. Dragging the tip
+   ; handle out of the view makes a callout: the view shows the picture around the tip,
+   ; an outline marks the area it shows there (the view's size / Factor, same form), and
+   ; two lines join that outline to the view (a zoom cone). The tip stays put when the
+   ; view moves; dragging the outline or a line moves both. The window then reaches out
+   ; to the tip, so sPad is set by _DrawSurface (it is 0 with no callout).
+   ;----------------------------------------------------------------------
+   /**
+    * Draw a magnifier at X, Y, W, H (snip window coordinates in G's world), in layers:
+    * the callout's near-clear grab areas, the view (enlarged picture), then all the
+    * colored strokes (border, outline, lines) as one fill on top
+    */
+   _DrawMagnify(G, X, Y, W, H) {
+      BW := Settings.BorderWidth   ; the picture is inset by the snip border
+      If (geo := this._CalloutGeom(X, Y, W, H)) {
+         this._DrawGrab(G, geo)
+         this._DrawView(G, X, Y, W, H, geo.Tip.X - BW, geo.Tip.Y - BW)
+      } Else
+         this._DrawView(G, X, Y, W, H, X + W / 2 - BW, Y + H / 2 - BW)
+      this._DrawInk(G, X, Y, W, H, geo)
+   }
+   /**
+    * Geometry of the callout for a view at X, Y, W, H
+    * @returns {Object|Integer} {Tip, Src {X, Y, W, H}, Lines [{X1, Y1, X2, Y2}], Ellipse};
+    *   0 with no callout
+    */
+   _CalloutGeom(X, Y, W, H) {
+      If (NOT (tip := this.CalloutTip) OR W <= 0 OR H <= 0)
+         Return 0
+      M       := Constrain(1, ObscureShape.MaxMagnify, this.Factor)
+      ellipse := (this.MagnifyForm = "Ellipse")
+      sW := W / M, sH := H / M
+      src   := { X: tip.X - sW / 2, Y: tip.Y - sH / 2, W: sW, H: sH }
+      lines := []
+      ; Every stroke is centred on its edge (the view's border too), so the lines join the
+      ; outline and the view's edge, meeting both strokes in their middle
+      If (ellipse) {
+         ; The two ellipses have the same proportions: stretched by k = W/H in Y they are
+         ; circles, and their outer common tangents stay tangents when stretched back
+         k   := W / H
+         ; (radii rV, rS: AHK names ignore case, so not R and r)
+         cvX := X + W / 2, cvY := (Y + H / 2) * k, rV := W / 2
+         csX := tip.X,     csY := tip.Y * k,       rS := rV / M
+         dX  := cvX - csX, dY := cvY - csY, d := Sqrt(dX ** 2 + dY ** 2)
+         If (d > rV - rS + 0.5) {   ; else the outline is inside the view: no cone
+            uX := dX / d, uY := dY / d
+            cs := (rV - rS) / d, sn := Sqrt(Max(0, 1 - cs ** 2))
+            For sg in [1, -1] {
+               ; Normal of a tangent; it touches each circle at centre - radius * normal
+               nX := uX * cs - sg * uY * sn, nY := uY * cs + sg * uX * sn
+               lines.Push({ X1: csX - rS * nX, Y1: (csY - rS * nY) / k, X2: cvX - rV * nX, Y2: (cvY - rV * nY) / k })
+            }
+         }
+      } Else {
+         ; Rectangles: the outline is a scaled copy of the view, so a line joining matching
+         ; corners that touches the outside of the view touches the outline's too. It does
+         ; when the view corner's two neighbours are on the same side of it
+         sp := [[src.X, src.Y], [src.X + sW, src.Y], [src.X + sW, src.Y + sH], [src.X, src.Y + sH]]
+         vp := [[X, Y], [X + W, Y], [X + W, Y + H], [X, Y + H]]
+         Loop 4 {
+            a := sp[A_Index], b := vp[A_Index]
+            prev := vp[Mod(A_Index + 2, 4) + 1], next := vp[Mod(A_Index, 4) + 1]
+            lX := b[1] - a[1], lY := b[2] - a[2]
+            c1 := lX * (prev[2] - b[2]) - lY * (prev[1] - b[1])
+            c2 := lX * (next[2] - b[2]) - lY * (next[1] - b[1])
+            If ((lX OR lY) AND c1 * c2 >= 0)   ; both neighbours on one side: an outside line
+               lines.Push({ X1: a[1], Y1: a[2], X2: b[1], Y2: b[2] })
+         }
+      }
+      Return { Tip: tip, Src: src, Lines: lines, Ellipse: ellipse }
+   }
+   /**
+    * Width of the view's border when it is drawn, else 0. Centred on the view's edge, as
+    * the callout's strokes are: half of it lies outside the view (see _BorderPad).
+    * @param {Number} W - view size
+    * @param {Number} H
+    */
+   _BorderWidth(W, H) {
+      pw := this.shapeThickness
+      Return (pw > 0 AND this.shapeOpacity > 0 AND W > 2 * pw AND H > 2 * pw) ? pw : 0
+   }
+   ; How far the border reaches outside the view (window padding), whole pixels
+   _BorderPad(W, H) => (pw := this._BorderWidth(W, H)) ? Ceil(pw / 2) + 1 : 0
+   ; Callout pens: the visible width (from the border width, never thinner than a pixel)
+   ; and the near-clear band that lets the outline and lines be grabbed
+   _CalloutWidth => Max(this.DPIFactor, this.shapeThickness / 2)
+   _CalloutGrab  => 12 * this.DPIFactor
+   ; How far the callout's drawing reaches past its outline
+   _CalloutPad   => Ceil(Max(this._CalloutGrab, this._CalloutWidth) / 2) + 2
+   /**
+    * The callout's near-clear grab areas: the outline's inside and a band along each
+    * line, so they can be pressed (a clear pixel of a layered window passes clicks on)
+    * @param {Ptr} G
+    * @param {Object} geo - _CalloutGeom
+    */
+   _DrawGrab(G, geo) {
+      s     := geo.Src
+      grab  := GDIp.CreatePen(0x01000000, this._CalloutGrab)
+      bGrab := GDIp.BrushCreateSolid(0x01000000)
+      If (geo.Ellipse)
+         GDIp.FillEllipse(G, bGrab, s.X, s.Y, s.W, s.H)
+      Else
+         GDIp.FillRectangle(G, bGrab, s.X, s.Y, s.W, s.H)
+      For L in geo.Lines
+         GDIp.DrawLine(G, grab, L.X1, L.Y1, L.X2, L.Y2)
+      GDIp.DeletePen(grab)
+      GDIp.DeleteBrush(bGrab)
+   }
+   /**
+    * The colored strokes, all one color and opacity but two widths: the view's border
+    * (centred on its edge) and the callout's outline and lines. Each is widened into the
+    * outline of its stroke and all are filled once, so where they overlap the color
+    * doesn't add up, and every edge blends (no overwrite seam over the picture).
+    * @param {Ptr} G
+    * @param {Number} X - the view
+    * @param {Number} Y
+    * @param {Number} W
+    * @param {Number} H
+    * @param {Object|Integer} geo - _CalloutGeom, 0 = no callout
+    */
+   _DrawInk(G, X, Y, W, H, geo) {
+      If (this.shapeOpacity <= 0)
+         Return
+      ink := GDIp.CreatePath(1)   ; winding: overlapping stroke outlines fill once
+      If (pw := this._BorderWidth(W, H)) {
+         p := GDIp.CreatePath()
+         this._AddViewFigure(p, X, Y, W, H)
+         AddWidened(p, pw)
+      }
+      If (geo) {
+         s := geo.Src
+         p := GDIp.CreatePath()
+         If (geo.Ellipse)
+            GDIp.AddPathEllipse(p, s.X, s.Y, s.W, s.H)
+         Else
+            GDIp.AddPathRectangle(p, s.X, s.Y, s.W, s.H)
+         For L in geo.Lines {
+            GDIp.StartPathFigure(p)
+            GDIp.AddPathLine(p, L.X1, L.Y1, L.X2, L.Y2)
+         }
+         AddWidened(p, this._CalloutWidth)
+      }
+      brush := GDIp.BrushCreateSolid(this.shapeOpacity << 24 | this.Color)
+      GDIp.FillPath(G, brush, ink)
+      GDIp.DeleteBrush(brush)
+      GDIp.DeletePath(ink)
+
+      ; Path p replaced by the outline of its stroke at that width, added to ink, deleted
+      AddWidened(p, width) {
+         pen := GDIp.CreatePen(0xFF000000, width)
+         GDIp.WidenPath(p, pen, 0, 0.25)
+         GDIp.DeletePen(pen)
+         GDIp.AddPathPath(ink, p)
+         GDIp.DeletePath(p)
+      }
+   }
+   /**
+    * Add the view's shape (ellipse, or rectangle with the redact boxes' round corners) to
+    * a path as one closed figure
+    */
+   _AddViewFigure(path, X, Y, W, H) {
+      If (this.MagnifyForm = "Ellipse") {
+         GDIp.AddPathEllipse(path, X, Y, W, H)
+         Return
+      }
+      R  := Min(5 * this.DPIFactor, W / 2, H / 2), R2 := 2 * R
+      GDIp.AddPathArc(path, X,          Y,          R2, R2, 180, 90)
+      GDIp.AddPathArc(path, X + W - R2, Y,          R2, R2, 270, 90)
+      GDIp.AddPathArc(path, X + W - R2, Y + H - R2, R2, R2,   0, 90)
+      GDIp.AddPathArc(path, X,          Y + H - R2, R2, R2,  90, 90)
+      GDIp.ClosePathFigure(path)
+   }
+   /**
+    * Where the tip handle sits, in snip coordinates: the tip, or with no callout inside
+    * the view near its bottom middle (clear of the bottom handle and the middle, where it
+    * is usually grabbed to move it)
+    * @returns {Object} {X, Y}
+    */
+   TipPoint() {
+      If (tip := this.CalloutTip)
+         Return { X: tip.X, Y: tip.Y }
+      C := this.sCoord
+      Return { X: C.X + C.W / 2, Y: C.Y + C.H - Min(C.H / 4, 2 * Cursor.ResizeBox) }
+   }
+   /**
+    * Resize handles, and the magnifier's tip handle (first, so it wins where it overlaps)
+    * @returns {Array}
+    */
+   FocusPoints() {
+      pts := super.FocusPoints()
+      If (this.Shape = Shapes.SHAPE_MAGNIFY) {
+         C  := this.sCoord
+         tp := this.TipPoint()
+         pts.InsertAt(1, { C: 9, Ctrl: "Tip", Cur: "SizeAll", X: tp.X - C.X, Y: tp.Y - C.Y, Round: true })
+      }
+      Return pts
+   }
+   /**
+    * A magnifier's window reaches past the view only for the callout, so a press there
+    * is on the callout (outline or lines)
+    */
+   IsOnCallout(mX, mY) {
+      If (this.Shape != Shapes.SHAPE_MAGNIFY OR NOT this.CalloutTip)
+         Return false
+      C := this.sCoord, e := this._BorderPad(C.W, C.H)   ; the border's outer half is the view's
+      Return NOT (mX >= C.X1 - e AND mX <= C.X2 + e AND mY >= C.Y1 - e AND mY <= C.Y2 + e)
+   }
+   /**
+    * Tip handle drag: the magnifier enlarges the picture at the mouse, redrawn live
+    */
+   ControlDrag(name, X, Y) {
+      If (name = "Tip" AND this.Shape = Shapes.SHAPE_MAGNIFY) {
+         this.Tip := { X: X, Y: Y }
+         If NOT this.imageBrush
+            this.createImageBrush()
+         this.RefillFace()
+      } Else
+         super.ControlDrag(name, X, Y)
+   }
+   /**
+    * End of a tip drag: dropped back inside the view, the callout goes (as for text)
+    */
+   ControlDragEnd(name) {
+      If (name = "Tip" AND this.Shape = Shapes.SHAPE_MAGNIFY) {
+         If ((tip := this.CalloutTip) AND NOT this.IsOnCallout(tip.X, tip.Y)) {
+            this.Tip := ""
+            this.RefillFace()
+         }
+      } Else
+         super.ControlDragEnd(name)
+   }
+   /**
+    * Draw a magnifier's view: the picture around (tcX, tcY) enlarged by Factor, filling the
+    * rectangle or ellipse X, Y, W, H (its border is drawn by _DrawInk). Used by
+    * _DrawMagnify.
+    * @param {Ptr} G - graphics
+    * @param {Number} X - area to fill, in G's coordinates
+    * @param {Number} Y
+    * @param {Number} W
+    * @param {Number} H
+    * @param {Number} tcX - picture point shown at the centre, in picture pixels
+    * @param {Number} tcY
+    */
+   _DrawView(G, X, Y, W, H, tcX, tcY) {
+      If NOT (brush := this.imageBrush)
+         Return
+      M       := Constrain(1, ObscureShape.MaxMagnify, this.Factor)
+      ellipse := (this.MagnifyForm = "Ellipse")
+      R       := 5 * this.DPIFactor   ; rectangle corners, as the other redact boxes
+      ; Past the picture's edges the clamped brush is clear and would show the snip
+      ; unmagnified through it: give the view a plain backing there
+      this.SnipObj.getPicPos(, , &picW, &picH)
+      hW := W / 2 / M, hH := H / 2 / M
+      If (tcX - hW < 0 OR tcY - hH < 0 OR tcX + hW > picW OR tcY + hH > picH) {
+         back := GDIp.BrushCreateSolid(0xFFF0F0F0)
+         Fill(back)
+         GDIp.DeleteBrush(back)
+      }
+      ; Picture point (tcX, tcY) to the centre of the area, enlarged M times (each call
+      ; is prepended, so the last one is applied to the picture first)
+      GDIp.ResetTextureTransform(brush)
+      GDIp.TranslateTextureBrush(brush, X + W / 2, Y + H / 2)
+      GDIp.ScaleTextureBrush(brush, M, M)
+      GDIp.TranslateTextureBrush(brush, -tcX, -tcY)
+      ; Here, not in Draw: redraws (_DrawSurface) come through _DrawView but not Draw
+      GDIp.SetInterpolationMode(G, 7)   ; high quality bicubic: best quality magnification
+      Fill(brush)
+
+      Fill(b) {
+         If (ellipse)
+            GDIp.FillEllipse(G, b, X, Y, W, H)
+         Else
+            GDIp.FillRoundedRectangle(G, b, X, Y, W, H, R)
+      }
    }
    /**
     * Redraw a obscure shape, called after changing a parameter
@@ -213,7 +531,11 @@ Class ObscureShape extends commonShape {
     * (the background near the cursor): pick them again from the area now under the shape
     */
    AfterDraw() {
-      If (this.Shape = Shapes.SHAPE_REDAC) {
+      If (this.Shape = Shapes.SHAPE_MAGNIFY) {
+         ; The draw put only the view in the window: take the outer half of the border
+         ; and the callout back in (sets sPad)
+         this.RefillFace()
+      } Else If (this.Shape = Shapes.SHAPE_REDAC) {
          ; Drawn with the color near the cursor at the start: now the most common color
          ; under the whole shape, as a move picks it
          lastColor := this.Color
@@ -272,6 +594,24 @@ Class ObscureShape extends commonShape {
       info.ShapeName := this.ShapeName
       Return info
    }
+   ; A magnifier's callout tip ("" = none), for undo, duplicate and save
+   _AddTip(info) {
+      If (this.Shape = Shapes.SHAPE_MAGNIFY)
+         info.Tip := (tip := this.CalloutTip) ? tip.Clone() : ""
+      Return info
+   }
+   ; Move and resize undo (ResizeInfo is MoveInfo) also cover the tip handle drag
+   MoveInfo() => this._AddTip(super.MoveInfo())
+   InstanceInfo() => this._AddTip(super.InstanceInfo())
+   /**
+    * Snip scaled: a magnifier's tip goes with the picture
+    * @param amount Factor to adjust
+    */
+   Scale(amount) {
+      If (tip := this.CalloutTip)
+         this.Tip := { X: tip.X * amount, Y: tip.Y * amount }
+      super.Scale(amount)
+   }
    /**
     * Move the shape and optionally refresh if H/W changed
     * @param X Optional X location
@@ -282,7 +622,14 @@ Class ObscureShape extends commonShape {
    Move(X?, Y?, W?, H?) {
       ; Super handles W/H, here we do if X/Y
       ; Reszing used the draw function, so would never get here
-      If (this.IsOverSnip()) {
+      If (this.Shape = Shapes.SHAPE_MAGNIFY) {
+         ; Always redrawn: it shows what is under its new middle, and with a callout the
+         ; window changes as the view moves away from the tip (or the picture's edge)
+         this.UpdateCoordinates(X?, Y?, W?, H?)
+         If NOT this.imageBrush
+            this.createImageBrush()
+         this.RefillFace()
+      } Else If (this.IsOverSnip()) {
          ; Since we are redrawing at new pos, just do the coordinates calc
          this.UpdateCoordinates(X?, Y?, W?, H?)
          ; REDAC is local over shape only; a Block Highlight changes its blend when the
@@ -325,6 +672,23 @@ Class ObscureShape extends commonShape {
     */
    _DrawSurface() {
       C := this.sCoord
+      If (this.Shape = Shapes.SHAPE_MAGNIFY) {
+         ; The window: the view and the outer half of its border, and with a callout also
+         ; the outline around the tip. sPad says how far it reaches past the view (GetPos,
+         ; Move and the focus box).
+         e := this._BorderPad(C.W, C.H)
+         L := Floor(C.X1) - e, T := Floor(C.Y1) - e, R := Ceil(C.X2) + e, B := Ceil(C.Y2) + e
+         If (geo := this._CalloutGeom(C.X1, C.Y1, C.W, C.H)) {
+            g := this._CalloutPad, s := geo.Src
+            L := Min(L, Floor(s.X - g)),       T := Min(T, Floor(s.Y - g))
+            R := Max(R, Ceil(s.X + s.W + g)), B := Max(B, Ceil(s.Y + s.H + g))
+         }
+         Surf := DIBSurface(R - L, B - T, this.hwnd)
+         Surf.Translate(-L, -T)   ; draw in snip window coordinates
+         this._DrawMagnify(Surf.G, C.X1, C.Y1, C.W, C.H)
+         this.sPad := { L: C.X1 - L, T: C.Y1 - T, R: R - C.X2, B: B - C.Y2 }
+         Return { Surf: Surf, X: L, Y: T }
+      }
       ; imageBrush will be 0 if not used
       If (this.imageBrush) {
          ; Brush sits over SNIP so we have to translate it to line up with the shape < 2ms
@@ -345,6 +709,11 @@ Class ObscureShape extends commonShape {
     * @param amt % of change
     */
    ChangeThickness(amt) {
+      If (this.Shape = Shapes.SHAPE_MAGNIFY) {
+         ; Wheel / Up-Down: enlarge more or less (the brush doesn't change, only its transform)
+         this.Factor := Constrain(1, ObscureShape.MaxMagnify, this.Factor * (1 + amt * 2.5))
+         Return
+      }
       this.Factor *= (1 + amt * 4.0) ; blur/pixelate
       this.Factor := max(1,this.Factor)
       this.createImageBrush()

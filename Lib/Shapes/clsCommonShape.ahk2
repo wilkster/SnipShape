@@ -57,6 +57,7 @@ _AddNewShapeOrBitmap(guiObj, Shape, GuiOptions := "", sPicSource := "", Factor :
       Shapes.SHAPE_PIXELATE,      {source: "BlurShape", cls: ObscureShape.Prototype},
       Shapes.SHAPE_REDAC,         {source: "BlurShape", cls: ObscureShape.Prototype},
       Shapes.SHAPE_HILITE,        {source: "BlurShape", cls: ObscureShape.Prototype},
+      Shapes.SHAPE_MAGNIFY,       {source: "BlurShape", cls: ObscureShape.Prototype},
 
       Shapes.SHAPE_RECT,          {source: "BodyShape", cls: BodyShape.Prototype},
       Shapes.SHAPE_RORECT,        {source: "BodyShape", cls: BodyShape.Prototype},
@@ -750,6 +751,20 @@ Class commonShape extends Gui.Pic {
       }
    }
    /**
+    * The callout tip {X, Y} in snip coordinates, or 0 if the shape has none (text callouts,
+    * magnifier). Moves, groups, paste and duplicate move it with the shape.
+    * @type {Object|Integer}
+    */
+   CalloutTip => (this.HasOwnProp("Tip") AND IsObject(this.Tip)) ? this.Tip : 0
+   /**
+    * True if a snip point is on the shape's callout (not its body): dragging there moves
+    * the body and the tip together. Shapes with callouts override.
+    * @param {Number} mX - Snip X
+    * @param {Number} mY - Snip Y
+    * @returns {Integer}
+    */
+   IsOnCallout(mX, mY) => false
+   /**
     * Called once when a control point drag ends. Override to tidy up (e.g. snap or reset).
     * @param {String} name - Ctrl name from FocusPoints()
     */
@@ -1094,7 +1109,8 @@ Class commonShape extends Gui.Pic {
    Static StyleProps := ["Factor", "shapeThickness", "shapeOpacity", "outlineOpacity",
       "fillOpacity", "outlineThickFactor", "textOpacity", "TCOpacity", "FTOpacity",
       "FTOLOpacity", "FillOutline", "OLOpacity", "OLBlur", "OLFillThickness", "Roundness",
-      "ArrowStart", "ConnectStart", "ConnectEnd", "FTPadding", "FTOLFactor", "BDColor"]
+      "ArrowStart", "ConnectStart", "ConnectEnd", "FTPadding", "FTOLFactor", "BDColor",
+      "MagnifyForm"]
    /**
     * Style info for undo/redo (SHAPE_STYLE): the style props this shape has, and its
     * padding (a thicker line was drawn with more)

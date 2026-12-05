@@ -36,6 +36,8 @@ mark up the snip.
     - [Two Step capture - Hotkey to initiate snipping, then click-drag to select, similar to the built-in snipper](#two-step-capture---hotkey-to-initiate-snipping-then-click-drag-to-select-similar-to-the-built-in-snipper)
     - [🖱️ While dragging the mouse to create a snip](#️-while-dragging-the-mouse-to-create-a-snip)
     - [🪟 Snip a window or control by pointing at it](#-snip-a-window-or-control-by-pointing-at-it)
+    - [🔁 Snip the last area again](#-snip-the-last-area-again)
+    - [⏳ Delayed capture](#-delayed-capture)
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
     - [⌨️ Hotkeys on Snip Surface](#️-hotkeys-on-snip-surface)
       - [💾 Copying and saving](#-copying-and-saving)
@@ -50,6 +52,7 @@ mark up the snip.
     - [🎛️ Shape bar](#️-shape-bar)
       - [Defaults for new shapes, or just the selected shapes](#defaults-for-new-shapes-or-just-the-selected-shapes)
       - [Using the bar](#using-the-bar)
+      - [Copying and pasting shapes](#copying-and-pasting-shapes)
   - [🎨 Drawing on snips](#-drawing-on-snips)
     - [Snip Hotkeys to create shapes](#snip-hotkeys-to-create-shapes)
   - [➡️ Arrow shapes](#️-arrow-shapes)
@@ -465,6 +468,7 @@ Some defaults are shared by several kinds of shape:
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Blur amount, Block Size    | Blur, Gaussian Blur and Smudge; Pixelate. One scale (1 to 60, in picture pixels) for all three, so the same value obscures about as much with each, on any monitor scale |
 | Roundness                  | Rectangles only                                                                      |
+| Shape, Magnify             | Magnify only: rectangle or ellipse, and how much it enlarges. Its Border Width and Border Opacity are its Thickness and Opacity, so a group with lines or boxes shares them |
 | Border Width, Padding Factor | Fill Text and Left/Right Arrow Text, each a % of the font size, so they grow with the text: the border width (0 to 50%), and the space from the text to the border's inner edge (0 to 100%; none for Fill Text without a border). Changing one doesn't change the other: a wider border grows outward. Fill Text borders fit the letters themselves (capital height to baseline, wider for accents and descenders), not the line's empty spacing |
 | Font, size, style, alignment | Text, Fill Text and Arrow Text. Outline Text and Tags have their own               |
 | Text opacity               | All text except tags                                                                 |
@@ -493,8 +497,8 @@ Some defaults are shared by several kinds of shape:
   - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
     picture back to its own size and level (no turn), or a text shape back to its original font size. Undo puts it back.
   - **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
-    step down (the same as Alt-Click). Undo puts it back where it was. For a selected Redact, Pixelate, Blur or
-    Gaussian Blur box these two are buttons on the bar instead, and it has no ⋯ menu.
+    step down (the same as Alt-Click). Undo puts it back where it was. For a selected Redact, Pixelate, Blur,
+    Gaussian Blur or Magnify box these two are buttons on the bar instead, and it has no ⋯ menu.
   - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
   - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
     transparent. Undo puts it back.
@@ -588,11 +592,29 @@ corner exactly where the mouse stopped.
 | --- | ------------------------------------------------------------------ |
 | H   | Free-Hand Highlighter starting in yellow, shift to stay on an axis |
 | Y   | Yellow highlighter block                                           |
+| Z   | Magnify the picture under it, shift for a square or circle         |
 
 A highlighter looks at the background right under it, not the whole snip. On a light
 background it colors the area like a marker and dark text stays dark. On a dark background it
 tints the background and light text stays light. So one snip can have both, for example a dark
 code panel inside a light page. Moving a highlighter onto a different background switches it.
+
+**Magnify** draws a rectangle or ellipse that shows the picture under its centre enlarged.
+Move it and it shows what is under its new centre. On the shape bar: **Shape** (Rectangle or
+Ellipse), **Magnify** (1x to 10x, default 2x; Alt-drawn: twice that), and the border's
+**Color**, **Border Width** (0 = no border) and **Border Opacity**. The mouse wheel over a
+selected magnifier, or Up/Down while drawing it, enlarges more or less. It magnifies the
+picture only, not the shapes drawn on it. Past the picture's edge it shows light gray.
+
+To keep the detail visible, make it a **callout**: drag the round handle near the bottom of
+a selected magnifier out to the spot to enlarge. The magnifier then shows that spot, an
+outline marks the area it shows, and two lines join the outline to the magnifier. Move the
+magnifier anywhere and it keeps showing the same spot; drag the outline or a line to move
+both together; drag the handle back inside the magnifier to remove the callout. The outline
+and lines use the border's color and opacity.
+
+<img src="Snips/MagnifyExample.png" alt="Magnify Example" width="400">
+
 
 ## 🔒 Redaction and obscuring
 
@@ -647,8 +669,8 @@ have one, since it already points.
 | ---------- | ---------------------------------------------------------------------------------------- |
 | 1-9        | With a drawing tool selected: the color of that kind of shape. In select mode: the color of all kinds. While drawing, moving or resizing a shape: that shape's color. With a group selected: recolors the group only. |
 
-Arrows, shapes (lines and boxes), free hand pens, text, tags and highlighters each have their own color for new shapes,
-which is remembered.
+Arrows, shapes (lines and boxes), free hand pens, text, tags, magnifier borders and highlighters each have their own
+color for new shapes, which is remembered.
 
 - The **shape bar** color and the number keys set the color of the kind of shape you are drawing.
 - The number keys in select mode set the color of all kinds at once, except the highlighters. So does right-clicking

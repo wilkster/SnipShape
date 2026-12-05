@@ -2304,6 +2304,15 @@ Class GDIp {
     */
    Static WidenPath(pPath, pPen, hMatrix := 0, Flatness := 0.5) =>
       DllCall("gdiplus\GdipWidenPath", "Ptr", pPath, "Ptr", pPen, "Ptr", hMatrix, "float", Flatness)
+   /**
+    * Append the figures of one path to another
+    * @param pPath Handle to the GraphicsPath that receives the figures
+    * @param pAdd Handle to the GraphicsPath to copy them from (unchanged)
+    * @param connect true: join its first figure to the last figure of pPath
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathPath(pPath, pAdd, connect := false) =>
+      DllCall("gdiplus\GdipAddPathPath", "Ptr", pPath, "Ptr", pAdd, "Int", connect)
    ; Transforms and flattens [segmentates] a pPath object, and then converts the path's data points
    ; so that they represent only the outline of the given path.
    ;
@@ -3595,6 +3604,19 @@ Class GDIp {
          Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
       return res
 
+   }
+   /**
+    * Scale the transform of a texture brush
+    * @param tBrush Handle to the texture brush
+    * @param sx X scale factor
+    * @param sy Y scale factor
+    * @param order Matrix order: 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static ScaleTextureBrush(tBrush, sx, sy, order := 0) {
+      If (res := DllCall("gdiplus\GdipScaleTextureTransform", "Ptr", tBrush, "float", sx, "float", sy, "Uint", order, "Int"))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
    }
    /**
     * Reset the transform of a texture brush to the identity matrix

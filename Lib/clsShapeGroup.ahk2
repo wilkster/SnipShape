@@ -134,8 +134,8 @@ Class ShapeGroup {
          }
          C := ShapeObj.shapeCoord
          inside := this._InRect(C.X, C.Y, C.X + C.W, C.Y + C.H, rc)
-         If (inside AND ShapeObj.Source = "Text" AND ShapeObj.HasProp("Tip") AND IsObject(ShapeObj.Tip))
-            inside := this._InRect(ShapeObj.Tip.X, ShapeObj.Tip.Y, ShapeObj.Tip.X, ShapeObj.Tip.Y, rc)
+         If (inside AND (tip := ShapeObj.CalloutTip))
+            inside := this._InRect(tip.X, tip.Y, tip.X, tip.Y, rc)
          If (inside)
             sel.Push(ShapeObj)
       }
@@ -393,8 +393,8 @@ Class ShapeGroup {
          If (dX = 0 AND dY = 0)
             Continue
          ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-         If (ShapeObj.Source = "Text" AND ShapeObj.HasProp("Tip") AND IsObject(ShapeObj.Tip))
-            ShapeObj.Tip := { X: ShapeObj.Tip.X + dX, Y: ShapeObj.Tip.Y + dY }
+         If (tip := ShapeObj.CalloutTip)
+            ShapeObj.Tip := { X: tip.X + dX, Y: tip.Y + dY }
          ShapeObj.Move(r.X + dX, r.Y + dY)
       }
       this._resizePosted := false
@@ -524,12 +524,12 @@ Class ShapeGroup {
    ;----------------------------------------------------------------------
    ; Helpers
    ;----------------------------------------------------------------------
-   ; Start positions for a move (text callout tips move with their text)
+   ; Start positions for a move (callout tips of text and magnifiers move with their shape)
    Static _Starts() {
       starts := []
       For ShapeObj in this.List {
          ShapeObj.GetPos(&X, &Y)
-         tip := (ShapeObj.Source = "Text" AND ShapeObj.HasProp("Tip") AND IsObject(ShapeObj.Tip)) ? ShapeObj.Tip.Clone() : 0
+         tip := (tip := ShapeObj.CalloutTip) ? tip.Clone() : 0
          starts.Push({ X: X, Y: Y, Tip: tip })
       }
       Return starts
