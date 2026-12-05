@@ -78,6 +78,7 @@ Class Snips {
       this.TrayMenu.AddEntry("Snip Selection (Win-S)", this.startSnip.bind(this), "SnipShape.ico")  ; Creates a new menu item.
       this.TrayMenu.AddEntry("Clipboard Selection (Win-Z)", this.StartClipboard.bind(this), "Clipboard.ico") ; Creates a new menu item.
       this.TrayMenu.AddEntry("Snip Window or Control", WindowPick.Start.Bind(WindowPick), "screenshot.ico")
+      this.TrayMenu.AddEntry("Snip Last Area", this.SnipLastArea.Bind(this), "SnipShape.ico")
       ; OCR Submenu
       this.OCRMenu  := Menu()
       this.TrayMenu.AddEntry("OCR to Clipboard", this.OCRMenu, "OCR.Ico")
@@ -159,6 +160,60 @@ Class Snips {
     */
    Static StartOCR(OCRMode, *) {
       Snips.SelectScreenRegion(1, 'LButton', Settings.OCRBorderColor, false, OCRMode)
+   }
+   /**
+    * The last screen capture, for Snip Last Area: {Area, Clipboard, CreateSnip, hWnd}, or 0.
+    * Only the coordinates are kept, never pixels.
+    */
+   Static LastArea := 0
+   /**
+    * Remember a capture so Snip Last Area can repeat it
+    * @param {Object} Area - Area object with X, Y, W, H, X2, Y2 that was captured
+    * @param {Integer} Clipboard - The capture was put on the clipboard
+    * @param {Integer} CreateSnip - The capture made a snip (0 = clipboard only)
+    * @param {Integer} [hWnd=0] - A whole window that was snipped: repeated at its current place
+    */
+   Static SetLastArea(Area, Clipboard, CreateSnip, hWnd := 0) {
+      this.LastArea := {Area: Area, Clipboard: Clipboard, CreateSnip: CreateSnip, hWnd: hWnd}
+   }
+   /**
+    * Capture the last area or window again, the same way (a snip, or clipboard only).
+    * A whole window is snipped where it is now (brought to the top first, its own corners);
+    * if it was closed, the area it was in last is snipped.
+    * SnipShape's own windows (snips, shapes, bars) stay on screen but are kept out of
+    * the capture, so a snip still lying over the area is not in the new picture.
+    * @returns {GuiSnip|Integer} The new snip, or 0
+    */
+   Static SnipLastArea(*) {
+      If (NOT this.LastArea) {
+         qTrayTip("Nothing has been snipped yet", 2)
+         Return 0
+      }
+      last := this.LastArea
+      If (last.hWnd AND WinExist(last.hWnd)) {
+         If (WinGetMinMax(last.hWnd) = -1) {
+            qTrayTip("The last snipped window is minimized", 2)
+            Return 0
+         }
+         If (WinExist("A") != last.hWnd)
+            WindowPick.Raise(last.hWnd)
+         last.Area := getWindowArea(last.hWnd)
+         Radius    := BitMap.WindowCornerRadius(last.hWnd)
+      }
+      If (NOT AreaOnMonitor(last.Area)) {
+         qTrayTip("The last area is no longer on a monitor", 2)
+         Return 0
+      }
+      excluded := ExcludeOwnWindowsFromCapture()
+      Try {
+         ; Let DWM compose a frame without them before the capture
+         Loop 2
+            GDI.vSync()
+         SnipObj := this.SnipArea(last.Area, last.Clipboard, this.autoSaveToFile, last.CreateSnip, false, Radius?)
+      } Finally {
+         ExcludeOwnWindowsFromCapture(excluded)
+      }
+      Return SnipObj
    }
 
    /**
@@ -623,6 +678,8 @@ Class Snips {
          If (W > 15 and H > 15) {
             Switch this.SnipMode {
                Case 0, 1:
+                  ; Snip Last Area repeats this capture the same way (snip or clip only)
+                  this.SetLastArea(Area, cpMode, this.SnipMode)
                   Snips.SnipArea(Area, cpMode, this.autoSaveToFile, this.SnipMode)
                Case 11,12,13,14,15:
                   ; OCR Text                  

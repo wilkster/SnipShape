@@ -175,6 +175,7 @@ SnipActiveWindow(how:=1,*) {
 
    if(hWnd) {
       Area := getWindowArea(hWnd)
+      Snips.SetLastArea(Area, Snips.UpdateClipboard, true, hWnd)   ; Snip Last Area
       ; The window's own corners, in place of the default (Rounded Corner)
       If (SnipObj := Snips.SnipArea(Area, Snips.UpdateClipboard, Snips.autoSaveToFile, true, false, BitMap.WindowCornerRadius(hWnd))) {
          qTrayTip("Captured Active Window")
@@ -195,6 +196,7 @@ Hotkey(IniReadValue("HotKey", "SnipOverWindow", "<^!PrintScreen"), SnipActiveWin
  */
 SnipActiveMonitor(*) {
    Area := activeMonArea()
+   Snips.SetLastArea(Area, false, true)   ; Snip Last Area
    If (SnipObj := Snips.SnipArea(Area, false, Snips.autoSaveToFile, true)) {
       qTrayTip("Captured Active Monitor")
    } Else {
@@ -311,6 +313,9 @@ hotkeyWindowPick(*) {
 ; No default key
 if ((pickKey := IniReadValue("HotKey", "SnipWindowPick", "")))
    Hotkey(pickKey, hotkeyWindowPick)
+; Capture the last dragged area again; no default key
+if ((lastKey := IniReadValue("HotKey", "SnipLastArea", "")))
+   Hotkey(lastKey, (*) => isRepeat(300) || Snips.SnipLastArea())
 
 
 ;======================================================================

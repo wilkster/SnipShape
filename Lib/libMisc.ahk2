@@ -686,6 +686,39 @@ MonDPIunderWindow(hWnd) {
  * @returns {Integer} DPI value for the window
  */
 WinDPI(hWnd)       => DllCall("User32\GetDpiForWindow", "Ptr", hWnd)
+/**
+ * Whether a screen area overlaps any monitor
+ * @param {Object} Area - Area object with X, Y, W, H (screen coordinates)
+ * @returns {Integer} The monitor handle with the most of the area, or 0 if none
+ */
+AreaOnMonitor(Area) {
+   rc := Buffer(16)
+   NumPut("Int", Area.X, "Int", Area.Y, "Int", Area.X + Area.W, "Int", Area.Y + Area.H, rc)
+   Return DllCall("User32\MonitorFromRect", "Ptr", rc, "UInt", 0, "Ptr") ; MONITOR_DEFAULTTONULL
+}
+/**
+ * Keep this process's visible windows out of screen captures (BitBlt of the screen,
+ * other snipping tools, screen sharing) while they stay on screen, then put them back.
+ * Windows already excluded (e.g. the selection overlay) are left alone.
+ * WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004 or later.
+ * @param {Array} [restore] - The list a previous call returned: include those windows again
+ * @returns {Array} The windows that were excluded (pass it back to restore them)
+ */
+ExcludeOwnWindowsFromCapture(restore?) {
+   Static WDA_NONE := 0, WDA_EXCLUDEFROMCAPTURE := 0x11
+   If (IsSet(restore)) {
+      For hWnd in restore
+         DllCall("User32\SetWindowDisplayAffinity", "Ptr", hWnd, "UInt", WDA_NONE, "Int")
+      Return []
+   }
+   excluded := []
+   For hWnd in WinGetList("ahk_pid " ProcessExist()) {
+      DllCall("User32\GetWindowDisplayAffinity", "Ptr", hWnd, "UInt*", &aff := 0, "Int")
+      If (aff = WDA_NONE AND DllCall("User32\SetWindowDisplayAffinity", "Ptr", hWnd, "UInt", WDA_EXCLUDEFROMCAPTURE, "Int"))
+         excluded.Push(hWnd)
+   }
+   Return excluded
+}
 /*
 DPI_AWARENESS_CONTEXT_UNAWARE              (-1)
 DPI_AWARENESS_CONTEXT_SYSTEM_AWARE         (-2)

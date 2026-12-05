@@ -185,6 +185,20 @@ Choose `Snip Window or Control` from the tray menu (or set the `SnipWindowPick` 
 - Controls are found when they are their own windows (most classic Windows programs). In browsers and
   Electron/WPF apps the whole window is one target.
 
+### 🔁 Snip the last area again
+
+Choose `Snip Last Area` from the tray menu (or set the `SnipLastArea` hotkey) to repeat your last capture without
+selecting anything. It is captured the same way as before: a snip (Win-S) or the clipboard only (Win-Z).
+
+- After a dragged selection or Snip Active Monitor, the same area is captured again.
+- After a window snip (Alt-PrtScn, Ctrl-Alt-PrtScn, or a whole window from Snip Window or Control), that window is
+  snipped again where it is now, at its current size, and brought to the top first. If the window has been closed,
+  the area it was in is captured. A minimized window is not restored; you get a message instead.
+- Useful for before/after pictures, retaking a capture that caught a tooltip or the cursor, or a series of steps
+  that should all be the same size and position.
+- Snips (and their shapes and toolbars) lying over the area stay on screen but are left out of the new picture.
+- Only the coordinates are remembered, and only until SnipShape exits.
+
 ### Other snipping actions that don't use the mouse
 
 | **Global HotKey** | **Action**                                                                                                                                                                                       |
@@ -933,6 +947,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 
 - Initiate snip or clipboard selection
 - Snip Window or Control: outline what is under the cursor, click to snip it
+- Snip Last Area: repeat the last area or window capture (see [Snip the last area again](#-snip-the-last-area-again))
 - OCR selection to clipboard (Words, Lines or Table)
 - Freeze Screen Before Selection (toggle)
 - Dim Screen When Selecting - similar to the built-in snipping tool (toggle)
@@ -1000,6 +1015,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 | `ClipArea2Step=<#Z`              | Start the clipboard capture of an area of the screen using the two step method                      |
 | `OCRArea2Step1=<#O`              | Start an OCR of an area of the screen using the two step method                                     |
 | `SnipWindowPick=`                | Start Snip Window or Control (no default key)                                                       |
+| `SnipLastArea=`                  | Repeat the last area or window capture (no default key)                                             |
 | `SnipArea1Step1=^#Lbutton`       | Start a snip of the screen using the one step method (keep hotkey down while dragging)              |
 | `ClipArea1Step1=!#Lbutton`       | Start a clipboard capture of the screen using the one step method (keep hotkey down while dragging) |
 
