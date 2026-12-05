@@ -967,16 +967,40 @@ Class commonShape extends Gui.Pic {
     * so it aligns correctly with the snip content area.
     * @param color   - RGB highlight color to apply
     * @param opacity - Highlight opacity (0–255, default 0xFF)
+    * @param bgColor - Background color that picks the light or dark blend (HighlightBGColor)
     * @returns       - GDI+ texture brush, or 0 on failure
     */
-   getHighlightedSnipBrush(color, opacity := 0xFF) {
+   getHighlightedSnipBrush(color, opacity, bgColor) {
       If (pBitInput := GDIp.CreateARGBBitmapFromHBITMAP(this.GUI.handle)) {
-         CC     := BitMap.GetBackgroundColor(pBitInput)
-         tBrush := this.HighlightBrush(pBitInput, Color, opacity, CC)
+         tBrush := this.HighlightBrush(pBitInput, Color, opacity, bgColor)
          GDIp.TranslateTextureBrush(tBrush, Settings.BorderWidth, Settings.BorderWidth)
          Return tBrush
       } else
          Return 0
+   }
+   /**
+    * Background color under a highlighter, which picks its light or dark blend
+    * (HighlightBrush): the most common color under the shape (as Redact), or near the
+    * cursor before the shape has a size (the start of a draw).
+    * @returns {Integer} RGB color
+    */
+   HighlightBGColor() {
+      C := this.sCoord
+      If (C.W > 0 AND C.H > 0 AND this.IsOverSnip() AND (CC := this.ShapeBackgroundColor()) >= 0)
+         Return CC
+      Return this.GetCursorBGColor(this.SnipObj, 16)
+   }
+   /**
+    * Brush cache key part for a highlighter's blend: "-D" over a dark background, else "-L"
+    * @param {Integer} bgColor - RGB color from HighlightBGColor
+    * @returns {String}
+    */
+   HighlightBGTag(bgColor) => Luminosity(bgColor) < 128 ? "-D" : "-L"
+   /**
+    * Called once a newly drawn or resized shape is on the snip (Shapes.Draw), before
+    * CleanUp. Override to redo what depended on the area under the shape.
+    */
+   AfterDraw() {
    }
    /**
     * Sample the background color of the snip at the current cursor position.

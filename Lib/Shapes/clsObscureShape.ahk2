@@ -25,6 +25,7 @@ Class ObscureShape extends commonShape {
       this.BlurDivisor       := Shapes.BlurDivisor
       this.imageBrush        := 0
       this.redactBrush       := 0
+      this.hlTag             := ""   ; Block Highlight blend in use: "-D" dark or "-L" light background
       this.Color             :=0xFFFFFF
       Switch this.Shape {
          Case Shapes.SHAPE_GAUS_BLUR, Shapes.SHAPE_BLUR:
@@ -76,8 +77,9 @@ Class ObscureShape extends commonShape {
     * with the snip image.
     * imageBrush is managed by reference count indexed by brushKey
     * Reuse the brush if possible to reduce memory
+    * @param {Integer} [bgColor] - Block Highlight: background under the shape, if already known
     */
-   createImageBrush() {
+   createImageBrush(bgColor?) {
       ; Snip := this.SnipObj
       If (this.imageBrush) {
          this.SnipObj.ReleaseBrush(this.imageBrush)
@@ -131,11 +133,14 @@ Class ObscureShape extends commonShape {
             }
 
          Case Shapes.SHAPE_HILITE: ; , Shapes.SHAPE_HILITER: ; Time 33ms
-            param := this.Color . "-" this.shapeOpacity
+            ; The blend (light or dark) follows the background under the shape, not the snip's
+            bgColor ??= this.HighlightBGColor()
+            this.hlTag := this.HighlightBGTag(bgColor)
+            param := this.Color . "-" this.shapeOpacity . this.hlTag
             brushKey := param . scaleTag
             If (this.imageBrush := this.SnipObj.GetBrush(this.Shape, brushKey)) {
                ; debug("Reusing a " this.shapeName " brush")
-            } Else If (this.imageBrush := this.getHighlightedSnipBrush(this.Color, this.shapeOpacity)) {
+            } Else If (this.imageBrush := this.getHighlightedSnipBrush(this.Color, this.shapeOpacity, bgColor)) {
                this.SnipObj.AddBrush(this.imageBrush, this.Shape, brushKey)
             } Else {
                warning("Failed to retrieve the Snip highlight for " this.ShapeName)
@@ -203,6 +208,35 @@ Class ObscureShape extends commonShape {
       this.createImageBrush()
       this.RefillFace()
    }
+   /**
+    * Redact's color and a Block Highlight's brush were picked at the start of the draw
+    * (the background near the cursor): pick them again from the area now under the shape
+    */
+   AfterDraw() {
+      If (this.Shape = Shapes.SHAPE_REDAC) {
+         ; Drawn with the color near the cursor at the start: now the most common color
+         ; under the whole shape, as a move picks it
+         lastColor := this.Color
+         this.createImageBrush()
+         If (this.Color != lastColor)
+            this.RefillFace()
+      } Else If (this._UpdateBlend())
+         this.RefillFace()
+   }
+   /**
+    * Block Highlight: new brush if the background under the shape now wants the other
+    * blend (light/dark). Doesn't draw.
+    * @returns {Boolean} true if the brush changed
+    */
+   _UpdateBlend() {
+      If (this.Shape != Shapes.SHAPE_HILITE)
+         Return false
+      bgColor := this.HighlightBGColor()
+      If (this.HighlightBGTag(bgColor) = this.hlTag)
+         Return false
+      this.createImageBrush(bgColor)
+      Return true
+   }
 
    /**
     * The types the shape bar's Type list switches between, in menu order. Their amount
@@ -251,9 +285,12 @@ Class ObscureShape extends commonShape {
       If (this.IsOverSnip()) {
          ; Since we are redrawing at new pos, just do the coordinates calc
          this.UpdateCoordinates(X?, Y?, W?, H?)
-         ; REDAC is local over shape only
+         ; REDAC is local over shape only; a Block Highlight changes its blend when the
+         ; background under it turns from light to dark or back
          if (this.Shape = Shapes.SHAPE_REDAC OR NOT this.imageBrush)
             this.createImageBrush()
+         Else
+            this._UpdateBlend()
          this.RefillFace()
       } Else {
          ; Would be off the snip here, so just move the rectangle

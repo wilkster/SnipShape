@@ -562,13 +562,18 @@ corner exactly where the mouse stopped.
 | H   | Free-Hand Highlighter starting in yellow, shift to stay on an axis |
 | Y   | Yellow highlighter block                                           |
 
+A highlighter looks at the background right under it, not the whole snip. On a light
+background it colors the area like a marker and dark text stays dark. On a dark background it
+tints the background and light text stays light. So one snip can have both, for example a dark
+code panel inside a light page. Moving a highlighter onto a different background switches it.
+
 ## 🔒 Redaction and obscuring
 
 | Key | Action                                                                |
 | --- | --------------------------------------------------------------------- |
 | W   | Free-Hand White Out Pen in background color, shift to stay on an axis |
 | S   | Free-Hand Smudge Pen to blur underneath, shift to stay on an axis     |
-| X   | Block/Redact rectangle with color under the cursor                    |
+| X   | Block/Redact rectangle in the main color under it                     |
 | I   | Pixelate Rectangle, good for text obscuring                           |
 | B   | Blur Rectangle, good for photo obscuring                              |
 | G   | Gaussian Blur Rectangle, good for text obscuring                      |

@@ -35,6 +35,7 @@ Class FreeHandShape extends commonShape {
       this.imageBrush            := 0
       this.lastColor             := -1
       this.lastFactor            := -1
+      this.hlTag                 := ""   ; Highlighter blend in use: "-D" dark or "-L" light background
       this.pOutline              := 0
       this.useLines              := 0
       ; Shape dependent defaults
@@ -143,8 +144,9 @@ Class FreeHandShape extends commonShape {
     * ImageBrush aligned with picture by contains the specified texture
     * imageBrush is managed by reference count indexed by brushKey
     * Reuse the brush if possible to reduce memory
+    * @param {Integer} [bgColor] - Highlighter: background under the shape, if already known
     */
-   createImageBrush() {
+   createImageBrush(bgColor?) {
       If (this.imageBrush) {
          this.SnipObj.ReleaseBrush(this.imageBrush)
          this.imageBrush := 0
@@ -153,11 +155,14 @@ Class FreeHandShape extends commonShape {
       scaleTag := "-" . W . "-" . H ; Bitmap size is part of brush tag
       Switch this.Shape {
          Case Shapes.SHAPE_HILITER:
-            param := (this.Color . "-" this.shapeOpacity)
+            ; The blend (light or dark) follows the background under the stroke, not the snip's
+            bgColor ??= this.HighlightBGColor()
+            this.hlTag := this.HighlightBGTag(bgColor)
+            param := (this.Color . "-" this.shapeOpacity . this.hlTag)
             brushKey := param . scaleTag
             If (this.imageBrush := this.SnipObj.GetBrush(this.Shape, brushKey)) {
                ; debug("Reusing a " this.shapeName " brush " hex(this.imageBrush) " " param)
-            } Else If (this.imageBrush := this.getHighlightedSnipBrush(this.Color, this.shapeOpacity)) {
+            } Else If (this.imageBrush := this.getHighlightedSnipBrush(this.Color, this.shapeOpacity, bgColor)) {
                ; debug("Adding a " this.shapeName " brush " hex(this.imageBrush) " " param)
                this.SnipObj.AddBrush(this.imageBrush, this.Shape, brushKey)
             } Else {
@@ -247,6 +252,28 @@ Class FreeHandShape extends commonShape {
       this.RefillFace()
    }
    /**
+    * A highlighter's brush was picked at the start of the stroke (the background near
+    * the cursor): pick it again from the area now under the stroke if that differs
+    */
+   AfterDraw() {
+      If (this._UpdateBlend())
+         this.RefillFace()
+   }
+   /**
+    * Highlighter: new brush if the background under the stroke now wants the other
+    * blend (light/dark). Doesn't draw.
+    * @returns {Boolean} true if the brush changed
+    */
+   _UpdateBlend() {
+      If (this.Shape != Shapes.SHAPE_HILITER)
+         Return false
+      bgColor := this.HighlightBGColor()
+      If (this.HighlightBGTag(bgColor) = this.hlTag)
+         Return false
+      this.createImageBrush(bgColor)
+      Return true
+   }
+   /**
     * Move the shape and refresh if it is a highlighter/whiteout/smudge pen
     * @param {Number} [wX] - Optional X control location
     * @param {Number} [wY] - Optional Y control location
@@ -269,6 +296,7 @@ Class FreeHandShape extends commonShape {
             ; Have to recompute/shift texture
             ; This call only refreshes the new position
             this.UpdateCoordinates(wX?, wY?, wW?, wH?)
+            this._UpdateBlend()
             this.RefillFace()
          Default:
             ; Resize/redraw points if width or height set
