@@ -199,6 +199,19 @@ selecting anything. It is captured the same way as before: a snip (Win-S) or the
 - Snips (and their shapes and toolbars) lying over the area stay on screen but are left out of the new picture.
 - Only the coordinates are remembered, and only until SnipShape exits.
 
+### ⏳ Delayed capture
+
+Choose `Delayed Capture` from the tray menu, then a snip or a clipboard capture in 3, 5 or 10 seconds (or set the
+`SnipDelayed` hotkey; its delay is `[Snips] Capture Delay`, 5 seconds by default). Use it for menus, hover tooltips
+and Windows flyouts (Start, Quick Settings) that close when a key is pressed or another window takes focus.
+
+- A countdown appears in the bottom-right corner of the monitor the mouse is on. It never takes focus, clicks pass
+  through it, and it is never in the picture.
+- When it reaches zero the screen is frozen (whatever the Freeze Screen setting), so whatever is open is kept,
+  then you drag the area as usual.
+- Choosing it again, or pressing the hotkey again, cancels the countdown. Starting a selection by hand
+  (e.g. Win-S) also cancels it.
+
 ### Other snipping actions that don't use the mouse
 
 | **Global HotKey** | **Action**                                                                                                                                                                                       |
@@ -948,6 +961,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Initiate snip or clipboard selection
 - Snip Window or Control: outline what is under the cursor, click to snip it
 - Snip Last Area: repeat the last area or window capture (see [Snip the last area again](#-snip-the-last-area-again))
+- Delayed Capture: a snip or clipboard capture after 3, 5 or 10 seconds (see [Delayed capture](#-delayed-capture))
 - OCR selection to clipboard (Words, Lines or Table)
 - Freeze Screen Before Selection (toggle)
 - Dim Screen When Selecting - similar to the built-in snipping tool (toggle)
@@ -1016,6 +1030,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 | `OCRArea2Step1=<#O`              | Start an OCR of an area of the screen using the two step method                                     |
 | `SnipWindowPick=`                | Start Snip Window or Control (no default key)                                                       |
 | `SnipLastArea=`                  | Repeat the last area or window capture (no default key)                                             |
+| `SnipDelayed=`                   | Start a delayed capture (snip) after `[Snips] Capture Delay=5` seconds (no default key)             |
 | `SnipArea1Step1=^#Lbutton`       | Start a snip of the screen using the one step method (keep hotkey down while dragging)              |
 | `ClipArea1Step1=!#Lbutton`       | Start a clipboard capture of the screen using the one step method (keep hotkey down while dragging) |
 

@@ -79,6 +79,14 @@ Class Snips {
       this.TrayMenu.AddEntry("Clipboard Selection (Win-Z)", this.StartClipboard.bind(this), "Clipboard.ico") ; Creates a new menu item.
       this.TrayMenu.AddEntry("Snip Window or Control", WindowPick.Start.Bind(WindowPick), "screenshot.ico")
       this.TrayMenu.AddEntry("Snip Last Area", this.SnipLastArea.Bind(this), "SnipShape.ico")
+      ; Delayed capture: count down, then freeze the screen and select
+      this.DelayMenu := Menu()
+      this.TrayMenu.AddEntry("Delayed Capture", this.DelayMenu, "screenshot.ico")
+      For secs in [3, 5, 10]
+         this.DelayMenu.AddEntry("Snip in " secs " Seconds", this.StartDelayed.Bind(this, secs, 1), "SnipShape.ico")
+      this.DelayMenu.Add()
+      For secs in [3, 5, 10]
+         this.DelayMenu.AddEntry("Clipboard in " secs " Seconds", this.StartDelayed.Bind(this, secs, 0), "Clipboard.ico")
       ; OCR Submenu
       this.OCRMenu  := Menu()
       this.TrayMenu.AddEntry("OCR to Clipboard", this.OCRMenu, "OCR.Ico")
@@ -214,6 +222,95 @@ Class Snips {
          ExcludeOwnWindowsFromCapture(excluded)
       }
       Return SnipObj
+   }
+   /**
+    * Delayed capture: the countdown running (a DelayBadge), or 0. Holds no pixels.
+    */
+   Static Delayed := 0
+   /**
+    * Start a screen selection after a countdown, so a menu or tooltip can be opened first.
+    * When the countdown ends the screen is always frozen (whatever the Freeze Screen setting),
+    * before the selection overlay appears, so whatever is open then is in the picture.
+    * Calling it again during a countdown cancels it.
+    * @param {Integer} Seconds - Length of the countdown
+    * @param {Integer} [SnipMode=1] - 1 = make a snip, 0 = clipboard only
+    */
+   Static StartDelayed(Seconds, SnipMode := 1, *) {
+      If (this.Delayed) {
+         this.CancelDelayed()
+         Return
+      }
+      If (IsWindowVisible(this.guiSSR.hWnd))   ; a selection or window pick is already up
+         Return
+      this.Delayed       := this.DelayBadge(Seconds, SnipMode)
+      this.Delayed.Timer := this.DelayTick.Bind(this)
+      SetTimer(this.Delayed.Timer, 1000)
+   }
+   /**
+    * Stop a delayed capture's countdown, if one is running
+    */
+   Static CancelDelayed() {
+      If (badge := this.Delayed) {
+         SetTimer(badge.Timer, 0)
+         this.Delayed := 0
+         badge.Destroy()
+      }
+   }
+   /**
+    * Once a second during a delayed capture: count down, then freeze the screen and select
+    */
+   Static DelayTick() {
+      If (NOT (badge := this.Delayed))
+         Return
+      If (--badge.Left > 0) {
+         badge.Show()
+         Return
+      }
+      this.CancelDelayed()
+      If (IsWindowVisible(this.guiSSR.hWnd))   ; a selection or window pick was started meanwhile
+         Return
+      If (badge.SnipMode)
+         this.SelectScreenRegion(1, 'LButton', Settings.SnipBorderColor, this.UpdateClipboard, 1, true, this.dimScreen)
+      Else
+         this.SelectScreenRegion(1, 'LButton', Settings.ClipBorderColor, true, 0, true, this.dimScreen)
+   }
+   /**
+    * The countdown shown during a delayed capture: a small badge in the bottom-right corner
+    * of the monitor under the mouse. It never takes focus (that would close the menu being
+    * set up), clicks pass through it, and it is kept out of screen captures.
+    */
+   Class DelayBadge {
+      /**
+       * @param {Integer} Seconds - Length of the countdown
+       * @param {Integer} SnipMode - 1 = snip, 0 = clipboard only (shown in the label)
+       */
+      __New(Seconds, SnipMode) {
+         Static WDA_EXCLUDEFROMCAPTURE := 0x11
+         this.Left     := Seconds
+         this.SnipMode := SnipMode
+         ; WS_EX_TRANSPARENT + WS_EX_LAYERED: click-through; WS_EX_NOACTIVATE: never focused
+         this.Gui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x20 +E0x80000 +E0x08000000 -DPIScale", "SnipShapeCountdown")
+         DllCall("User32\SetWindowDisplayAffinity", "Ptr", this.Gui.hWnd, "UInt", WDA_EXCLUDEFROMCAPTURE, "Int")
+         this.Gui.BackColor := "202020"
+         this.Gui.MarginX   := 14
+         this.Gui.MarginY   := 8
+         this.Gui.SetFont("s14 bold cWhite", "Segoe UI")
+         ; Sized for two digits
+         this.Text := this.Gui.AddText("Center", (SnipMode ? "Snip" : "Clip") " in 88")
+         this.Show()
+         WinSetTransparent(230, this.Gui)   ; a layered window shows once it has an alpha
+      }
+      /**
+       * Show the seconds left, in the corner of the monitor the mouse is on now
+       */
+      Show() {
+         this.Text.Value := (this.SnipMode ? "Snip" : "Clip") " in " this.Left
+         this.Gui.Show("NA AutoSize Hide")
+         this.Gui.GetPos(, , &W, &H)
+         M := activeMonArea()
+         this.Gui.Show("NA X" (M.X2 - W - 24) " Y" (M.Y2 - H - 24))
+      }
+      Destroy() => this.Gui.Destroy()
    }
 
    /**
@@ -497,6 +594,9 @@ Class Snips {
       ; A window pick in progress gives way to the drag selection
       If (mode & 0x1 AND WindowPick.Active)
          WindowPick.Cancel()
+      ; Starting a selection by hand ends a delayed capture's countdown
+      If (mode & 0x1)
+         this.CancelDelayed()
       ; Critical(-1) ; Specifying -1 turns on Critical but disables message checks.
       ;----------------------------------------------------------------------
       ; If we are in step one and user wants to cancel by repeating step 1
@@ -550,7 +650,7 @@ Class Snips {
          ; Regardless, when we click to select we will change the focus to the selection GUI
          ; If we change focus, then we lose any active menu pulldowns
          ; Also, without focus the space key will be processed by the underlying window
-         this.guiSSR.Show("X0 Y0 W0 H0") ; NA  10ms
+         this.guiSSR.Show("X0 Y0 W0 H0 NA") ; NA  10ms
          selSurf.UpdateLayer(winX, winY) ; 10 ms , triggers do not disturb bell icon in system tray
          ; Screen is shown now, cursor should be changed as well
       }
