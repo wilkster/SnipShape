@@ -592,7 +592,7 @@ corner exactly where the mouse stopped.
 | --- | ------------------------------------------------------------------ |
 | H   | Free-Hand Highlighter starting in yellow, shift to stay on an axis |
 | Y   | Yellow highlighter block                                           |
-| Z   | Magnify the picture under it, shift for a square or circle         |
+| Z   | Magnify the picture under it, shift for a square or circle, draws from center out |
 
 A highlighter looks at the background right under it, not the whole snip. On a light
 background it colors the area like a marker and dark text stays dark. On a dark background it
@@ -600,7 +600,7 @@ tints the background and light text stays light. So one snip can have both, for 
 code panel inside a light page. Moving a highlighter onto a different background switches it.
 
 **Magnify** draws a rectangle or ellipse that shows the picture under its centre enlarged.
-Move it and it shows what is under its new centre. On the shape bar: **Shape** (Rectangle or
+It is drawn from the centre out: start the drag on the spot to enlarge. Move it and it shows what is under its new centre. On the shape bar: **Shape** (Rectangle or
 Ellipse), **Magnify** (1x to 10x, default 2x; Alt-drawn: twice that), and the border's
 **Color**, **Border Width** (0 = no border) and **Border Opacity**. The mouse wheel over a
 selected magnifier, or Up/Down while drawing it, enlarges more or less. It magnifies the
