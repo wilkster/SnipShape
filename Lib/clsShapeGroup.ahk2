@@ -402,6 +402,43 @@ Class ShapeGroup {
    }
 
    /**
+    * Drop shadow on the selected pictures, one undo step: on for all of them if any is
+    * without one, else off for all (BMShape.ToggleShadow)
+    */
+   Static ToggleShadow() {
+      this._ToggleShadow()
+      ShapeBar.Redraw()   ; the button's pressed look
+   }
+   /**
+    * True when every selected picture has a drop shadow (the shape bar's Shadow button
+    * shows pressed)
+    */
+   Static AllShadowed() {
+      n := 0
+      For ShapeObj in this.List
+         If (ShapeObj is BMShape) {
+            If NOT ShapeObj.Shadow
+               Return 0
+            n++
+         }
+      Return n ? 1 : 0
+   }
+   Static _ToggleShadow() {
+      If NOT this.Active
+         Return
+      On := false
+      For ShapeObj in this.List
+         If (ShapeObj is BMShape AND NOT ShapeObj.Shadow)
+            On := true
+      tag := UnDo.NewTag("GroupShadow")
+      For ShapeObj in this.List
+         If (ShapeObj is BMShape)
+            ShapeObj.ToggleShadow(tag, On)
+      this._resizePosted := false
+      this._Changed()
+   }
+
+   /**
     * Color every shape that has a color (not pictures or blur/pixelate), one undo step
     * @param {Integer} color - RGB
     */

@@ -499,6 +499,11 @@ Some defaults are shared by several kinds of shape:
 - **Edit** (for a selected text shape): edit the text, the same as double-clicking it.
 - **Rotate and flip** (for a selected picture shape): rotate +90 / -90, flip left/right / top/bottom. Each can be
   undone. Drag the picture's rotate handle to turn it to any angle.
+- **Shadow** (for selected picture shapes): turns a soft drop shadow under the picture on or off. It uses the
+  export edge's shadow settings (blur, opacity, offset). The picture stays where it is; the shape grows by the
+  shadow, which moves, resizes, turns and exports with it. Turning it off gives back the plain picture. With several
+  shapes selected, it turns the shadow on for all the pictures if any has none, else off for all. One undo step.
+  The button shows pressed (outlined in the accent color) while the picture, or every selected picture, has a shadow.
 - **⋯ (More)** (for one selected shape): a menu of the less used actions; its tooltip lists them. Only the ones that
   apply are there:
   - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a

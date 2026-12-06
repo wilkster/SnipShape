@@ -321,6 +321,7 @@ Class ShapeBar extends DrawnBar {
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "rotateLeft.ico", Tip: "Rotate -90", Action: this._RotateFlip.Bind(this, shp, -90, 0) })
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipHorz.ico", Tip: "Flip left/right", Action: this._RotateFlip.Bind(this, shp, 0, 2) })
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipVert.ico", Tip: "Flip top/bottom", Action: this._RotateFlip.Bind(this, shp, 0, 1) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off", On: (*) => shp.Shadow ? 1 : 0, Action: this._Shadow.Bind(this, shp) })
          }
          more := this._MoreActions(shp)
          If (this._IsRedactBox(shp) OR shp.Source = "File" OR shp.Source = "Clip" OR this._IsPen(shp)) {
@@ -336,6 +337,11 @@ Class ShapeBar extends DrawnBar {
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape (Ctrl-C)", Action: (*) => ShapeGroup.CopyShapes(shp.Gui, [shp]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shape (Del)", Action: (*) => ShapeSelect.Delete() })
       } Else If (content.Group) {
+         For ShapeObj in ShapeGroup.List
+            If (ShapeObj is BMShape) {
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off for the selected pictures", On: (*) => ShapeGroup.AllShadowed(), Action: (*) => ShapeGroup.ToggleShadow() })
+               Break
+            }
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shapes (Ctrl-C)", Action: (*) => ShapeGroup.CopyToClipboard(true) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shapes (Del)", Action: (*) => ShapeGroup.Delete() })
       }
@@ -1100,6 +1106,8 @@ Class ShapeBar extends DrawnBar {
       For item in this.Items {
          If (item.Def)
             sig .= this._Get(item.Def, &mixed) "|" mixed ";"
+         Else If (item.Kind = "Button" AND item.HasOwnProp("On"))
+            sig .= item.On() ";"   ; a toggle button's state (pressed look)
          Else If (item.Kind = "Color")
             For clr in this._ColorsShown()
                sig .= clr ","
@@ -1128,6 +1136,7 @@ Class ShapeBar extends DrawnBar {
       bBack   := brushes.Add(C.Back),  bHover := brushes.Add(C.Hover)
       bTitle  := brushes.Add(C.Title), bValue := brushes.Add(C.Value)
       bTrack  := brushes.Add(C.Track), bAccent := brushes.Add(C.Accent)
+      pOn     := GDIp.CreatePen(C.Accent, 1)   ; outline of a toggle button that is on
       family  := GDIpText.FontFamilyCreate("Segoe UI")
       fTitle  := GDIpText.FontCreate(family, this._Px(11), 0, 2)   ; pixels
       fValue  := GDIpText.FontCreate(family, this._Px(11), 1, 2)
@@ -1146,8 +1155,11 @@ Class ShapeBar extends DrawnBar {
       GDIpText.SetStringFormatAlign(fmtC, 1)
       For idx, item in this.Items {
          ins := this._Px(5)
-         If (idx = this._hover AND item.Kind != "Icon")
+         isOn := (item.Kind = "Button" AND item.HasOwnProp("On") AND item.On())
+         If (isOn OR (idx = this._hover AND item.Kind != "Icon"))
             GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, this._Px(4))
+         If (isOn)   ; a toggle that is on: pressed look, the hover fill and an accent outline
+            GDIp.DrawRoundedRectangle(G, pOn, item.X, item.Y, item.W - 1, item.H - 1, this._Px(4))
          Switch item.Kind {
             Case "Icon":
                If (this.Shape != 0)   ; one type (pictures are negative)
@@ -1212,6 +1224,7 @@ Class ShapeBar extends DrawnBar {
       GDIpText.DeleteStringFormat(fmtL), GDIpText.DeleteStringFormat(fmtR), GDIpText.DeleteStringFormat(fmtC)
       GDIpText.DeleteFont(fTitle), GDIpText.DeleteFont(fValue), GDIpText.DeleteFont(fList)
       GDIpText.DeleteFontFamily(family)
+      GDIp.DeletePen(pOn)
       Return Surf
    }
    /**
@@ -1324,6 +1337,16 @@ Class ShapeBar extends DrawnBar {
          ShapeSelect.Select(CloneObj)
          focusBorder.ShowSelected(true)
       }
+   }
+   /**
+    * Turn a selected picture's drop shadow on or off (BMShape.ToggleShadow posts its own
+    * BITMAP_CHANGE undo)
+    */
+   Static _Shadow(shp, *) {
+      shp.ToggleShadow()
+      shp.Gui.Dirty++
+      focusBorder.ShowSelected(true)   ; the border fits the new size
+      this.Redraw()                    ; the button's pressed look
    }
    /**
     * Make a selected picture's background color transparent (BMShape.TransparentBackground

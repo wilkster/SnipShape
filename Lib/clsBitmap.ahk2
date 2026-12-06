@@ -358,9 +358,10 @@ Class BitMap {
       blur   := Max(0, Round(blur))
       offset := Max(0, Round(offset))
       opacity := Min(Max(Round(opacity), 0), 255)
-      m  := Ceil(blur * 1.5)   ; margin the blur fades out in
-      L  := m, T := Max(m - offset, 0)
-      cW := W + 2 * m, cH := T + H + offset + m
+      p  := this.ShadowPads(blur, offset)
+      m  := p.L                ; margin the blur fades out in
+      L  := p.L, T := p.T
+      cW := W + p.L + p.R, cH := H + p.T + p.B
       hdc := GDI.CreateCompatibleDC(0)
       ; Shadow layer: the picture drawn black with its alpha scaled, then blurred
       pShadow := GDIp.CreateBitmap(cW, cH, 0xE200B)   ; transparent
@@ -394,6 +395,19 @@ Class BitMap {
       If NOT keepBitmap
          GDI.DeleteObject(hBitmap)
       Return hOut
+   }
+
+   /**
+    * How much AddShadow adds on each side of a picture
+    * @param {Number} blur - as AddShadow
+    * @param {Number} offset - as AddShadow
+    * @returns {Object} {L, T, R, B} in pixels
+    */
+   Static ShadowPads(blur, offset) {
+      blur   := Max(0, Round(blur))
+      offset := Max(0, Round(offset))
+      m := Ceil(blur * 1.5)
+      Return { L: m, T: Max(m - offset, 0), R: m, B: offset + m }
    }
 
    /**
