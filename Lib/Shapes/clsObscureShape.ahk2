@@ -249,7 +249,7 @@ Class ObscureShape extends commonShape {
    ; an outline marks the area it shows there (the view's size / Factor, same form), and
    ; two lines join that outline to the view (a zoom cone). The tip stays put when the
    ; view moves; dragging the outline or a line moves both. The window then reaches out
-   ; to the tip, so sPad is set by _DrawSurface (it is 0 with no callout).
+   ; to the tip, so sPad is set by _DrawSurface (_ViewPad with no callout).
    ;----------------------------------------------------------------------
    /**
     * Draw a magnifier at X, Y, W, H (snip window coordinates in G's world), in layers:
@@ -258,6 +258,12 @@ Class ObscureShape extends commonShape {
     */
    _DrawMagnify(G, X, Y, W, H) {
       BW := Settings.BorderWidth   ; the picture is inset by the snip border
+      ; Near-clear frame centred on the view's box, as the ellipse shape's pGrab, so the
+      ; corner handles (outside an ellipse or round corner) can be hovered and grabbed
+      ; (own pen: pGrab is only made by Startup, not for duplicated or loaded shapes)
+      frame := GDIp.CreatePen(0x01000000, this._FrameGrab)
+      GDIp.DrawRectangle(G, frame, X, Y, W, H)
+      GDIp.DeletePen(frame)
       If (geo := this._CalloutGeom(X, Y, W, H)) {
          this._DrawGrab(G, geo)
          this._DrawView(G, X, Y, W, H, geo.Tip.X - BW, geo.Tip.Y - BW)
@@ -327,6 +333,10 @@ Class ObscureShape extends commonShape {
    }
    ; How far the border reaches outside the view (window padding), whole pixels
    _BorderPad(W, H) => (pw := this._BorderWidth(W, H)) ? Ceil(pw / 2) + 1 : 0
+   ; The near-clear grab frame on the view's box (the width of commonShape's pGrab)
+   _FrameGrab => 15 * this.DPIFactor
+   ; How far the view's drawing (border and grab frame) reaches outside it, whole pixels
+   _ViewPad(W, H) => Max(this._BorderPad(W, H), Ceil(this._FrameGrab / 2) + 1)
    ; Callout pens: the visible width (from the border width, never thinner than a pixel)
    ; and the near-clear band that lets the outline and lines be grabbed
    _CalloutWidth => Max(this.DPIFactor, this.shapeThickness / 2)
@@ -448,7 +458,7 @@ Class ObscureShape extends commonShape {
    IsOnCallout(mX, mY) {
       If (this.Shape != Shapes.SHAPE_MAGNIFY OR NOT this.CalloutTip)
          Return false
-      C := this.sCoord, e := this._BorderPad(C.W, C.H)   ; the border's outer half is the view's
+      C := this.sCoord, e := this._ViewPad(C.W, C.H)   ; the border's and grab frame's outer half are the view's
       Return NOT (mX >= C.X1 - e AND mX <= C.X2 + e AND mY >= C.Y1 - e AND mY <= C.Y2 + e)
    }
    /**
@@ -673,10 +683,10 @@ Class ObscureShape extends commonShape {
    _DrawSurface() {
       C := this.sCoord
       If (this.Shape = Shapes.SHAPE_MAGNIFY) {
-         ; The window: the view and the outer half of its border, and with a callout also
-         ; the outline around the tip. sPad says how far it reaches past the view (GetPos,
-         ; Move and the focus box).
-         e := this._BorderPad(C.W, C.H)
+         ; The window: the view and the outer half of its border and grab frame, and with a
+         ; callout also the outline around the tip. sPad says how far it reaches past the
+         ; view (GetPos, Move and the focus box).
+         e := this._ViewPad(C.W, C.H)
          L := Floor(C.X1) - e, T := Floor(C.Y1) - e, R := Ceil(C.X2) + e, B := Ceil(C.Y2) + e
          If (geo := this._CalloutGeom(C.X1, C.Y1, C.W, C.H)) {
             g := this._CalloutPad, s := geo.Src
