@@ -697,6 +697,24 @@ AreaOnMonitor(Area) {
    Return DllCall("User32\MonitorFromRect", "Ptr", rc, "UInt", 0, "Ptr") ; MONITOR_DEFAULTTONULL
 }
 /**
+ * Move a screen area onto the monitor nearest to it, so all of it shows (for example
+ * an area saved on a computer with more or differently placed monitors).
+ * An area larger than that monitor is put at its top-left corner.
+ * @param {Object} Area - Area object with X, Y, W, H (screen coordinates); not changed
+ * @param {Integer} [workArea=1] - If true, keep the area off the taskbar
+ * @returns {Object} A new area object with X, Y, X2, Y2, W, H
+ */
+ClampAreaToMonitor(Area, workArea := 1) {
+   rc := Buffer(16)
+   NumPut("Int", Area.X, "Int", Area.Y, "Int", Area.X + Area.W, "Int", Area.Y + Area.H, rc)
+   hMon := DllCall("User32\MonitorFromRect", "Ptr", rc, "UInt", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
+   DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
+   mon := workArea ? mnInfo.rcWork : mnInfo.rcMonitor
+   X := Max(mon.x1, Min(Area.X, mon.x2 - Area.W))
+   Y := Max(mon.y1, Min(Area.Y, mon.y2 - Area.H))
+   Return { X: X, Y: Y, W: Area.W, H: Area.H, X2: X + Area.W, Y2: Y + Area.H }
+}
+/**
  * Keep this process's visible windows out of screen captures (BitBlt of the screen,
  * other snipping tools, screen sharing) while they stay on screen, then put them back.
  * Windows already excluded (e.g. the selection overlay) are left alone.

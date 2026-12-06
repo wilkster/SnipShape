@@ -1151,7 +1151,8 @@ Class Snips {
    /**
     * Create a new snip window from an existing HBITMAP, centered on the active monitor
     * @param {Integer} hBitmap - GDI HBITMAP handle to display in the new snip
-    * @param {Object} [useArea] - Optional area object override; if omitted, the snip is centered on the active monitor
+    * @param {Object} [useArea] - Optional area object override (moved onto the nearest monitor if off screen);
+    *                             if omitted, the snip is centered on the active monitor
     */
    Static CreateSnipFromHBitmap(hBitmap, useArea?) {
       if (hBitmap) {
@@ -1162,7 +1163,8 @@ Class Snips {
          X := MonInfo.X + MonInfo.W/2 - W/2
          Y := MonInfo.Y + MonInfo.H/2 - H/2
          ; Setup the new Snip information
-         Area := useArea ?? { X: X+50, Y: Y+50, W: W, H: H, X2: X + W, Y2: Y + H }
+         ; A saved area may be off screen here (saved with other monitors): bring it onto the nearest one
+         Area := IsSet(useArea) ? ClampAreaToMonitor(useArea) : { X: X+50, Y: Y+50, W: W, H: H, X2: X + W, Y2: Y + H }
          /** @type {GuiSnip} SnipObj */
          SnipObj := GuiSnip(Area)   ;-' FormatTime(,"HH:mm:ss"
          SnipObj.AddSnipPic(hBitmap)

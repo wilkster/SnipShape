@@ -296,6 +296,8 @@ taking a screen capture, so:
   opaque, as they appear on screen. The snip window's colored border is never part of the image.
 - Transparent rounded corners (e.g. from a Windows 11 window capture) stay transparent.
 - Saved snips remember their transparency and restore it when reopened for editing.
+- A saved snip reopens where it was saved. If that place is off screen (for example, saved on a computer with more
+  monitors), it opens on the nearest monitor instead.
 - **Export Edge**: copied, saved, dragged and uploaded images can get an edge added around them. The snip on screen
   stays as it is.
 
