@@ -323,10 +323,10 @@ Class ShapeBar extends DrawnBar {
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipVert.ico", Tip: "Flip top/bottom", Action: this._RotateFlip.Bind(this, shp, 0, 1) })
          }
          more := this._MoreActions(shp)
-         If (this._IsRedactBox(shp) OR shp.Source = "File" OR shp.Source = "Clip") {
+         If (this._IsRedactBox(shp) OR shp.Source = "File" OR shp.Source = "Clip" OR this._IsPen(shp)) {
             ; Redact boxes are often pushed under other shapes, and z-order is all their
-            ; ... menu would hold; pictures have room for reset, z-order and transparent
-            ; background: their items are buttons instead
+            ; ... menu would hold; pictures and pens have room for reset, z-order (and
+            ; transparent background): their items are buttons instead
             For a in more
                cells.Push({ Kind: "Button", Def: 0, W: bW, File: a.Icon, Tip: a.Text, Action: a.Action })
          } Else If (more.Length) {
@@ -350,15 +350,44 @@ Class ShapeBar extends DrawnBar {
       }
       ; If it takes more than one row anyway, text starts the second one with its opacities
       split := (total - gap + pad > maxW)
-      ; Six sliders or more (rectangles): two rows, half the sliders on each
+      ; ...or earlier when the second row would be shorter (plain text: Text Opacity and
+      ; the buttons): cells at the end of the first row move down while that evens the
+      ; rows out and the second still fits. brk: index of the cell that starts row two.
+      brk := 0
+      If (split) {
+         For i, cell in cells {
+            If (cell.Def AND cell.Def.Param = "TextOpacity") {
+               brk := i
+               Break
+            }
+         }
+      }
+      If (brk) {
+         head := 0, tail := 0
+         For i, cell in cells {
+            If (i < brk)
+               head += cell.W + gap
+            Else
+               tail += cell.W + gap
+         }
+         While (brk > 2) {
+            w := cells[brk - 1].W + gap
+            If (left + tail + w - gap + pad > maxW OR Max(head - w, tail + w) >= Max(head, tail))
+               Break
+            head -= w, tail += w, brk--
+         }
+      }
+      ; Six sliders or more (rounded rectangles), or four or more when it takes two rows
+      ; anyway (rectangles, ellipses): half the sliders on each row, so the buttons
+      ; don't end up alone on the second one
       nSliders := 0
       For cell in cells
          nSliders += (cell.Kind = "Slider")
-      breakAt := (nSliders >= 6) ? Ceil(nSliders / 2) + 1 : 0, nSlider := 0
-      For cell in cells {
+      breakAt := (nSliders >= 6 OR (split AND nSliders >= 4)) ? Ceil(nSliders / 2) + 1 : 0, nSlider := 0
+      For i, cell in cells {
          need := (cell.Kind = "Button" AND NOT inBtns) ? btnW - gap : cell.W
          inBtns := (cell.Kind = "Button")
-         opac := (split AND Y = pad AND cell.Def AND cell.Def.Param = "TextOpacity")
+         opac := (i = brk AND Y = pad)
          half := (cell.Kind = "Slider" AND ++nSlider = breakAt AND Y = pad)
          If (X > left AND (opac OR half OR X + need + pad > maxW))
             X := left, Y += rowH + gap
@@ -648,18 +677,25 @@ Class ShapeBar extends DrawnBar {
       Return list
    }
    /**
-    * Redact, Pixelate, Blur, Gaussian Blur and Magnifier boxes: their ... menu actions
+    * Redact, Pixelate, Blur, Gaussian Blur, Magnifier and block highlight boxes: their ... menu actions
     * (z-order) go on the bar as buttons
     * @param {commonShape} shp
     * @returns {Boolean}
     */
    Static _IsRedactBox(shp) {
       Switch shp.Shape {
-         Case Shapes.SHAPE_REDAC, Shapes.SHAPE_PIXELATE, Shapes.SHAPE_BLUR, Shapes.SHAPE_GAUS_BLUR, Shapes.SHAPE_MAGNIFY:
+         Case Shapes.SHAPE_REDAC, Shapes.SHAPE_PIXELATE, Shapes.SHAPE_BLUR, Shapes.SHAPE_GAUS_BLUR, Shapes.SHAPE_MAGNIFY, Shapes.SHAPE_HILITE:
             Return true
       }
       Return false
    }
+   /**
+    * Pens, highlighters, whiteout and smudge (free-hand strokes other than the arc arrow):
+    * a short bar, so their ... menu actions go on it as buttons
+    * @param {commonShape} shp
+    * @returns {Boolean}
+    */
+   Static _IsPen(shp) => (shp.Source = "FreeHand" AND shp.Shape != Shapes.SHAPE_ARCARROW)
    ; Tooltip of the ... button: what is in its menu
    Static _MoreTip(list) {
       s := ""
