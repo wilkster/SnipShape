@@ -259,17 +259,20 @@ Class Shapes {
    }
    /**
     * @description OnEvent DoubleClick callback for an existing shape control: a plain
-    *   double-click on a text shape edits its text. Anything else is handled as the
-    *   second click of a pair would have been (once a DoubleClick handler is registered
-    *   the control raises it instead of Click).
+    *   double-click on a text shape edits its text, on a bent line/arrow makes it
+    *   straight. Anything else is handled as the second click of a pair would have been
+    *   (once a DoubleClick handler is registered the control raises it instead of Click).
     * @param {String} Key - Mouse button identifier (e.g. "lButton").
     * @param {commonShape} ShapeObj - The shape control object that was double-clicked.
     */
    Static ShapeDoubleClickHandler(Key, ShapeObj, *) {
-      If (ShapeObj.Source = "Text" AND NOT ShapeObj.Gui.DrawMode
-          AND NOT (GetKeyState("Ctrl", "P") OR GetKeyState("Alt", "P") OR GetKeyState("Shift", "P"))) {
-         ShapeObj.EditDispText()
-         Return
+      If NOT (ShapeObj.Gui.DrawMode OR GetKeyState("Ctrl", "P") OR GetKeyState("Alt", "P") OR GetKeyState("Shift", "P")) {
+         If (ShapeObj.Source = "Text") {
+            ShapeObj.EditDispText()
+            Return
+         }
+         If (ShapeObj.HasMethod("Straighten") AND ShapeObj.Straighten())
+            Return
       }
       this.ShapeClickHandler(Key, ShapeObj)
    }

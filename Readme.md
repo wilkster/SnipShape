@@ -793,7 +793,7 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 
 | Shape                                   | Control point                    | Dragging it                                                                                     |
 | --------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Line, Arrow, Tapered Arrow             | Middle of the line               | Bends the line into a smooth curve through that point. Drag it back near the straight line to straighten it again. Arrowheads follow the curve. |
+| Line, Arrow, Tapered Arrow             | Middle of the line               | Bends the line into a smooth curve through that point. Drag it back near the straight line, or double-click the line, to straighten it again. Arrowheads follow the curve. |
 | Bracket                                 | Tip of the center triangle       | Along the bracket moves the triangle; away from or towards the bracket makes it deeper or shallower. |
 | Connector                               | Middle of the center segment     | Slides the middle segment left/right (or up/down), between the two ends.                        |
 | Text shapes                             | Callout tip                      | See [💬 Callouts](#-callouts).                                                                       |
@@ -857,7 +857,7 @@ The hotkeys while hovering over a shape, or with one selected:
 | -------------------- | ---------------------------------------- |
 | Ctrl-Click<br>Ctrl-D | Duplicate the shape.                     |
 | Shift-Click          | Add the shape to the group selection, or take it out if it is already in. |
-| Double-Click         | Edit a text shape.                       |
+| Double-Click         | Edit a text shape; straighten a bent line or arrow. |
 | Alt-Click            | Push the shape down one level.           |
 | Del                  | Remove the shape.                        |
 | Arrow keys           | Move the shape (snaps to the grid). While dragging a resize handle, Up/Down change the thickness instead. |
