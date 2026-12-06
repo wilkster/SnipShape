@@ -9,7 +9,9 @@
 Class Settings {
    Static Path                   := A_AppData . "\SnipShape"
    Static File                   := Settings.Path . "\SnipShape.ini"
-   Static CursorPath             := IniReadValue("User Snips", "CursorPath", GetFullPathName('.\Cursors\'))
+   ; Program pictures: assets\icons (.ico), assets\cursors (.cur), assets\buttons (.png). Asset() picks the folder.
+   Static AssetPath              := RTrim(IniReadValue("User Snips", "AssetPath", GetFullPathName('.\assets\')), "\") "\"
+   Static CursorPath             := Settings.AssetPath . "cursors\"
    Static SavePath_Image         := IniReadValue("User Snips", "SnipPath", GetFullPathName(A_MyDocuments . "\..\Pictures\Screenshots\"))
    Static SavePath_Image_Ext     := 'PNG' ; BMP|DIB|RLE|JPG|JPEG|JPE|JFIF|GIF|TIF|TIFF|PNG
    Static SavePath_Icons         := IniReadValue("User Snips", "IconPath", GetFullPathName('.\Stickies\'))
@@ -42,8 +44,16 @@ Class Settings {
          DirCreate(Settings.SavePath_Image)
       If !FileExist(Settings.SavePath_Icons)
          DirCreate(Settings.SavePath_Icons)
-      ; Menu.AddEntry (libMisc) finds icon names in the cursor folder
-      Menu.Prototype.IconDir := Settings.CursorPath
+      ; Menu.AddEntry (libMisc) finds bare icon names in the asset folders
+      Menu.Prototype.DefineProp("IconFile", { Call: (m, name) => Settings.Asset(name) })
+   }
+   /**
+    * Full path of a program picture by its extension: .cur/.ani in assets\cursors, .png in
+    * assets\buttons, anything else (.ico) in assets\icons
+    * @param {String} file - bare file name, e.g. "Close.ico", "Pen.cur", "Pin.png"
+    */
+   Static Asset(file) {
+      Return this.AssetPath . (file ~= "i)\.(cur|ani)$" ? "cursors\" : file ~= "i)\.png$" ? "buttons\" : "icons\") . file
    }
    Static BorderWidth {
       get => round(this.rawBorderWidth * activeMonDPIFactor(1))
@@ -140,7 +150,8 @@ SaveSettings() {
    IniWriteIfBlank(SETTINGS.rawCornerRadius, "User Snips", "Rounded Corner")
    IniWriteIfBlank(SETTINGS.SavePath_Icons, "User Snips", "IconPath")
    IniWriteIfBlank(SETTINGS.SavePath_Image, "User Snips", "SnipPath")
-   IniWriteIfBlank(SETTINGS.CursorPath, "User Snips", "CursorPath")
+   IniWriteIfBlank(SETTINGS.AssetPath, "User Snips", "AssetPath")
+   Try IniDelete(SETTINGS.File, "User Snips", "CursorPath")   ; before 2.0: the Cursors folder
    IniWriteIfBlank(SETTINGS.Scale_Freehand, "User Shapes", "ScaleFreehand")
    IniWriteIfBlank(SETTINGS.DIBPad, "User Shapes", "Padding")
    IniWriteIfBlank(Snips.vertSync, "User Snips", "Vertical Sync on Select")

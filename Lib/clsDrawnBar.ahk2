@@ -218,13 +218,13 @@ Class DrawnBar {
       GDIp.DeletePen(pen)
    }
    /**
-    * Icon from a file in the cursor folder at a size, loaded once (ReleaseIcons frees them)
+    * Icon from a file in the asset folders (Settings.Asset) at a size, loaded once (ReleaseIcons frees them)
     * @returns {Ptr} HICON, 0 if it can't be loaded
     */
    Static _Icon(file, size) {
       key := file "|" size
       If NOT this._icons.Has(key)
-         this._icons[key] := LoadPicture(SETTINGS.CursorPath . file, "Icon1 w" size " h" size, &imgType)
+         this._icons[key] := LoadPicture(Settings.Asset(file), "Icon1 w" size " h" size, &imgType)
       Return this._icons[key]
    }
    /**
@@ -248,15 +248,17 @@ Class DrawnBar {
       fade := ""
    }
    /**
-    * Draw a picture from the cursor folder at a size. A .png of the same name is used when
+    * Draw a program picture at a size. A .png of the same name in assets\buttons is used when
     * there is one (GDI+: alpha kept, scales down cleanly from 128 px), else the file itself
-    * (an icon, _DrawIcon). So a bar button gets a sharper picture by adding Name.png next to
-    * Name.ico; menus keep the .ico (Menu.SetIcon shows a png's transparent pixels black).
-    * @param {String} file - name in the cursor folder (Close.ico, rotateLeft.png...)
+    * (an icon or cursor, _DrawIcon). So a bar button gets a sharper picture by adding
+    * buttons\Name.png for icons\Name.ico; menus keep the .ico (Menu.SetIcon shows a png's
+    * transparent pixels black). A png must not share a name with an icon or cursor it isn't
+    * a twin of (so the category pictures are "<cat> Menu.png").
+    * @param {String} file - bare name (Close.ico, Pen.cur, rotateLeft.png...), see Settings.Asset
     * @param {Integer} [alpha=255] - less than 255 fades it (disabled look)
     */
    Static _DrawPicture(Surf, file, X, Y, size, alpha := 255) {
-      If (pB := this._Image(SETTINGS.CursorPath . RegExReplace(file, "i)\.\w+$", ".png"))) {
+      If (pB := this._Image(Settings.Asset(RegExReplace(file, "i)\.\w+$", ".png")))) {
          If (alpha >= 255) {
             GDIp.DrawImageRect(Surf.G, pB, X, Y, size, size)
             Return

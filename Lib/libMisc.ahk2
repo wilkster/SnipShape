@@ -16,15 +16,15 @@
 ; Top-level code: runs as the script loads, before any class whose static __New builds a
 ; menu (libMisc is the first file loaded), so every menu can use it.
 Menu.Prototype.DefineProp("AddEntry", { Call: MenuAddEntry })
-; Folder for icon names without a path (Settings sets it to the cursor folder)
-Menu.Prototype.DefineProp("IconDir", { Value: "" })
+; Full path of an icon name without a path (Settings replaces it to look in its asset folders)
+Menu.Prototype.DefineProp("IconFile", { Call: (m, name) => name })
 /**
  * Menu.AddEntry(Title, Callback, Icon?, IconNumber?): add an item and its icon in one call
  *   e.g. myMenu.AddEntry("Copy Snip (Ctrl-C)", handler, "Clipboard.ico")
  * @param {Menu} this - the menu (called as a method)
  * @param {String} Title - item text
  * @param {Func|Menu} Callback - function called when the item is picked, or a submenu
- * @param {String} [Icon] - icon file: a name in Menu.Prototype.IconDir (the cursor folder),
+ * @param {String} [Icon] - icon file: a bare name (found by Menu.Prototype.IconFile),
  *   a full path, or "HICON:*<handle>"/"HBITMAP:*<handle>". Menus need .ico/.cur/.exe (a png's
  *   transparent pixels show black). A file that can't be loaded throws, as SetIcon does.
  * @param {Integer} [IconNumber] - icon number in a multi-icon file (SetIcon's IconNumber)
@@ -33,9 +33,9 @@ Menu.Prototype.DefineProp("IconDir", { Value: "" })
 MenuAddEntry(this, Title, Callback, Icon := "", IconNumber?) {
    this.Add(Title, Callback)
    If (Icon != "") {
-      ; A bare name is in the icon folder; a path (C:\..., \\server\..., .\...) or a handle is used as is
+      ; A bare name is looked up (IconFile); a path (C:\..., \\server\..., .\...) or a handle is used as is
       If NOT RegExMatch(Icon, "i)^([a-z]:|\\\\|\.{1,2}\\|HICON:|HBITMAP:)")
-         Icon := this.IconDir . Icon
+         Icon := this.IconFile(Icon)
       this.SetIcon(Title, Icon, IconNumber?)
    }
    Return this

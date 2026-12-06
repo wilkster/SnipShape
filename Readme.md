@@ -116,7 +116,7 @@ Additional contributors are referenced in the source code.
 
 Download [SnipShapeUnZip.zip](https://github.com/wilkster/SnipShape/releases/latest/download/SnipShapeUnZip.zip)
 from the latest release, extract it to a local folder, and run `SnipShape.exe`. The zip holds the compiled program
-with its `Cursors` and `Stickies` folders. Earlier versions are on the
+with its `assets` and `Stickies` folders. Earlier versions are on the
 [Releases](https://github.com/wilkster/SnipShape/releases) page.
 
 ### From the source
@@ -1013,10 +1013,12 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Most of the options are set via the Tray Menu and Toolbar; however, some options can only be changed by editing the file. A restart is required after changing these. You can edit the SnipShape.ini file directly from the tray icon menu `Edit Settings File`.
   - `[User Shape Color]`, the colors of the color popup, 1 through 34 (35 and 36 are the eyedropper and the color
     wheel; values saved for them are not used). Named colors or hex RGB (e.g. 0xCE1126) are allowed.
-  - `[User Snips]`, location of the cursor files, saved snip files and the picture shapes (stickies).
+  - `[User Snips]`, location of the program's pictures, saved snip files and the picture shapes (stickies).
     - `SnipPath` - default is user\Pictures\Screenshots folder
     - `IconPath` - default is Stickies subfolder of installation, these are small images that can be placed on a snip with the toolbar's [Picture Shapes](#-picture-shapes-stickies) button.
-    - `CursorPath` - default is the Cursors subfolder of the installation, these are used as icons & cursors throughout the program.
+    - `AssetPath` - default is the assets subfolder of the installation. It holds the program's own pictures:
+      `icons` (.ico, menus and buttons), `cursors` (.cur) and `buttons` (.png, sharper toolbar pictures).
+      It replaces `CursorPath` (the old Cursors folder), which is removed from the file.
     - `Border Width` is used to adjust width of snip borders. Fractional sizes are allowed. Default is 2.0.
     - `Rounded Corner` - corner radius of new snips, in pixels at 100% scaling (it grows with the monitor's scaling).
       Default is 0 (square). Window snips (Alt-PrtScn, Ctrl-Alt-PrtScn) use the window's own corners instead.
