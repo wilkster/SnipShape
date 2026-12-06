@@ -10,9 +10,12 @@
  *   - pick a picture as in the color popup: keep the button down from the toolbar, sweep
  *     onto a picture and let go; or click the button, then click a picture. Released
  *     anywhere else, the bar stays open.
- *   - then the bar closes and the cursor becomes that picture; the next click on a snip
- *     places it there (centred on the click). Esc or choosing a drawing tool cancels.
+ *   - then the bar closes and the cursor becomes that picture; each click on a snip
+ *     places one there (centred on the click), as tags do. Space, Esc or choosing a
+ *     drawing tool stops.
  *   - Esc, the picture button again, or a click on the snip closes the bar.
+ *   - Right-click on the button: the size pictures are placed at (PlaceScale, 100% to 25%
+ *     of the picture's longest side; the picture itself stays full size).
  * It never takes the focus (the snip stays active, as with the toolbar). The icons are made
  * when it opens and freed when it closes; the window when the last snip closes (Release).
  ***********************************************************************/
@@ -28,6 +31,11 @@ Class StickyBar extends DrawnBar {
    Static _files   := []      ; picture file per cell ("" for cell 1)
    Static _pressed := 0       ; cell being pressed
    Static MinCols  := 8       ; columns (more when there are many pictures)
+   ; Size a picture is placed at, percent of its own size ([Sticky Shape] Scale; the
+   ; toolbar button's right-click menu). The picture itself is kept at full size.
+   Static Scales     := [125, 100, 75, 50, 33, 25]
+   Static PlaceScale := StickyBar._ReadScale()
+   Static _scaleMenu := 0
 
    /**
     * True if the bar is showing
@@ -243,7 +251,42 @@ Class StickyBar extends DrawnBar {
       this.Pending := { File: this._files[idx], Icon: icon }
       name := this.Items[idx].Tip
       this.Hide()
-      qToolTip("Click on the snip to place " name " (Esc cancels)", 2500)
+      size := (this.PlaceScale = 100) ? "" : " at " this.PlaceScale "%"
+      qToolTip("Click on the snip to place " name size " (Space or Esc stops)", 2500)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Placement size (right-click on the toolbar button)
+   ;----------------------------------------------------------------------
+   ; The saved size, if it is one of Scales, else 100
+   Static _ReadScale() {
+      val := IniReadValue("Sticky Shape", "Scale", 100)
+      For pct in this.Scales
+         If (val = pct)
+            Return pct
+      Return 100
+   }
+   /**
+    * The placement size menu, the current size checked (ButtonBar.RightClick)
+    * @returns {Menu}
+    */
+   Static ScaleMenu() {
+      If NOT (m := this._scaleMenu) {
+         m := this._scaleMenu := Menu()
+         For pct in this.Scales
+            m.Add(pct "%", this._ScaleMenu_Handler.Bind(this, pct))
+      }
+      For pct in this.Scales
+         If (pct = this.PlaceScale)
+            m.Check(pct "%")
+         Else
+            m.UnCheck(pct "%")
+      Return m
+   }
+   Static _ScaleMenu_Handler(pct, *) {
+      this.PlaceScale := pct
+      IniWriteValue(pct, "Sticky Shape", "Scale")
+      qToolTip("Pictures placed at " pct "% of their size", 1500)
    }
 
    ;----------------------------------------------------------------------
@@ -260,12 +303,14 @@ Class StickyBar extends DrawnBar {
       If NOT (ShapeObj := Shapes.CreatePicFromSource(SnipObj, p.File, mX, mY)) {
          qTrayTip("Failed to load image from " p.File, 2)
       } Else {
+         If (this.PlaceScale != 100)
+            ShapeObj.ScaleBy(this.PlaceScale / 100)
          ShapeObj.GetPos(&X, &Y, &W, &H)
          ShapeObj.Move(X - W // 2, Y - H // 2)
          ShapeObj.SaveSize(p.File)
          ShapeObj.PostAction(UnDo.ADD_SHAPE)
       }
-      this.Cancel()
+      ; The picture stays picked: each click places another, until Space or Esc (as tags)
    }
    /**
     * Drop the pending picture (and its cursor)
@@ -280,7 +325,7 @@ Class StickyBar extends DrawnBar {
          GDI.DestroyIcon(p.Icon)
    }
    /**
-    * Esc: close the bar, or drop the pending picture
+    * Esc or Space: close the bar, or drop the pending picture
     */
    Static Escape() {
       If (this.IsShown)

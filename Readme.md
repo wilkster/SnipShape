@@ -414,9 +414,12 @@ or remove show up at once.
 - Pick a picture as you would a color: keep the mouse button down after pressing Picture Shapes, slide onto a picture
   and let go. Or click the button and then click a picture. Letting go anywhere else leaves the bar open.
 - After picking, the bar closes and the cursor becomes that picture. Click on the snip to place it there (centred on
-  the click). Esc, or choosing a drawing tool, cancels.
+  the click). As with tags, each click places another copy until you press Space or Esc, or choose a drawing tool.
 - The first icon opens a file dialog to add pictures from any folder (same as Ctrl-P).
 - Esc, the button again, or a click on the snip closes the bar without picking. Drag its background to move it.
+- Right-click the button to choose the size pictures are placed at: 100%, 75%, 50%, 33% or 25% (the current size is
+  checked). The longest side, and so the whole picture, is scaled by that amount when it is placed; the picture file
+  is not changed. The choice is saved (`[Sticky Shape]` in the settings file).
 
 ### Toolbar behavior
 
@@ -1043,6 +1046,9 @@ Left-clicking the SnipShape tray icon brings up the following choices:
   - `[User Shapes]`, Shape related settings.
     - `ScaleFreehand` - Set to 1 to also scale line width when scaling a line based shape. Default is 0 for no scaling.
     - `Padding` - Amount of padding in pixels outside the snip to allow shapes to be drawn. Default is 450 pixels.
+  - `[Sticky Shape]`, picture shapes (stickies)
+    - `Scale` - size a picture is placed at, percent of its own size: 100, 75, 50, 33 or 25. Default is 100. Set from
+      the right-click menu of the toolbar's [Picture Shapes](#-picture-shapes-stickies) button.
   - `[User Button Bar]`, size and placement of the button bar
     - `Font Size` - increase or decrease to change the size of the toolbar, the shape bar and the color popup together. Default is 8.0. Fractional sizes are allowed.
     - `Orientation` - `Vertical` (left of the snip) or `Horizontal` (above the snip). Default is Vertical.

@@ -85,8 +85,9 @@ Class ButtonBar extends DrawnBar {
       for cat in ["Arrows", "Shapes", "Free Hand", "Highlighters", "Redact", "Text", "Tool", "Stickies"] {
          If (cat = "Stickies") {
             ; Picture shapes, not a shape list: opens the sticky bar on press, so a picture
-            ; can be picked in one sweep (as the color popup)
-            cells.Push(sticky := { Gap: o, Size: bs, File: Shapes.ShapeImage(Shapes.SHAPE_FILE), Tip: "Picture Shapes" })
+            ; can be picked in one sweep (as the color popup). Right-click: placement size
+            cells.Push(sticky := { Gap: o, Size: bs, File: Shapes.ShapeImage(Shapes.SHAPE_FILE)
+               , Tip: "Picture Shapes`nRight-click: placement size", RMenu: StickyBar.ScaleMenu.Bind(StickyBar) })
             sticky.Press := StickyBar.PressOpen.Bind(StickyBar, sticky)
             Continue
          }
@@ -222,27 +223,34 @@ Class ButtonBar extends DrawnBar {
    Static _LeftDown() => DllCall("GetAsyncKeyState", "Int", 0x01, "Short") & 0x8000   ; VK_LBUTTON
    ; Right click on a category button: its shape menu, as a left click (the category's
    ; defaults are set on the shape bar once a shape is picked). On Copy or Save: the
-   ; snip's export edge
+   ; snip's export edge. On a button with an RMenu (picture shapes): that menu
    Static RightClick() {
       If (NOT (idx := this._MouseItem(&x, &y)) OR DrawnBar.MenuSnip)
          Return
       If (this.Items[idx].Kind = "Menu")
          SetTimer(this._OpenMenu.Bind(this, idx), -10)
-      Else If (this.Items[idx].HasOwnProp("Edge"))
-         SetTimer(this._EdgeMenu.Bind(this, idx), -10)
+      Else If (this.Items[idx].HasOwnProp("Edge") OR this.Items[idx].HasOwnProp("RMenu"))
+         SetTimer(this._CellMenu.Bind(this, idx), -10)
    }
-   ; The snip's Export Edge menu (the snip menu's), beside the button
-   Static _EdgeMenu(idx) {
+   ; A button's right-click menu beside it: the snip's Export Edge menu (the snip menu's),
+   ; or the menu its RMenu returns
+   Static _CellMenu(idx) {
       If NOT (snip := this.SnipObj)
          Return
       cell := this.Items[idx]
       ShowIt() {
-         SnipMenus.SyncEdgeMenu(snip)
+         If (cell.HasOwnProp("RMenu")) {
+            rMenu := cell.RMenu   ; called as cell.RMenu() it would get cell as a parameter
+            m := rMenu()
+         } Else {
+            SnipMenus.SyncEdgeMenu(snip)
+            m := SnipMenus.EdgeMenu
+         }
          WinGetPos(&wX, &wY,,, this.hWnd)
          If (this.Vertical)
-            MenuShowScreen(SnipMenus.EdgeMenu, wX + this.BarW, wY + cell.Y)
+            MenuShowScreen(m, wX + this.BarW, wY + cell.Y)
          Else
-            MenuShowScreen(SnipMenus.EdgeMenu, wX + cell.X, wY + this.BarH)
+            MenuShowScreen(m, wX + cell.X, wY + this.BarH)
       }
       this._GuardedMenu(snip, ShowIt)
    }
