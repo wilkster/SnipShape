@@ -1262,6 +1262,28 @@ Class GDIp {
       return pBitmap
    }
    /**
+    * Load an image file into a GDI+ bitmap that does not keep the file open. A bitmap from
+    * GdipCreateBitmapFromFile locks the file until it is disposed; this draws it into a new
+    * bitmap and disposes the file one at once. (GdipCloneBitmapArea doesn't help: the clone
+    * shares the decoder and keeps the file locked, tested 2026-12-05.) Use for cached bitmaps.
+    * @param sFile Path to the image file
+    * @param Format Pixel format of the copy (default PARGB 0xE200B)
+    * @returns {Ptr} Handle to the GDI+ bitmap, 0 on failure
+    */
+   Static CreateBitmapFromFileNoLock(sFile, Format := 0xE200B) {
+      If NOT (pFile := this.CreateBitmapFromFile(sFile))
+         Return 0
+      this.GetImageDimensions(pFile, &W, &H)
+      If (pBitmap := this.CreateBitmap(W, H, Format)) {
+         G := this.GraphicsFromImage(pBitmap)
+         this.SetCompositingMode(G, 1) ; source copy: alpha copied as is
+         this.DrawImageRect(G, pFile, 0, 0, W, H)
+         this.DeleteGraphics(G)
+      }
+      this.DisposeImage(pFile)
+      return pBitmap
+   }
+   /**
     * Create a GDI+ bitmap from an image (PNG, BMP, JPEG...) in an IStream. The bitmap holds
     * its own reference to the stream, so the caller can release the stream afterwards.
     * @param pStream IStream pointer
