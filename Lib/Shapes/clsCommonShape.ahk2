@@ -156,9 +156,11 @@ Class commonShape extends Gui.Pic {
       ; Event Menus/Actions
       this.bindMenu       := ShapeMenus.ShapeRMB.Bind(Shapes)
       this.bindClick      := Shapes.ShapeClickHandler.Bind(Shapes, "lButton")
+      this.bindDClick     := Shapes.ShapeDoubleClickHandler.Bind(Shapes, "lButton")
       ; NOTE - since we automatically add OnEvents, even transient click shapes have to be closed propertly
       this.OnEvent("ContextMenu",this.bindMenu)
       this.OnEvent("Click", this.bindClick)
+      this.OnEvent("DoubleClick", this.bindDClick)
       this.Visible   := true
       this.DPIFactor := activeDPIFactor()
       this.ShapeName := this.Shape > 0 ? Trim(StrSplit(Shapes.ShapeName[this.Shape],"-")[1]) : "Picture"
@@ -419,6 +421,8 @@ Class commonShape extends Gui.Pic {
       this.bindMenu := unset
       this.OnEvent("Click", this.bindClick, false)
       this.bindClick := unset
+      this.OnEvent("DoubleClick", this.bindDClick, false)
+      this.bindDClick := unset
       this.CleanUp()
       ; If layered window we want to blank it also
       this.getPos(&iX, &iY, &iW, &iH)
@@ -441,6 +445,9 @@ Class commonShape extends Gui.Pic {
                Switch propName {
                   Case "bindClick":
                      obj.OnEvent("Click", obj.%propName%,0)
+                     obj.%propName% := ""
+                  Case "bindDClick":
+                     obj.OnEvent("DoubleClick", obj.%propName%,0)
                      obj.%propName% := ""
                   Case "bindMenu":
                      obj.OnEvent("ContextMenu", obj.%propName%,0)

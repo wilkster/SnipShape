@@ -488,7 +488,7 @@ Some defaults are shared by several kinds of shape:
   Arrow Text). The text, font and color are kept, the shapes stay centered where they were, and a single undo changes
   them back. For selected Pixelate, Blur and Gaussian Blur shapes it switches between those three, keeping the amount.
   It doesn't react to the wheel.
-- **Edit** (for a selected text shape): edit the text, the same as Alt-click.
+- **Edit** (for a selected text shape): edit the text, the same as double-clicking it.
 - **Rotate and flip** (for a selected picture shape): rotate +90 / -90, flip left/right / top/bottom. Each can be
   undone. Drag the picture's rotate handle to turn it to any angle.
 - **⋯ (More)** (for one selected shape): a menu of the less used actions; its tooltip lists them. Only the ones that
@@ -857,7 +857,8 @@ The hotkeys while hovering over a shape, or with one selected:
 | -------------------- | ---------------------------------------- |
 | Ctrl-Click<br>Ctrl-D | Duplicate the shape.                     |
 | Shift-Click          | Add the shape to the group selection, or take it out if it is already in. |
-| Alt-Click            | Edit a text shape; on other shapes, push the shape down one level. |
+| Double-Click         | Edit a text shape.                       |
+| Alt-Click            | Push the shape down one level.           |
 | Del                  | Remove the shape.                        |
 | Arrow keys           | Move the shape (snaps to the grid). While dragging a resize handle, Up/Down change the thickness instead. |
 | Esc                  | Deselect the selected shape (a second Esc closes the snip). |
@@ -935,7 +936,8 @@ leaves the turned text toward it.
   also use the mouse wheel (when hovering), or the Up/Down keys while dragging a resize handle.
 - Ctrl-click to clone a copy of the object, or press Ctrl-D on a shape
 - Shift-click to add the shape to the group selection (starting one if needed), or to take it out of the group
-- Alt-click a text shape to edit its text (Alt-click on any other shape pushes it down one level)
+- Double-click a text shape to edit its text
+- Alt-click a shape to push it down one level
 - OCR - Uses Descolada's OCR engine to read text from a snip
   - Read lines of text, with line breaks as shown
   - Read words of text, with line breaks only at paragraph breaks (good for pasting)

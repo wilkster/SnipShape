@@ -257,6 +257,22 @@ Class Shapes {
          }
       }
    }
+   /**
+    * @description OnEvent DoubleClick callback for an existing shape control: a plain
+    *   double-click on a text shape edits its text. Anything else is handled as the
+    *   second click of a pair would have been (once a DoubleClick handler is registered
+    *   the control raises it instead of Click).
+    * @param {String} Key - Mouse button identifier (e.g. "lButton").
+    * @param {commonShape} ShapeObj - The shape control object that was double-clicked.
+    */
+   Static ShapeDoubleClickHandler(Key, ShapeObj, *) {
+      If (ShapeObj.Source = "Text" AND NOT ShapeObj.Gui.DrawMode
+          AND NOT (GetKeyState("Ctrl", "P") OR GetKeyState("Alt", "P") OR GetKeyState("Shift", "P"))) {
+         ShapeObj.EditDispText()
+         Return
+      }
+      this.ShapeClickHandler(Key, ShapeObj)
+   }
 
    /**
     * Called from lButton callback if we have an active Snip
@@ -941,12 +957,9 @@ Class Shapes {
       Static controlOffset := {X:0, Y:0}
       this.ColorQueue.Length := 0
       If (GetKeyState("Alt", "P")) {
-         ; Alt-click: edit a text shape, push any other shape down one
+         ; Alt-click: push the shape down one (text is edited by double-click)
          ; (Shift-click is group add/remove, handled in Snips.WM_LBUTTONDOWN)
-         If (ShapeObj.Source = "Text")
-            ShapeObj.EditDispText()
-         Else
-            ShapeObj.PushDown()
+         ShapeObj.PushDown()
          Return
       } Else If (GetKeyState("Ctrl", "P")) {
          ; Duplicate the shape
