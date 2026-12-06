@@ -337,8 +337,10 @@ Class ShapeBar extends DrawnBar {
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape (Ctrl-C)", Action: (*) => ShapeGroup.CopyShapes(shp.Gui, [shp]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shape (Del)", Action: (*) => ShapeSelect.Delete() })
       } Else If (content.Group) {
+         ; Pictures among them: reset their size, drop shadow
          For ShapeObj in ShapeGroup.List
             If (ShapeObj is BMShape) {
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Reset.ico", Tip: "Reset the size of the selected pictures", Action: (*) => ShapeGroup.ResetPictureSize() })
                cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off for the selected pictures", On: (*) => ShapeGroup.AllShadowed(), Action: (*) => ShapeGroup.ToggleShadow() })
                Break
             }
@@ -1106,8 +1108,8 @@ Class ShapeBar extends DrawnBar {
       For item in this.Items {
          If (item.Def)
             sig .= this._Get(item.Def, &mixed) "|" mixed ";"
-         Else If (item.Kind = "Button" AND item.HasOwnProp("On"))
-            sig .= item.On() ";"   ; a toggle button's state (pressed look)
+         Else If (item.Kind = "Button" AND (on := item.On ?? 0))
+            sig .= on() ";"   ; a toggle button's state (pressed look)
          Else If (item.Kind = "Color")
             For clr in this._ColorsShown()
                sig .= clr ","
@@ -1155,7 +1157,7 @@ Class ShapeBar extends DrawnBar {
       GDIpText.SetStringFormatAlign(fmtC, 1)
       For idx, item in this.Items {
          ins := this._Px(5)
-         isOn := (item.Kind = "Button" AND item.HasOwnProp("On") AND item.On())
+         isOn := (item.Kind = "Button" AND (on := item.On ?? 0) AND on())
          If (isOn OR (idx = this._hover AND item.Kind != "Icon"))
             GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, this._Px(4))
          If (isOn)   ; a toggle that is on: pressed look, the hover fill and an accent outline

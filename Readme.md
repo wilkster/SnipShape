@@ -504,6 +504,8 @@ Some defaults are shared by several kinds of shape:
   shadow, which moves, resizes, turns and exports with it. Turning it off gives back the plain picture. With several
   shapes selected, it turns the shadow on for all the pictures if any has none, else off for all. One undo step.
   The button shows pressed (outlined in the accent color) while the picture, or every selected picture, has a shadow.
+- **Reset size** (several shapes selected, some of them pictures): puts every selected picture back to its own size,
+  as Reset Picture Size does for one. One undo step.
 - **⋯ (More)** (for one selected shape): a menu of the less used actions; its tooltip lists them. Only the ones that
   apply are there:
   - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
