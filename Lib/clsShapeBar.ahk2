@@ -1217,14 +1217,14 @@ Class ShapeBar extends DrawnBar {
    /**
     * Draw the icon of the shape type the bar is for (this.Shape) in the "Icon" cell:
     * 26 px and centred, or 20 px at the top when a group's count goes under it.
-    * Drawing tools use their menu icon (ButtonBar.ShapeIcon, made from the tool's .cur
-    * file); types without a tool (pictures) use their png from Shapes.ShapeImage.
+    * Drawing tools use the tool's .cur file loaded at the drawn size (DrawnBar._Icon,
+    * cached); types without a tool (pictures) use their png from Shapes.ShapeImage.
     * Draws nothing when the type has neither.
     * @param {DIBSurface} Surf - the bar's surface (Draw)
     * @param {Object} item - the Icon cell {X, Y, W, H}, bar coordinates
     */
    Static _DrawShapeIcon(Surf, item) {
-      sz := this._Px(this.Count ? 20 : 26)
+      sz := this._Px(this.Count ? 20 : 26.5)
       X  := item.X + (item.W - sz) // 2
       Y  := item.Y + (this.Count ? this._Px(3) : (item.H - sz) // 2)
       ; Types without a drawing tool (pictures) have a picture of their own
@@ -1234,12 +1234,10 @@ Class ShapeBar extends DrawnBar {
       }
       If NOT Shapes.ShapeName.Has(this.Shape)
          Return
-      sna  := StrSplit(Shapes.ShapeName[this.Shape], " - ")
-      icon := ButtonBar.ShapeIcon(sna[1] " (" sna[2] ")")   ; a copy, ours to destroy
-      If NOT icon
-         Return
-      this._DrawIcon(Surf, icon, X, Y, sz)
-      GDI.DestroyIcon(icon)
+      ; The tool's .cur loaded at sz (picks its 32/40/48/56/64 frame), not ButtonBar.ShapeIcon:
+      ; that is already resampled to the menu size, and DrawIconEx stretching it again is blocky
+      sna := StrSplit(Shapes.ShapeName[this.Shape], " - ")
+      this._DrawPicture(Surf, Trim(sna[1]) ".cur", X, Y, sz)
    }
    /**
     * Draw an action button's face in its cell (the hover highlight is drawn by Draw):
