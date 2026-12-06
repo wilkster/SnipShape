@@ -497,7 +497,9 @@ Some defaults are shared by several kinds of shape:
     picture back to its own size and level (no turn), or a text shape back to its original font size. Undo puts it back.
   - **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
     step down (the same as Alt-Click). Undo puts it back where it was. For a selected Redact, Pixelate, Blur,
-    Gaussian Blur or Magnify box these two are buttons on the bar instead, and it has no ⋯ menu.
+    Gaussian Blur or Magnify box these two are buttons on the bar instead, and it has no ⋯ menu. A selected
+    picture also has buttons instead of a ⋯ menu: Reset Picture Size, Send to Back, Send Backwards and Transparent
+    Background.
   - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
   - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
     transparent. Undo puts it back.
