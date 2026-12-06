@@ -298,6 +298,9 @@ taking a screen capture, so:
 - Saved snips remember their transparency and restore it when reopened for editing.
 - A saved snip reopens where it was saved. If that place is off screen (for example, saved on a computer with more
   monitors), it opens on the nearest monitor instead.
+- Saved snips and copied shapes record the DPI they were made at. Opened or pasted at another DPI (another computer
+  or monitor), text, callouts and numbered tags keep their size relative to the picture. Snips saved before this open
+  as before.
 - **Export Edge**: copied, saved, dragged and uploaded images can get an edge added around them. The snip on screen
   stays as it is.
 

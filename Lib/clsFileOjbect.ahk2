@@ -34,6 +34,9 @@ Class FileObject {
       ; The snip's own export edge (none: it follows the tray default)
       If (SnipObj.HasOwnEdge)
          fileObj.Snip.Edge := SnipObj.ExportEdge
+      ; DPI the snip was shown at: text font sizes are points drawn at the window's DPI,
+      ; so opening at another DPI scales them back to the same pixel size
+      fileObj.Snip.DPI := WinDPI(SnipObj.hWnd)
       ; Save the master picture (100%) and the zoom (SnipInfo().Zoom): reopening shows
       ; it at the same zoom and it can still zoom back to full quality
       pTemp        := GDIp.CreateARGBBitmapFromHBITMAP(SnipObj.BaseBitmap, 0xE200B)   ; picture is premultiplied
@@ -120,7 +123,7 @@ Class FileObject {
       inList := Map()
       For ShapeObj in list
          inList[ShapeObj] := 1
-      obj := { Tag: this.FileTag ".Shapes", Version: 1, Zoom: SnipObj.ScaleFactor, Shapes: [] }
+      obj := { Tag: this.FileTag ".Shapes", Version: 1, Zoom: SnipObj.ScaleFactor, DPI: WinDPI(SnipObj.hWnd), Shapes: [] }
       For ShapeObj in SnipObj.VisibleShapes
          If inList.Has(ShapeObj)
             obj.Shapes.InsertAt(1, this.ShapeSaveInfo(ShapeObj))
@@ -147,9 +150,10 @@ Class FileObject {
          Return list
       If (IsNumber(obj.Zoom ?? "") AND obj.Zoom > 0)
          Zoom := obj.Zoom + 0
+      dpiRatio := this._DPIRatio(SnipObj, obj.DPI ?? "")
       For Info in obj.Shapes {
          Try {
-            If (ShapeObj := this._RecreateShape(SnipObj, Info))
+            If (ShapeObj := this._RecreateShape(SnipObj, Info, dpiRatio))
                list.Push(ShapeObj)
          } Catch as E
             elog(E)
@@ -262,8 +266,9 @@ Class FileObject {
                   SnipObj.SetZoom(1)
                ; If allow edits is true, use the original name and title
                ; We have the data for the snip and the shapes, so recreate them here
+               dpiRatio := this._DPIRatio(SnipObj, fileObj.Snip.DPI ?? "")
                For ShapeInfo in fileObj.Shapes {
-                  this._RecreateShape(SnipObj, ShapeInfo)
+                  this._RecreateShape(SnipObj, ShapeInfo, dpiRatio)
                }
                Return SnipObj
             } else 
@@ -274,11 +279,17 @@ Class FileObject {
       Return 0
    }
    /**
-    * 
-    * @param SnipObj Snip Object just created
-    * @param Info Info Object with information how to create the shape
-    * @returns {Object} handle to the created shape object
+    * Font size ratio for text saved at another DPI: saved DPI / the snip's DPI. Text
+    * font sizes are points drawn at the window's DPI, so this keeps their pixel size.
+    * @param {GuiSnip} SnipObj - Snip the shapes go on
+    * @param {Number|String} savedDPI - DPI saved with the shapes ("" in older files)
+    * @returns {Float} 1 when unknown or the same
     */
+   Static _DPIRatio(SnipObj, savedDPI) {
+      If NOT (IsNumber(savedDPI) AND savedDPI > 0)
+         Return 1
+      Return (dpi := WinDPI(SnipObj.hWnd)) ? savedDPI / dpi : 1
+   }
    /**
     * Convert the border and padding of fill or arrow text saved before they were % of
     * the font size, so it looks as it did:
@@ -296,7 +307,14 @@ Class FileObject {
       n      := Info.HasOwnProp("FTPadding") ? Info.FTPadding : (Info.Shape = Shapes.SHAPE_FILLTEXT ? 3 : 0)
       Info.FTPadding := emPx ? Round(Round(emPx * Info.FTOLFactor) * n / emPx, 2) : 0
    }
-   Static _RecreateShape(SnipObj, Info) {
+   /**
+    * Recreate a saved or copied shape on a snip
+    * @param SnipObj Snip Object just created
+    * @param Info Info Object with information how to create the shape
+    * @param {Float} dpiRatio - Saved DPI / the snip's DPI (FileObject._DPIRatio)
+    * @returns {Object} handle to the created shape object
+    */
+   Static _RecreateShape(SnipObj, Info, dpiRatio := 1) {
       Info.Gui := SnipObj
       Switch Info.Source {
          Case "File", "Clip":
@@ -359,6 +377,10 @@ Class FileObject {
             ; Text saved before it had a border color: the border is the text color
             If (Info.Source = "Text")
                Info.BDColor ??= -1
+            ; Saved at another DPI: same pixel size here (border, padding and callout tip
+            ; width are relative to the font size, so they follow)
+            If (Info.Source = "Text" AND dpiRatio != 1 AND IsNumber(Info._fontSize ?? ""))
+               Info._fontSize := Info._fontSize * dpiRatio
             CloneObj := SnipObj.AddNewShape(Info.Shape)
             ; Shapes saved before they had a line type were solid (not the current default)
             If (CloneObj.HasOwnProp("LineType"))
