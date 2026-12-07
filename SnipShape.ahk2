@@ -326,8 +326,9 @@ if ((delayKey := IniReadValue("HotKey", "SnipDelayed", "")))
 ;======================================================================
 ; Menu and Escape Handlers for Snip windows
 ;======================================================================
-; NOTE - these will trigger if the color picker is up but snip is active.
-HotIfWinActive('SnipShapeWindow ahk_class AutoHotkeyGUI')
+; Snip hotkeys (here and the #HotIf blocks below) are off while the color picker runs,
+; so keys the picker doesn't use don't act on the snip under it
+HotIf((*) => NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI'))
    /**
     * Registers shape letter/name hotkeys and color hotkeys for the active snip window.
     * Shape hotkeys are derived from the second segment of each shape's name (split on "-").
@@ -352,23 +353,23 @@ HotIfWinActive('SnipShapeWindow ahk_class AutoHotkeyGUI')
             Hotkey(_idx, Shapes.setShapeColor.Bind(Shapes, _defColor)) ; bind calls in the context of Shapes class
       }
    }
-HotIfWinActive   
+HotIf()
 ; Wheel over the shape bar changes the property under the mouse. Defined first, so it
 ; wins over the shape and group wheel hotkeys below.
-#HotIf ShapeBar.MouseOver
+#HotIf NOT ColorPicker.block AND ShapeBar.MouseOver
    $Wheelup:: ShapeBar.Wheel(+1)
    $Wheeldown:: ShapeBar.Wheel(-1)
 ; Esc while dragging a slider puts the old value back (not: clear the group, leave draw mode)
-#HotIf ShapeBar.Dragging
+#HotIf NOT ColorPicker.block AND ShapeBar.Dragging
    Esc:: ShapeBar.CancelDrag()
 ; Picture shapes bar open, or a picture waiting to be placed: Esc or Space closes / drops it
-#HotIf WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND (StickyBar.IsShown OR StickyBar.Pending)
+#HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND (StickyBar.IsShown OR StickyBar.Pending)
    Esc:: StickyBar.Escape()
    Space:: StickyBar.Escape()
 #HotIf
 ; Shape group selected (Shift-drag on the snip). Defined before the general snip
 ; hotkeys: when several #HotIf variants match, the one created first fires.
-#HotIf WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND ShapeGroup.Active
+#HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND ShapeGroup.Active
    Del:: ShapeGroup.Delete()
    ^c:: ShapeGroup.CopyToClipboard(true)
    Esc:: ShapeGroup.Clear()
@@ -378,14 +379,14 @@ HotIfWinActive
    $Wheeldown:: ShapeGroup.Thicken(-0.02)
 #HotIf
 ; A shape is selected: the first Esc deselects it
-#HotIf WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND ShapeSelect.Active
+#HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND ShapeSelect.Active
    Esc:: ShapeSelect.Clear()
 #HotIf
 ; Spare bar has multiple uses, constrain it for active mode to cancel action
-#HotIf WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND NOT Shapes.DrawActive
+#HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND NOT Shapes.DrawActive
    Space:: Snips.SetDrawMode(0)
 
-#HotIf WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI')
+#HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI')
     Del:: focusBorder.RemoveShapeIfFocused()	;	<-- @@ Close Active Shape
    ; Hide/clean all shapes
    +Del:: {
@@ -547,7 +548,7 @@ HotIfWinActive
 #HotIf
 
 ; Snip Windows and mouse button not down and focused on a Shape, move the shape around or adjust shape
-#HotIf WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND ( NOT GetKeyState("lbutton", "P") AND focusBorder.IsShown AND focusBorder.ShapeObj)
+#HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND ( NOT GetKeyState("lbutton", "P") AND focusBorder.IsShown AND focusBorder.ShapeObj)
    $Up::ShiftShape(0, -5)
    $Down::ShiftShape(0, +5)
    $Left::ShiftShape(-5, 0)
@@ -576,7 +577,7 @@ HotIfWinActive
 
 #HotIf
 ; The wheel only changes a shape under the mouse
-#HotIf WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND ( NOT GetKeyState("lbutton", "P") AND focusBorder.IsShown AND focusBorder.Hover AND focusBorder.ShapeObj)
+#HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND ( NOT GetKeyState("lbutton", "P") AND focusBorder.IsShown AND focusBorder.Hover AND focusBorder.ShapeObj)
    $Wheelup::ThickenShape(+0.02)
    $Wheeldown::ThickenShape(-0.02)
    /**
