@@ -180,6 +180,40 @@ GetClassName(hWnd) {
    n := DllCall("User32\GetClassName", "Ptr", hWnd, "Ptr", buf, "Int", 256)
    Return n ? StrGet(buf, n) : ""
 }
+/**
+ * Send a string to another program's window in a WM_COPYDATA message
+ * (SendMessageTimeout, so a hung receiver doesn't hold us)
+ * @param hWnd Window to send to (may be hidden)
+ * @param Text String to send (sent with its null terminator)
+ * @param dwData Tag the receiver checks
+ * @param Timeout Milliseconds to wait for the answer
+ * @returns {Integer} The receiver's answer, 0 on a timeout or failure
+ */
+SendCopyData(hWnd, Text, dwData := 0, Timeout := 3000) {
+   cds := Buffer(A_PtrSize * 3, 0)   ; COPYDATASTRUCT: dwData, cbData, lpData
+   NumPut("UPtr", dwData, cds, 0)
+   NumPut("UInt", (StrLen(Text) + 1) * 2, cds, A_PtrSize)
+   NumPut("Ptr", StrPtr(Text), cds, A_PtrSize * 2)
+   If NOT DllCall("User32\SendMessageTimeoutW", "Ptr", hWnd, "UInt", 0x4A, "Ptr", A_ScriptHwnd, "Ptr", cds
+      , "UInt", 0x2, "UInt", Timeout, "Ptr*", &result := 0, "Ptr")   ; SMTO_ABORTIFHUNG
+      Return 0
+   Return result
+}
+/**
+ * The string in a WM_COPYDATA message's COPYDATASTRUCT
+ * @param lParam The message's lParam
+ * @param dwData Receives the sender's tag
+ * @returns {String} The text, "" if none
+ */
+CopyDataText(lParam, &dwData?) {
+   dwData := NumGet(lParam, 0, "UPtr")
+   cb := NumGet(lParam, A_PtrSize, "UInt")
+   p := NumGet(lParam, A_PtrSize * 2, "Ptr")
+   If (NOT p OR cb < 2)
+      Return ""
+   ; Up to the null terminator, never past the sender's buffer
+   Return StrGet(p, DllCall("ntdll\wcsnlen", "Ptr", p, "UPtr", cb // 2, "UPtr"))
+}
 ;----------------------------------------------------------------------
 ; Return a window above the current, 0 if already on top
 ;----------------------------------------------------------------------

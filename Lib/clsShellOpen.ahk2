@@ -1,0 +1,239 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description Open pictures from Explorer in the running SnipShape
+ *
+ * SnipShape runs with #SingleInstance Off and does the single-instance check here:
+ *   - A named mutex tells whether another SnipShape is running.
+ *   - Started with picture files (Explorer verb, Send To, a drop on the exe) while
+ *     another is running: the paths go to it in a WM_COPYDATA message, and this
+ *     process exits before it builds anything.
+ *   - Started without files while another is running: the old one is closed, as
+ *     #SingleInstance Force did.
+ *   - Not running yet: start as usual and open the files once loaded.
+ * Explorer starts one process per selected file (up to 15) for the verb, so several
+ * can arrive at once; each is sent on to the first instance. Send To passes all the
+ * files on one command line.
+ *
+ * The tray item "Explorer Menu: Edit in SnipShape" adds/removes an "Edit in SnipShape"
+ * verb for picture types under HKCU (no admin) and a Send To shortcut. In Windows 11
+ * these show under "Show more options" (Shift-F10 or Shift-right-click).
+ ***********************************************************************/
+class ShellOpen {
+   Static MutexName  := "AutoHotkey.SnipShape.Instance"
+   Static CopyTag    := 0x50494E53         ; WM_COPYDATA dwData: 'SNIP'
+   Static VerbName   := "SnipShape"
+   Static VerbText   := "Edit in SnipShape"
+   Static Extensions := ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "ico"]
+   Static hMutex     := 0                  ; held for the life of the process
+   Static Pending    := []                 ; files waiting until SnipShape is loaded
+   Static Ready      := false
+   Static openTimer  := 0
+
+   /**
+    * Single-instance check, first thing in SnipShape.ahk2 (before GDI+ and the GUIs).
+    * Exits this process when its files were handed to a running SnipShape.
+    */
+   Static Startup() {
+      ; Reload (tray double-click) runs with /restart and the original arguments: don't
+      ; open the files again
+      restart := InStr(DllCall("GetCommandLineW", "Str"), " /restart ")
+      files := []
+      If NOT restart {
+         For arg in A_Args {
+            Loop Files arg, "F"
+               files.Push(A_LoopFileFullPath)
+         }
+      }
+      this.hMutex := DllCall("CreateMutexW", "Ptr", 0, "Int", 0, "Str", this.MutexName, "Ptr")
+      other := (A_LastError = 183)   ; ERROR_ALREADY_EXISTS
+      If (other AND files.Length) {
+         Switch this.ForwardFiles(files) {
+            Case 1:
+               ExitApp()
+            Case -1:
+               MsgBox("SnipShape is running but did not answer.`nThe pictures were not opened.", "SnipShape", 0x30)
+               ExitApp()
+         }
+         ; No running window found (it just closed): carry on as the running instance
+      } Else If (other) {
+         this.CloseOthers()
+      }
+      ; Explorer starts us in the picture's folder; assets and settings are found from the script's
+      If (files.Length)
+         SetWorkingDir(A_ScriptDir)
+      this.Pending := files
+      this.openTimer := this.OpenPending.Bind(this)
+      ; Take paths from other instances now (they wait for an answer); they open once loaded
+      OnMessage(0x4A, this.WM_COPYDATA.Bind(this))
+   }
+
+   /**
+    * SnipShape is loaded: open the files from the command line and from other instances,
+    * and point the Explorer entries at this program if it has moved
+    */
+   Static Listen() {
+      this.Ready := true
+      If (this.Pending.Length)
+         SetTimer(this.openTimer, -1)
+      If (this.Enabled AND this.RegCommand() != this.Command())
+         this.Register()
+   }
+
+   /**
+    * Main windows of other running SnipShapes (script or exe)
+    * @returns {Array} window handles
+    */
+   Static FindOthers() {
+      dhw := A_DetectHiddenWindows, tmm := A_TitleMatchMode
+      DetectHiddenWindows(1), SetTitleMatchMode("RegEx")
+      found := []
+      For hWnd in WinGetList("i)\\SnipShape\.(ahk2|exe)( - |$) ahk_class ^AutoHotkey$")
+         If (hWnd != A_ScriptHwnd)
+            found.Push(hWnd)
+      DetectHiddenWindows(dhw), SetTitleMatchMode(tmm)
+      Return found
+   }
+
+   /**
+    * Send the file paths to the running SnipShape. A copy that is still loading takes
+    * them once its handler is set; other just-started copies (Explorer starts several)
+    * answer 0 and are skipped.
+    * @param {Array} files - full paths
+    * @returns {Integer} 1 sent, 0 no other SnipShape window, -1 none took them
+    */
+   Static ForwardFiles(files) {
+      text := ""
+      For f in files
+         text .= f "`n"
+      start := A_TickCount
+      Loop {
+         windows := this.FindOthers()
+         For hWnd in windows {
+            ; Let it bring its snip to the front (Explorer gave us that right)
+            DllCall("GetWindowThreadProcessId", "Ptr", hWnd, "UInt*", &pid := 0)
+            DllCall("AllowSetForegroundWindow", "UInt", pid)
+            If (SendCopyData(hWnd, text, this.CopyTag, 2000) = 1)
+               Return 1
+         }
+         If (windows.Length = 0 AND A_TickCount - start > 2000)
+            Return 0
+         If (A_TickCount - start > 20000)
+            Return -1
+         Sleep(100)
+      }
+   }
+
+   /**
+    * Close other running SnipShapes and wait for them to finish (#SingleInstance Force)
+    */
+   Static CloseOthers() {
+      windows := this.FindOthers()
+      For hWnd in windows
+         DllCall("PostMessageW", "Ptr", hWnd, "UInt", 0x10, "Ptr", 0, "Ptr", 0)   ; WM_CLOSE exits a script
+      For hWnd in windows {
+         start := A_TickCount
+         While (DllCall("IsWindow", "Ptr", hWnd) AND A_TickCount - start < 10000)
+            Sleep(50)
+      }
+   }
+
+   /**
+    * WM_COPYDATA from another SnipShape: queue its paths. Returns at once so the
+    * sender isn't held; the files open on a timer once SnipShape is loaded.
+    */
+   Static WM_COPYDATA(wParam, lParam, msg, hWnd) {
+      If (hWnd != A_ScriptHwnd)
+         Return
+      text := CopyDataText(lParam, &tag)
+      If (tag != this.CopyTag)
+         Return
+      For f in StrSplit(text, "`n", "`r")
+         If (f != "")
+            this.Pending.Push(f)
+      If (this.Ready)
+         SetTimer(this.openTimer, -50)   ; a burst of messages opens together
+      Return 1
+   }
+
+   /**
+    * Open the queued files as snips
+    */
+   Static OpenPending() {
+      files := this.Pending
+      this.Pending := []
+      For f in files {
+         If FileExist(f)
+            Snips.CreateSnipFromFile(f)
+         Else
+            qTrayTip("Did not find`n" f, 2)
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Explorer entries: verb for picture types and a Send To shortcut
+   ;----------------------------------------------------------------------
+   /**
+    * Command line that starts this SnipShape (script or exe) with arguments
+    */
+   Static Command(arg := '"%1"') {
+      Return (A_IsCompiled ? '"' A_ScriptFullPath '"' : '"' A_AhkPath '" "' A_ScriptFullPath '"') " " arg
+   }
+   Static Key(ext) => "HKCU\Software\Classes\SystemFileAssociations\." ext "\shell\" this.VerbName
+   Static SendToLink => A_AppData "\Microsoft\Windows\SendTo\SnipShape.lnk"
+
+   /**
+    * Registered command of the verb ("" when not set)
+    */
+   Static RegCommand() {
+      Try Return RegRead(this.Key("png") "\command")
+      Return ""
+   }
+
+   /**
+    * Tray check: the Explorer verb and Send To shortcut are in place
+    */
+   Static Enabled {
+      get => this.RegCommand() != ""
+      set {
+         If (Value)
+            this.Register()
+         Else
+            this.Unregister()
+      }
+   }
+
+   /**
+    * Add (or update) "Edit in SnipShape" for the picture types and the Send To shortcut
+    */
+   Static Register() {
+      icon := Settings.SnipShapeIcon
+      For ext in this.Extensions {
+         key := this.Key(ext)
+         RegWrite(this.VerbText, "REG_SZ", key)
+         RegWrite(icon, "REG_SZ", key, "Icon")
+         RegWrite(this.Command(), "REG_SZ", key "\command")
+      }
+      target := A_IsCompiled ? A_ScriptFullPath : A_AhkPath
+      args   := A_IsCompiled ? "" : '"' A_ScriptFullPath '"'
+      Try FileCreateShortcut(target, this.SendToLink, A_ScriptDir, args, "Open the pictures in SnipShape", icon)
+      this.NotifyShell()
+   }
+
+   /**
+    * Remove the verb and the Send To shortcut
+    */
+   Static Unregister() {
+      For ext in this.Extensions
+         Try RegDeleteKey(this.Key(ext))
+      Try FileDelete(this.SendToLink)
+      this.NotifyShell()
+   }
+
+   /**
+    * Tell Explorer the file associations changed (SHCNE_ASSOCCHANGED)
+    */
+   Static NotifyShell() {
+      DllCall("shell32\SHChangeNotify", "Int", 0x08000000, "UInt", 0, "Ptr", 0, "Ptr", 0)
+   }
+}
+dlog("Include File Loaded")

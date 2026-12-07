@@ -39,6 +39,7 @@ mark up the snip.
     - [🔁 Snip the last area again](#-snip-the-last-area-again)
     - [⏳ Delayed capture](#-delayed-capture)
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
+    - [📂 Open pictures from Explorer](#-open-pictures-from-explorer)
     - [⌨️ Hotkeys on Snip Surface](#️-hotkeys-on-snip-surface)
       - [💾 Copying and saving](#-copying-and-saving)
       - [☁️ Uploading a snip](#️-uploading-a-snip)
@@ -226,6 +227,22 @@ and Windows flyouts (Start, Quick Settings) that close when a key is pressed or 
 
 Image files opened this way (png, jpg, bmp, gif, ico, wmf, tif) load like File Open: a snip saved by SnipShape
 reopens with its shapes still editable.
+
+### 📂 Open pictures from Explorer
+
+Turn on **Explorer Menu: Edit in SnipShape** in the tray menu. It adds two entries for picture files
+(png, jpg, jpeg, bmp, gif, tif, tiff, ico) for your user only, no admin rights needed:
+
+- **Edit in SnipShape** on the right-click menu. In Windows 11 it is under **Show more options** (or Shift-right-click,
+  or Shift-F10).
+- **Send to > SnipShape**, which sends all the selected files at once (the right-click entry opens up to 15).
+
+Each picture opens as a snip in the SnipShape that is already running, with its other snips kept. If SnipShape isn't
+running, it starts and opens them. Dropping picture files on SnipShape.exe (or a shortcut to it) works the same way.
+Starting SnipShape without files while it is running restarts it, as before.
+
+Turning the option off removes both entries. The entries start the program that turned them on (SnipShape.exe, or
+the script with its AutoHotkey); if SnipShape moves, it updates them the next time it starts.
 
 ### ⌨️ Hotkeys on Snip Surface
 
@@ -1025,6 +1042,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Export Edge (Default): None, Border or Shadow around copied, saved, dragged and uploaded images, for snips without
   their own choice (see [Copying and saving](#-copying-and-saving))
 - Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened
+- Explorer Menu: Edit in SnipShape (toggle): adds "Edit in SnipShape" to the right-click menu of picture files and a
+  Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))
 - Edit Settings File in Notepad to edit additional settings
 
 ## 📝 Configuration Files

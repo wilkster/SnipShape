@@ -40,7 +40,7 @@ If (A_PtrSize < 8) {
 OutputDebug("SnipShape Loading")
 
 #Warn All, OutputDebug
-#SingleInstance force       ; Ensures that only the last executed instance of script is running
+#SingleInstance Off         ; ShellOpen.Startup does the check: hands files to a running SnipShape, else replaces it
 KeyHistory(0)               ; No key history
 ListLines(0)                ; disable logging of keys
 ProcessSetPriority("H")     ; Above normal priority
@@ -53,6 +53,7 @@ SendMode("Input")           ; uses the SendInput method for Send, SendText, Clic
 SetTitleMatchMode(1)        ; match start in text
 DetectHiddenWindows(0)      ; needed to check if pop-up gui is hidden or not
 DetectHiddenText(0)         ; Not sure why this is set
+ShellOpen.Startup()         ; may exit here: picture files sent on to the running SnipShape
 Global WinVer := StrSplit(A_OSVersion, ".")[3] < 22000 ? 10 : 11
 DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "wstr", "AutoHotkey.SnipShape")
 SetDPIContext(-4)
@@ -77,6 +78,7 @@ A_IconTip := "Ctrl-Win: Clip Screen Area to Window`nWin-Alt: Clip Screen Area On
 ; cycles, which crash the AutoHotkey2 language server); open this file in the editor so
 ; names from higher files resolve in the Lib files.
 #include libMisc.ahk2
+#include clsShellOpen.ahk2
 #include StopWatch.ahk2
 #include clsOrientedBox.ahk2
 #include clsGDIp.ahk2
@@ -593,6 +595,8 @@ HotIfWinActive
 
 ; Now allow  hotkeys once initialized
 Suspend(0)
+; Open pictures passed on the command line or sent from Explorer by other instances
+ShellOpen.Listen()
 DllCall("psapi\EmptyWorkingSet", "ptr", -1)
 
 /**
