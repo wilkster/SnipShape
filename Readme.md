@@ -75,6 +75,7 @@ mark up the snip.
       - [Tool menu](#tool-menu)
       - [Color menu, LMB to select color, RMB to customize color](#color-menu-lmb-to-select-color-rmb-to-customize-color)
       - [Color wheel](#color-wheel)
+      - [Color Picker](#color-picker)
     - [Drawing/Resizing Shapes](#drawingresizing-shapes)
     - [Reshaping shapes (control points)](#reshaping-shapes-control-points)
   - [🎯 Hovering and Focus Rectangle](#-hovering-and-focus-rectangle)
@@ -764,7 +765,7 @@ color for new shapes, which is remembered.
 
 #### Color menu, LMB to select color, RMB to customize color
 
-<img src="Snips/colorpicker.png" alt="Color popup" width="200">
+<img src="Snips/colorchooser.png" alt="Color popup" width="200">
 
 This color popup opens from the **Color** cell of the [shape bar](#️-shape-bar) (the toolbar no longer has a color
 button). What the color applies to depends on what the bar is showing: the kind of shape being drawn, the selected
@@ -801,6 +802,14 @@ snip menu's **Replace Background Color**.
   Backspace deletes a digit, and Ctrl+V pastes a value copied as `#FF8800`, `0xFF8800` or `FF8800`.
 - **OK** or Enter takes the color; **Cancel**, Esc or clicking anywhere else leaves it unchanged. Drag the background
   to move the wheel.
+
+#### Color Picker
+
+Opens when you are promoted to select a color to replace or in some cases the replacement color. For both
+background colors as well as the color chooser.
+
+<img src="Snips/colorpicker.png" alt="Color picker" width="300">
+
 
 ### Drawing/Resizing Shapes
 
