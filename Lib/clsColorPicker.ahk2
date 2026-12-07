@@ -5,7 +5,35 @@
 /**
  * Screen color picker.
  * Usage:  rgb := ColorPicker.Run()      ; returns 0xRRGGBB, or -1 on Esc / already running
+ *         rgb := ColorPicker.Run("Pick the background")  ; caption row above the color name
  */
+; Picker keys, live only while the picker loop runs. Defined at load time, and this file is
+; included before the snip window's #HotIf blocks (SnipShape.ahk2): when several variants
+; of a key match, the one created first fires, so these win while the picker is up
+#HotIf ColorPicker.block
+   A::
+   H::
+   S::
+   -::
+   =::
+   [::
+   ]::
+   Esc::
+   *$left::
+   *$right::
+   *$up::
+   *$down::
+   *Enter::
+   *NumpadEnter::
+   *Space::
+   *LButton::
+   +Wheelup::
+   +Wheeldown::
+   ^Wheelup::
+   ^Wheeldown::
+   !Wheelup::
+   !Wheeldown:: ColorPicker.HotKeyHandler(ThisHotkey)
+#HotIf
 class ColorPicker {
    ; ---------------------------------------------------------------------
    ; Constants / configuration
@@ -23,9 +51,6 @@ class ColorPicker {
    static previewXOffset  := -1           ; Preview position relative to cursor (to upper-left window corner)
    static previewYOffset  := -1
    static csBump          := 2            ; capture size bump amount
-   static hotkeyNames     := ["A","*$left","*$right","*$up","*$down"
-                           ,"H","S","-","=","[","]","Esc","*Enter","*NumpadEnter","*Space","*LButton"
-                           ,"+Wheelup","+Wheeldown","^Wheelup","^Wheeldown","!Wheelup","!Wheeldown"]
    static cursorIds       := [32512, 32513, 32514, 32515, 32516, 32631, 32640, 32641, 32642
                            ,32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651]
 
@@ -44,6 +69,7 @@ class ColorPicker {
    static block           := false
    static outType         := ""
    static viewMode        := "grid"
+   static caption         := ""            ; optional text row between the grid and the color name
    static stretchMode     := 3             ; 3                = COLORONCOLOR (no smoothing), 4 = HALFTONE
    static captureSize     := 15            ; N by N pixels captured around the cursor (odd works best)
    static baseZoomFactor  := 25            ; preview side length = captureSize * zoomFactor
@@ -56,14 +82,11 @@ class ColorPicker {
    static lastX           := 0
    static lastY           := 0
 
-   ; Hotkeys are registered once (HotIf variants can't be deleted), live only while block is true
-   static hotReady        := false
-   static hotCtx          := 0
-
    ;======================================================================
    ; Entry point
    ;======================================================================
-   static Run(viewMode := "grid") {
+   ; caption: optional text shown in its own row under the grid, above the color name
+   static Run(caption := "", viewMode := "grid") {
       this.SetSysCursor("reset")
       ; Ignore another instance if already running
       If WinExist(this.title) {
@@ -80,6 +103,7 @@ class ColorPicker {
       this.isDirty         := false
       this.lastRGB         := this.lastX := this.lastY := 0
       this.viewMode        := viewMode
+      this.caption         := caption
 
       ; The system cursors and mouse speed are changed for the whole desktop while the
       ; picker runs: Finally restores them even if something below throws, or they
@@ -101,23 +125,11 @@ class ColorPicker {
          this.gui.Show("NA x0 y0 w0 h0")
          this.OnTop(this.gui.Hwnd)
 
-         ; Hotkeys are created once and are active only while the main loop runs (IsActive).
-         ; B0 prevents passing the key to other windows
-         If (!this.hotReady) {
-            this.hotCtx := this.IsActive.Bind(this)
-            handler := this.HotKeyHandler.Bind(this)
-            HotIf(this.hotCtx)
-            For key in this.hotkeyNames
-               Hotkey(key, handler, "B0")
-            HotIf()
-            this.hotReady := true
-         }
-
          ;-------------------------------------------------------------------
          ; Main loop to block until complete, bound keys will stop the loop
          ;-------------------------------------------------------------------
          ms := this.MouseSpeed()
-         this.MouseSpeed(ms / 4)
+         this.MouseSpeed(ms / 2)
          this.block := true
          While (this.block) {
             now := A_TickCount
@@ -197,9 +209,6 @@ class ColorPicker {
       this.isDirty := true
    }
 
-   ; HotIf context: hotkeys fire only while the picker loop is running
-   static IsActive(*) => this.block
-
    static BumpAmount() => GetKeyState("Ctrl", "P") ? Ceil(this.captureSize / 2) : 1
 
    ;======================================================================
@@ -242,7 +251,9 @@ class ColorPicker {
       of := DllCall("Gdi32\SelectObject", "Ptr", hMemDC, "Ptr", hFont, "Ptr")
       DllCall("Gdi32\GetTextExtentPoint32", "Ptr", hMemDC, "Str", "Ay", "Int", 2, "Ptr", this.textSize)
       textHeight := NumGet(this.textSize, 4, "Int") + this.textPadding
-      totalHeight += textHeight
+      caption    := this.caption
+      textRows   := (caption != "") ? 2 : 1
+      totalHeight += textHeight * textRows
 
       ;-------------------------------------------------------------------
       ; Create the large bitmap and StretchBlt the screen into it
@@ -274,11 +285,13 @@ class ColorPicker {
       NumPut("Int", 0, "Int", previewHeight, "Int", previewWidth, "Int", totalHeight, this.textRect, 0)
       DllCall("User32\FillRect", "Ptr", hMemDC, "Ptr", this.textRect, "Ptr", hBrush)
       DllCall("Gdi32\DeleteObject", "Ptr", hBrush)
-      ; text itself
-      DllCall("Gdi32\GetTextExtentPoint32", "Ptr", hMemDC, "Str", colorText, "Int", StrLen(colorText), "Ptr", this.textRect)
-      textX := (previewWidth - NumGet(this.textRect, 0, "Int")) // 2
-      textY := previewHeight + (textHeight - this.fontSize) // 2
-      DllCall("Gdi32\TextOut", "Ptr", hMemDC, "Int", textX, "Int", textY, "Str", colorText, "Int", StrLen(colorText))
+      ; text itself: the caption row (if any) directly under the grid, the color name below it
+      rowY := previewHeight
+      If (textRows = 2) {
+         this.CenterText(hMemDC, caption, previewWidth, rowY, textHeight)
+         rowY += textHeight
+      }
+      this.CenterText(hMemDC, colorText, previewWidth, rowY, textHeight)
       DllCall("Gdi32\SelectObject", "Ptr", hMemDC, "Ptr", of)
       DllCall("Gdi32\DeleteObject", "Ptr", hFont)
       ; Null (transparent) brush moving forward so we don't overwrite bitmap
@@ -380,6 +393,15 @@ class ColorPicker {
    ;======================================================================
    ; Helpers
    ;======================================================================
+   ; Draws text centered across the preview width in the row starting at rowY.
+   ; Text wider than the preview starts just inside the border and is clipped on the right
+   static CenterText(hMemDC, text, previewWidth, rowY, rowHeight) {
+      DllCall("Gdi32\GetTextExtentPoint32", "Ptr", hMemDC, "Str", text, "Int", StrLen(text), "Ptr", this.textRect)
+      textX := Max(this.borderWidth, (previewWidth - NumGet(this.textRect, 0, "Int")) // 2)
+      textY := rowY + (rowHeight - this.fontSize) // 2
+      DllCall("Gdi32\TextOut", "Ptr", hMemDC, "Int", textX, "Int", textY, "Str", text, "Int", StrLen(text))
+   }
+
    static LineFromTo(hMemDC, fmX, fmY, toX, toY) {
       DllCall("Gdi32\MoveToEx", "Ptr", hMemDC, "Int", fmX, "Int", fmY, "Ptr", 0)
       DllCall("Gdi32\LineTo", "Ptr", hMemDC, "Int", toX, "Int", toY)

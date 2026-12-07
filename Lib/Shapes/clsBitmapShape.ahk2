@@ -42,7 +42,7 @@ Class BMShape extends commonShape {
          Return
       }
       ; Replace transparent pixels with alpha channel of 1 so we can grab them.
-      BitMap.ReplaceBitmapColor(this.myHandle, 0x00000000, 0x01000000, true)
+      BitMap.SwapPixelValue(this.myHandle, 0x00000000, 0x01000000)
       ; Init for common shape
       Super.Init(sPicImage)
       this.Angle  := 0
@@ -108,7 +108,7 @@ Class BMShape extends commonShape {
       }
       hBm := BitMap.AddShadow(this.myHandle, sh.Blur, sh.Opacity, sh.Offset, sh.Background, true)
       ; Clear pixels at alpha 1 so the shadow can be grabbed like the picture
-      BitMap.ReplaceBitmapColor(hBm, 0x00000000, 0x01000000, true)
+      BitMap.SwapPixelValue(hBm, 0x00000000, 0x01000000)
       this._shadowBm := hBm
       this._shadowOf := sh
       Return hBm
@@ -218,10 +218,10 @@ Class BMShape extends commonShape {
       this.PostAction(UnDo.BITMAP_CHANGE)
       hBitmap := GDI.CopyImage(this.Handle)
       changed := 0
-      ; Blend in a very small alpha so we can grab the image
-      bgColor := 0x01000000 | BitMap.GetBackgroundColor(hBitmap, &matchCount := 0)
-      ; ReplaceBitmapColor with false will flow over alpho from bgColor where the target RGB matches it
-      If ((matchCount > 0) AND (changed := BitMap.ReplaceBitmapColor(hBitmap, bgColor, 0x000000, false))) {
+      bgColor := BitMap.GetBackgroundColor(hBitmap, &matchCount := 0)
+      ; Background pixels, partly see-through ones included, become alpha 1 (0x01000000):
+      ; clear, but the picture can still be grabbed there
+      If ((matchCount > 0) AND (changed := BitMap.MakeColorTransparent(hBitmap, bgColor, 8))) {
          this.Handle := hBitmap
       } Else {
          GDI.DeleteObject(hBitmap)
@@ -231,14 +231,18 @@ Class BMShape extends commonShape {
    }
 
    /**
-    * Replace one color with another, typically the background
-    * @param fromARGB - ARGB Color, the alpha channel will be used on replaced color
-    * @param toRGB - The RGB Color to replace
+    * Replace one color with another, typically the background. Pixels of any opacity match
+    * and keep their own opacity (see BitMap.RecolorColor).
+    * @param fromRGB - The RGB color to replace
+    * @param toRGB - The new RGB color
+    * @param {Integer} [threshold=8] - degrees of hue, or per channel for a gray fromRGB
+    * @param {Integer} [hue=true] - match by hue
+    * @returns {Integer} number of pixels changed
     */
-   ReplaceColor(fromARGB, toRGB) {
+   ReplaceColor(fromRGB, toRGB, threshold := 8, hue := true) {
       this.PostAction(UnDo.BITMAP_CHANGE)
       If (hBitmap := GDI.CopyImage(this.Handle)) {
-         If (changed := BitMap.ReplaceBitmapColor(hBitmap, fromARGB, toRGB)) {
+         If (changed := BitMap.RecolorColor(hBitmap, fromRGB, toRGB, threshold, hue)) {
             this.Handle := hBitmap
          } Else {
             GDI.DeleteObject(hBitmap)
@@ -308,7 +312,7 @@ Class BMShape extends commonShape {
          this.myHandle := value
          this._FreeShadow()   ; made again from the new picture
          ; Replace transparent pixels with alpha channel of 1 so we can grab them.
-         BitMap.ReplaceBitmapColor(this.myHandle, 0x00000000, 0x01000000, true)
+         BitMap.SwapPixelValue(this.myHandle, 0x00000000, 0x01000000)
          If (oldhBitmap AND oldhBitmap != value)
             GDI.DeleteObject(oldhBitmap)
       }

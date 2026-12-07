@@ -248,11 +248,14 @@ the script with its AutoHotkey); if SnipShape moves, it updates them the next ti
 
 Right-clicking a blank area of a snip shows a menu of various snip actions. Below are some additional hotkeys that work on the active snip surface.
 
-Under **Snip Effects**, three items work on the snip's background color, taken from where you right-clicked:
-**Replace Background Color** (pick the new color on the [color wheel](#color-wheel)), **Pick Background Color** (pick
-it from the screen) and **Make Background Color Transparent** (that color, and colors close to it, become see-through;
-the snip can still be clicked and dragged there). Each is one undo step. A transparent background stays transparent
-when the snip is copied or saved as PNG.
+Under **Snip Effects**, three items work on the snip's background color, taken
+from where you select from a color picker:
+
+**Replace Background Color** Pick the new color on the [color wheel](#color-wheel).
+
+**Pick Background Color** Pick the new color from the color picker.
+
+**MakeBackground Color Transparent** Replace the picked color with near transparency so the background under the snip shows through.
 
 **Snip Effects** also rotates the snip picture by +90 / -90 or **+45 / -45** degrees, or flips it. A 45 degree
 turn grows the snip to fit the turned picture, with transparent corners, and keeps it centred where it was. Shapes are
@@ -535,7 +538,8 @@ Some defaults are shared by several kinds of shape:
     Send Backwards.
   - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
   - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
-    transparent. Undo puts it back.
+    transparent, including partly see-through pixels of that color, such as anti-aliased edges. The picture can still
+    be grabbed there. Undo puts it back.
 - **Duplicate** (left of the clipboard icon, for one selected shape): the same as Ctrl-D. The copy is then selected, so
   clicking again makes another copy from it. Undo removes it.
 - **Copy** (the clipboard icon): copies the selected shapes. Other apps get a picture of them; in SnipShape, Ctrl-V

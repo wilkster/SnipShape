@@ -1047,21 +1047,21 @@ Class GuiSnip extends Gui {
    ReplaceSnipBGColor(X, Y, how:="dialog", radius := 8) {
       hBitmap := GDI.CopyImage(this._base)
       ; We are launched from a menu, so the coordinates are where the menu was launched
-      fromRGB := this.BackgroundPICColorFromXY(X, Y, radius)
+      ; fromRGB := this.BackgroundPICColorFromXY(X, Y, radius)
+      fromRGB := ColorPicker.Run("Pick Color to Replace")
       Switch how {
          Case "dialog" :
             toRGB   := ColorWheel.Pick(fromRGB, , , this.hWnd)
          Case "picker" :
-            toRGB := ColorPicker.Run()
+            toRGB := ColorPicker.Run("Pick Replacement Color")
          Default :
             Return
       }
       If (toRGB >= 0 AND fromRGB != toRGB) {
          this.PostAction(UnDo.CHANGE_SNIP)
-         ; Want to only change the full opaque bits
-         hits := BitMap.ReplaceBitmapColor(hBitmap, 0xFF000000 | fromRGB, 0xFF000000 | toRGB, 1, 5)
-         ; This will match any alpha channel with the color, but if color is black then transparent pixels will be matched as well.
-         ; hits := BitMap.ReplaceBitmapColor(hBitmap, 0xFF000000 | fromRGB, toRGB, 0, 25)
+         ; Within 8 degrees of hue (a gray background: within 8 per channel), partly
+         ; see-through pixels included; each pixel keeps its own alpha
+         hits := BitMap.RecolorColor(hBitmap, fromRGB, toRGB, 8, false)
          If (hits > 0) {
             ; Replace the picture
             this.SetBase(hBitmap) ; destroys the old master
@@ -1077,7 +1077,7 @@ Class GuiSnip extends Gui {
    }
    /**
     * Make the background color under the menu's position transparent (snip menu, Snip
-    * Effects). Pixels within the same tolerance as Replace Background Color get alpha 1:
+    * Effects). Pixels within threshold of it, partly transparent ones included, get alpha 1:
     * they show what is behind the snip but still catch clicks, as a picture shape's
     * Transparent Background does. One undo step.
     * @param {Integer} X - window position the menu was opened at
@@ -1085,22 +1085,18 @@ Class GuiSnip extends Gui {
     * @param {Integer} [radius=8] - half size of the area the color is sampled from
     * @returns {Integer} number of pixels made transparent
     */
-   TransparentSnipBGColor(X, Y, radius := 8, threshold := 5) {
-      fromRGB := this.BackgroundPICColorFromXY(X, Y, radius)
+   TransparentSnipBGColor(X, Y, radius := 8, threshold := 8) {
+      ; fromRGB := this.BackgroundPICColorFromXY(X, Y, radius)
+      fromRGB := ColorPicker.Run("Pick Color to Make Transparent")
+
       hBitmap := GDI.CopyImage(this._base)
-      ; Matching pixels: alpha 1 (from the "from" color), RGB = black + the pixel's small
-      ; difference from the background color, up to threshold
-      hits := BitMap.ReplaceBitmapColor(hBitmap, 0x01000000 | fromRGB, 0x000000, false, threshold)
+      ; Partly transparent pixels of the background color (anti-aliased edges, shadows) match
+      ; too; matches become exactly 0x01000000 (clear, no leftover RGB glow, still clickable)
+      hits := BitMap.MakeColorTransparent(hBitmap, fromRGB, threshold)
       If (hits <= 0) {
          GDI.DeleteObject(hBitmap)
          Return 0
       }
-      ; The picture is premultiplied, so those leftover differences (RGB above alpha 1) would
-      ; show as a faint glow over whatever is behind the snip. Clear them: pixels with alpha
-      ; exactly 1 and RGB within threshold of (threshold, threshold, threshold) get
-      ; 0 + (RGB - threshold), which clamps to 0 for every RGB from 0 to threshold.
-      t := threshold
-      BitMap.ReplaceBitmapColor(hBitmap, 0x01000000 | t << 16 | t << 8 | t, 0x01000000, true, t)
       this.PostAction(UnDo.CHANGE_SNIP)
       this.SetBase(hBitmap) ; destroys the old master
       this.RefreshTextures()
