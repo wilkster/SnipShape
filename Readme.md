@@ -73,9 +73,10 @@ mark up the snip.
       - [Redact/Obfuscate shapes](#redactobfuscate-shapes)
       - [Text shapes (text/tag/fill/outline/arrow text), Text entered via a dialog box.](#text-shapes-texttagfilloutlinearrow-text-text-entered-via-a-dialog-box)
       - [Tool menu](#tool-menu)
-      - [Color menu, LMB to select color, RMB to customize color](#color-menu-lmb-to-select-color-rmb-to-customize-color)
+      - [Color chooser, LMB to select color, RMB to customize color](#color-chooser-lmb-to-select-color-rmb-to-customize-color)
       - [Color wheel](#color-wheel)
       - [Color Picker](#color-picker)
+        - [Color Picker Hotkeys](#color-picker-hotkeys)
     - [Drawing/Resizing Shapes](#drawingresizing-shapes)
     - [Reshaping shapes (control points)](#reshaping-shapes-control-points)
   - [🎯 Hovering and Focus Rectangle](#-hovering-and-focus-rectangle)
@@ -763,7 +764,7 @@ color for new shapes, which is remembered.
 
 <img src="Snips/toolmenu.png" alt="Tool Menu" width="200">
 
-#### Color menu, LMB to select color, RMB to customize color
+#### Color chooser, LMB to select color, RMB to customize color
 
 <img src="Snips/colorchooser.png" alt="Color popup" width="200">
 
@@ -809,6 +810,18 @@ Opens when you are promoted to select a color to replace or in some cases the re
 background colors as well as the color chooser.
 
 <img src="Snips/colorpicker.png" alt="Color picker" width="300">
+
+##### Color Picker Hotkeys #####
+
+| Key | Action |
+| ----------- | -------------- |
+| Esc | Quit action |
+| A | Toggle Anchoring, which fixes grid in place |
+| left/right/up/down | Move selection by one pixel  |
+| Shift-Wheel | Zoom grid in our out |
+| Ctrl-Wheel | Increase/Descrease size of grid |
+| Alt-Wheel | Zoom and Increase/Descrease size of grid |
+| [ or ] | Zoom and Increase/Descrease size of grid |
 
 
 ### Drawing/Resizing Shapes
