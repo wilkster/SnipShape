@@ -684,6 +684,7 @@ Class Snips {
          GDIp.SetPenAlignment(pBorder, 1)                ; draw border inside of edge
          GDIp.SetPenAlignment(pSolid, 1)                ; draw border inside of edge
          GDIp.SetPenDashArray(pBorder, [SBW / (factor*2), SBW / (factor*2)])
+         dPad := Ceil(SBW * factor) + 2   ; dirty-rectangle margin: the border plus slack
          ; Set composting mode so we overwrite the dimming in the middle, not merge with it
          Gdip.SetCompositingMode(selSurf.G, 1)
          ; don't make the punched whole transparent or the cursor will go to default when sizing smaller
@@ -761,12 +762,23 @@ Class Snips {
                ; draw the bounding box, offset by window borders
                GDIp.DrawRectangle(selSurf.G, pSolid, Xv, Yv, W, H)
                GDIp.DrawRectangle(selSurf.G, pBorder, Xv, Yv, W, H)
-               ; Save last coordinates for next clear
-               pXv := Xv, pYv := Yv, pW := W, pH := H
-                  
                ; Update the GUI with the DIB
                ; GDIp.Flush(selSurf.G, 1) ; Doesn't seem to do anything
-               selSurf.UpdateLayer(winX, winY) ; This is where all the time is now
+               If (this.snipGuides) {
+                  ; guide lines and size text span the screen: whole update
+                  selSurf.UpdateLayer(winX, winY) ; This is where all the time is now
+               } Else {
+                  ; Only the old and new rectangles changed: copy just the box around them
+                  ; (with the border's width to spare), not the whole multi-monitor DIB
+                  dx1 := Xv, dy1 := Yv, dx2 := Xv + W, dy2 := Yv + H
+                  If (IsSet(pW)) {
+                     dx1 := Min(dx1, pXv), dy1 := Min(dy1, pYv)
+                     dx2 := Max(dx2, pXv + pW), dy2 := Max(dy2, pYv + pH)
+                  }
+                  selSurf.UpdateLayerRect({ X: dx1 - dPad, Y: dy1 - dPad, W: dx2 - dx1 + 2 * dPad, H: dy2 - dy1 + 2 * dPad }, winX, winY)
+               }
+               ; Save last coordinates for next clear
+               pXv := Xv, pYv := Yv, pW := W, pH := H
                ; Sync with vertical refresh to prevent tearing (needed on slower computers)
                If (NOT clock) {
                   If (this.vertSync)
@@ -783,13 +795,15 @@ Class Snips {
          If (W) {
             GDIp.FillRectangle(selSurf.G, bClear, Xv, Yv, W, H)
             GDIp.DrawRectangle(selSurf.G, pBorder, Xv, Yv, W, H)
-            selSurf.UpdateLayer(winX, winY) ; This is where all the time is now
+            If (this.snipGuides)
+               selSurf.UpdateLayer(winX, winY)
+            Else
+               selSurf.UpdateLayerRect({ X: Xv - dPad, Y: Yv - dPad, W: W + 2 * dPad, H: H + 2 * dPad }, winX, winY)
          }
          ; Clear out GDI+ stuff
          Cleanup()
          ;----------------------------------------------------------------------
          ; If we have a viable area, then snip it
-         ; TODO - if TempCap is available then we can bitblt from that
          ;----------------------------------------------------------------------
          Area := { X: X, Y: Y, W: W, H: H, X2: X + W, Y2: Y + H }
          If (W > 15 and H > 15) {

@@ -610,7 +610,41 @@ int DrawText(
       if (res = 0)
          Warning("UpdateLayeredWindow Fail " GetLastError())
       Return res
-   }   
+   }
+   /**
+    * UpdateLayeredWindow for part of a window (UpdateLayeredWindowIndirect): only the dirty
+    * rectangle of the bitmap is copied, the rest of the window keeps what it showed. The
+    * window must already be shown at this size by a full update: a size change together
+    * with a dirty rectangle fails.
+    * @param {Pointer} hwnd Window handle to update
+    * @param {Pointer} hdcSrc DC holding the bitmap
+    * @param {Integer} x X Position of Window
+    * @param {Integer} y Y Position of Window
+    * @param {Integer} w Width of Window (= the bitmap)
+    * @param {Integer} h Height of Window (= the bitmap)
+    * @param {Object} dirty {X, Y, W, H} in bitmap coordinates, clipped to the bitmap here
+    * @param {Integer} Alpha Alpha of the window, default is opaque
+    * @param {Integer} hdcDst Screen DC, 0 for default palette matching
+    * @returns {Integer} Operation result
+    */
+   Static UpdateLayeredWindowDirty(hwnd, hdcSrc, x, y, w, h, dirty, Alpha := 0xFF, hdcDst := 0) {
+      Static ULW_ALPHA := 2, AC_SRC_ALPHA := 1
+      Static info  := tagUPDATELAYEREDWINDOWINFO()
+      Static ptDst := stPointI(), psize := stPointI(), ptSrc := stPointI()
+      Static blend := stBLENDFUNCTION(), rc := stRECTI()
+      ptDst.Init(x, y), psize.Init(w, h)
+      blend.SourceConstantAlpha := Alpha, blend.AlphaFormat := AC_SRC_ALPHA
+      ; clip to the bitmap: a rectangle outside it fails the call
+      rc.Init(Max(0, dirty.X), Max(0, dirty.Y), Min(w, dirty.X + dirty.W), Min(h, dirty.Y + dirty.H))
+      If (rc.x2 <= rc.x1 OR rc.y2 <= rc.y1)
+         Return 1                               ; nothing on the bitmap changed
+      info.hdcDst := hdcDst, info.hdcSrc := hdcSrc, info.dwFlags := ULW_ALPHA
+      info.pptDst := ptDst.Ptr, info.psize := psize.Ptr, info.pptSrc := ptSrc.Ptr
+      info.pblend := blend.Ptr, info.prcDirty := rc.Ptr
+      If NOT (res := DllCall("User32\UpdateLayeredWindowIndirect", "Ptr", hwnd, "Ptr", info, "Int"))
+         Warning("UpdateLayeredWindowIndirect Fail " GetLastError())
+      Return res
+   }
  /*
    typedef struct tagBITMAP {
      LONG   bmType; 0
@@ -4425,6 +4459,34 @@ Struct stPointF {
    }
    X: Float32
    Y: Float32
+}
+; https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-blendfunction
+/**
+ * BLENDFUNCTION for UpdateLayeredWindow and AlphaBlend (4 bytes)
+ */
+Struct stBLENDFUNCTION {
+   BlendOp             : UInt8   ; AC_SRC_OVER = 0
+   BlendFlags          : UInt8   ; must be 0
+   SourceConstantAlpha : UInt8   ; whole-window alpha 0-255
+   AlphaFormat         : UInt8   ; AC_SRC_ALPHA = 1: per-pixel (premultiplied) alpha
+}
+; https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-updatelayeredwindowinfo
+/**
+ * UPDATELAYEREDWINDOWINFO for UpdateLayeredWindowIndirect. The pointer fields take a
+ * structure's .Ptr (stPointI for POINT and SIZE, stBLENDFUNCTION, stRECTI) or 0.
+ * x86 40 bytes, x64 80 bytes
+ */
+Struct tagUPDATELAYEREDWINDOWINFO {
+   cbSize   : UInt32 := ObjGetDataSize(this)
+   hdcDst   : IntPtr   ; screen DC, 0 = default palette
+   pptDst   : IntPtr   ; POINT* new window position, 0 = unchanged
+   psize    : IntPtr   ; SIZE* window size
+   hdcSrc   : IntPtr   ; DC holding the bitmap
+   pptSrc   : IntPtr   ; POINT* where in the bitmap the window starts
+   crKey    : UInt32   ; color key (ULW_COLORKEY only)
+   pblend   : IntPtr   ; BLENDFUNCTION*
+   dwFlags  : UInt32   ; ULW_ALPHA = 2
+   prcDirty : IntPtr   ; RECT* the part of the bitmap to copy, 0 = all of it
 }
 /**
  * MONITORINFOEX structure for use with GetMonitorInfo, including the monitor name string
