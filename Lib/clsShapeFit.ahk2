@@ -1,0 +1,341 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description ShapeFit: recognize a hand-drawn stroke as a straight line, a rectangle
+ * or an ellipse (the pens' "Snap to shape")
+ *
+ * Plain numbers only, no GUI or GDI. Fit(xs, ys) takes a stroke's points (snip
+ * coordinates) and returns {Kind: "Line", X1, Y1, X2, Y2, Err} or {Kind: "Rect" or
+ * "Ellipse", Box: OrientedBox, Err}, or 0 when it fits none of them well enough.
+ *
+ * Line (tried first, open or closed: the pen marks short strokes closed): at least
+ * LineMin long, the stroke no longer than LinePath x the distance between its ends (no
+ * back and forth), and no point further than LineDev x that distance from the line
+ * through the points (total least squares). The ends are the first and last points
+ * moved onto that line; within LineSnapDeg of level, upright or 45 degrees the line is
+ * turned there about its middle.
+ *
+ * Rectangle and ellipse:
+ *  1. Closed: the end comes back within CloseGap x the stroke's length of a point near
+ *     the start (an overshoot past the start is dropped), or it was drawn closed.
+ *  2. The outline is resampled to Samples evenly spaced points, so the slow (dense)
+ *     and fast (sparse) parts of the stroke count alike.
+ *  3. Convex hull, then the smallest rectangle around it (rotating calipers: one of
+ *     its sides lies on a hull edge). Hull area / rectangle area ("fill") is about 1 for
+ *     a rectangle, pi/4 = 0.785 for an ellipse and 0.5 for a triangle.
+ *  4. Rectangle: fill >= RectFill and the points lie near its sides (RMS distance to
+ *     the nearest side / mean side length <= RectErr).
+ *     Ellipse: fill within EllipseFill and the points lie near an ellipse whose centre
+ *     is their mean, axes from their covariance (PCA) and semi-axes a least-squares fit
+ *     of p u^2 + q v^2 = 1 in the axes' frame; error = RMS of (normalized radius - 1).
+ *  5. Tidy: an angle within SnapDeg of level becomes level; an ellipse whose axes are
+ *     within CircleRatio becomes a circle.
+ ***********************************************************************/
+#include clsOrientedBox.ahk2
+
+Class ShapeFit {
+   Static Samples     := 64            ; points on the resampled outline
+   Static CloseGap    := 0.15          ; end-to-start gap allowed, x stroke length
+   Static StartPart   := 0.2           ; the end may close onto this first part of the stroke
+   Static MinSize     := 10            ; px: smaller boxes are left as they are
+   Static RectFill    := 0.88
+   Static RectErr     := 0.05
+   Static EllipseFill := [0.70, 0.88]
+   Static EllipseErr  := 0.09
+   Static SnapDeg     := 8
+   Static CircleRatio := 0.9
+   Static LineMin     := 20            ; px: shorter strokes stay as they are
+   Static LinePath    := 1.1           ; stroke length / end-to-end distance, at most
+   Static LineDev     := 0.04          ; farthest point from the line / its length, at most
+   Static LineSnapDeg := 5
+
+   /**
+    * Recognize a stroke
+    * @param {Array} xs - X of the points (snip coordinates)
+    * @param {Array} ys - Y of the points
+    * @param {Boolean} [closed=false] - The stroke was drawn closed (no gap test)
+    * @returns {Object|Integer} {Kind: "Line", X1, Y1, X2, Y2, Err},
+    *   {Kind: "Rect"|"Ellipse", Box: OrientedBox, Err, Fill}, or 0
+    */
+   Static Fit(xs, ys, closed := false) {
+      If (xs.Length != ys.Length)
+         Return 0
+      If (line := this.FitLine(xs, ys))
+         Return line
+      If (xs.Length < 4)
+         Return 0
+      If NOT closed {
+         If NOT (first := this._CloseIndex(xs, ys))
+            Return 0
+         If (first > 1) {
+            ; Overshoot: the outline starts where the end came back to
+            xs := xs.Clone(), ys := ys.Clone()
+            xs.RemoveAt(1, first - 1), ys.RemoveAt(1, first - 1)
+         }
+      }
+      If NOT this._Resample(xs, ys, &px, &py)
+         Return 0
+      If NOT (rc := this._MinRect(px, py, &hullArea))
+         Return 0
+      If (Min(rc.W, rc.H) < this.MinSize)
+         Return 0
+      fill := hullArea / (rc.W * rc.H)
+      best := 0
+      If (fill >= this.RectFill) {
+         err := this._RectErr(px, py, rc)
+         If (err <= this.RectErr)
+            best := { Kind: "Rect", Box: rc, Err: err }
+      } Else If (fill >= this.EllipseFill[1] AND fill <= this.EllipseFill[2]) {
+         If ((el := this._FitEllipse(px, py)) AND el.Err <= this.EllipseErr)
+            best := { Kind: "Ellipse", Box: el.Box, Err: el.Err }
+      }
+      If NOT best
+         Return 0
+      best.Box := this._Tidy(best.Box, best.Kind)
+      best.Fill := fill
+      Return best
+   }
+
+   /**
+    * Straight line through a stroke (see the header)
+    * @returns {Object|Integer} {Kind: "Line", X1, Y1, X2, Y2, Err}, or 0
+    */
+   Static FitLine(xs, ys) {
+      n := xs.Length
+      If (n < 2)
+         Return 0
+      chord := this._Dist(xs[1], ys[1], xs[n], ys[n])
+      If (chord < this.LineMin)
+         Return 0
+      L := 0
+      Loop n - 1
+         L += this._Dist(xs[A_Index], ys[A_Index], xs[A_Index + 1], ys[A_Index + 1])
+      If (L > this.LinePath * chord)
+         Return 0
+      ; Direction: total least squares (the points' long axis)
+      mx := my := 0
+      Loop n
+         mx += xs[A_Index], my += ys[A_Index]
+      mx /= n, my /= n
+      sxx := syy := sxy := 0
+      Loop n {
+         dx := xs[A_Index] - mx, dy := ys[A_Index] - my
+         sxx += dx * dx, syy += dy * dy, sxy += dx * dy
+      }
+      ang := ATan2(2 * sxy, sxx - syy) / 2
+      c := Cos(ang), s := Sin(ang)
+      dmax := 0
+      Loop n
+         dmax := Max(dmax, Abs((ys[A_Index] - my) * c - (xs[A_Index] - mx) * s))
+      If (dmax > this.LineDev * chord)
+         Return 0
+      ; The ends moved onto the line, then turned about the middle when near a snap angle
+      t1 := (xs[1] - mx) * c + (ys[1] - my) * s
+      t2 := (xs[n] - mx) * c + (ys[n] - my) * s
+      midX := mx + (t1 + t2) / 2 * c, midY := my + (t1 + t2) / 2 * s
+      half := Abs(t2 - t1) / 2
+      a := ATan2((t2 - t1) * s, (t2 - t1) * c) * OrientedBox.RadToDeg   ; start -> end
+      a := OrientedBox.SnapAngle(a, 0, this.LineSnapDeg, 45) * OrientedBox.DegToRad
+      dx := half * Cos(a), dy := half * Sin(a)
+      Return { Kind: "Line", X1: midX - dx, Y1: midY - dy, X2: midX + dx, Y2: midY + dy, Err: dmax / chord }
+   }
+
+   /**
+    * Is the stroke closed: the point of its first part (StartPart of its length) nearest
+    * to the end, if the end is within CloseGap x the length of it
+    * @returns {Integer} index of that point (1 = the start), 0 if open
+    */
+   Static _CloseIndex(xs, ys) {
+      n := xs.Length, L := 0
+      Loop n - 1
+         L += this._Dist(xs[A_Index], ys[A_Index], xs[A_Index + 1], ys[A_Index + 1])
+      If (L <= 0)
+         Return 0
+      ex := xs[n], ey := ys[n]
+      bestI := 1, bestD := this._Dist(xs[1], ys[1], ex, ey), run := 0
+      Loop n - 2 {
+         i := A_Index + 1
+         run += this._Dist(xs[i - 1], ys[i - 1], xs[i], ys[i])
+         If (run > this.StartPart * L)
+            Break
+         If ((d := this._Dist(xs[i], ys[i], ex, ey)) < bestD)
+            bestD := d, bestI := i
+      }
+      Return (bestD <= this.CloseGap * L) ? bestI : 0
+   }
+
+   /**
+    * Resample the closed outline (back to the first point) to Samples evenly spaced points
+    * @returns {Boolean} false if it has no length
+    */
+   Static _Resample(xs, ys, &px, &py) {
+      n := xs.Length
+      cx := xs.Clone(), cy := ys.Clone()
+      cx.Push(xs[1]), cy.Push(ys[1])
+      cum := [0]
+      Loop n
+         cum.Push(cum[A_Index] + this._Dist(cx[A_Index], cy[A_Index], cx[A_Index + 1], cy[A_Index + 1]))
+      total := cum[n + 1]
+      If (total <= 0)
+         Return false
+      cnt := this.Samples, px := [], py := [], i := 1
+      Loop cnt {
+         t := (A_Index - 1) * total / cnt
+         While (i < n AND cum[i + 1] < t)
+            i++
+         seg := cum[i + 1] - cum[i]
+         f := (seg > 0) ? (t - cum[i]) / seg : 0
+         px.Push(cx[i] + f * (cx[i + 1] - cx[i]))
+         py.Push(cy[i] + f * (cy[i + 1] - cy[i]))
+      }
+      Return true
+   }
+
+   /**
+    * Convex hull (monotone chain), counter-clockwise in screen axes
+    * @returns {Array} of {X, Y}
+    */
+   Static _Hull(px, py) {
+      pts := []
+      Loop px.Length
+         pts.Push({ X: px[A_Index], Y: py[A_Index] })
+      ; Insertion sort by X, then Y (few points)
+      Loop pts.Length - 1 {
+         j := A_Index + 1, p := pts[j]
+         While (j > 1 AND (pts[j - 1].X > p.X OR (pts[j - 1].X = p.X AND pts[j - 1].Y > p.Y))) {
+            pts[j] := pts[j - 1]
+            j--
+         }
+         pts[j] := p
+      }
+      lower := [], upper := []
+      For p in pts {
+         While (lower.Length >= 2 AND this._Cross(lower[lower.Length - 1], lower[lower.Length], p) <= 0)
+            lower.Pop()
+         lower.Push(p)
+      }
+      Loop pts.Length {
+         p := pts[pts.Length - A_Index + 1]
+         While (upper.Length >= 2 AND this._Cross(upper[upper.Length - 1], upper[upper.Length], p) <= 0)
+            upper.Pop()
+         upper.Push(p)
+      }
+      lower.Pop(), upper.Pop()
+      lower.Push(upper*)
+      Return lower
+   }
+   Static _Cross(o, a, b) => (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X)
+
+   /**
+    * Smallest rectangle around the points: one side lies on a hull edge
+    * @param {Number} hullArea - Out: area of the convex hull
+    * @returns {OrientedBox|Integer} the rectangle, 0 if the points are on a line
+    */
+   Static _MinRect(px, py, &hullArea) {
+      hull := this._Hull(px, py)
+      hn := hull.Length
+      hullArea := 0
+      If (hn < 3)
+         Return 0
+      Loop hn {
+         a := hull[A_Index], b := hull[Mod(A_Index, hn) + 1]
+         hullArea += a.X * b.Y - b.X * a.Y
+      }
+      hullArea := Abs(hullArea) / 2
+      best := 0, bestArea := 1e30
+      Loop hn {
+         a := hull[A_Index], b := hull[Mod(A_Index, hn) + 1]
+         ex := b.X - a.X, ey := b.Y - a.Y
+         len := Sqrt(ex * ex + ey * ey)
+         If (len < 1e-9)
+            Continue
+         ux := ex / len, uy := ey / len
+         u1 := v1 := 1e30, u2 := v2 := -1e30
+         For p in hull {
+            dx := p.X - a.X, dy := p.Y - a.Y
+            u := dx * ux + dy * uy, v := dy * ux - dx * uy
+            u1 := Min(u1, u), u2 := Max(u2, u), v1 := Min(v1, v), v2 := Max(v2, v)
+         }
+         area := (u2 - u1) * (v2 - v1)
+         If (area < bestArea) {
+            bestArea := area
+            mu := (u1 + u2) / 2, mv := (v1 + v2) / 2
+            best := OrientedBox(a.X + mu * ux - mv * uy, a.Y + mu * uy + mv * ux
+                              , u2 - u1, v2 - v1, ATan2(uy, ux) * OrientedBox.RadToDeg)
+         }
+      }
+      Return (best AND best.W > 0 AND best.H > 0) ? best : 0
+   }
+
+   /**
+    * How far the points are from the rectangle's sides: RMS distance to the nearest side
+    * over the mean side length
+    */
+   Static _RectErr(px, py, box) {
+      hw := box.W / 2, hh := box.H / 2, sum := 0
+      Loop px.Length {
+         p := box.ToLocal(px[A_Index], py[A_Index])
+         d := Min(Abs(hw - Abs(p.X)), Abs(hh - Abs(p.Y)))
+         sum += d * d
+      }
+      Return Sqrt(sum / px.Length) / ((box.W + box.H) / 2)
+   }
+
+   /**
+    * Ellipse through the points: centre = their mean, axes from their covariance,
+    * semi-axes by least squares
+    * @returns {Object|Integer} {Box, Err}, 0 if no ellipse fits
+    */
+   Static _FitEllipse(px, py) {
+      cnt := px.Length, mx := 0, my := 0
+      Loop cnt
+         mx += px[A_Index], my += py[A_Index]
+      mx /= cnt, my /= cnt
+      sxx := syy := sxy := 0
+      Loop cnt {
+         dx := px[A_Index] - mx, dy := py[A_Index] - my
+         sxx += dx * dx, syy += dy * dy, sxy += dx * dy
+      }
+      ang := ATan2(2 * sxy, sxx - syy) / 2   ; direction of the long axis (radians)
+      c := Cos(ang), s := Sin(ang)
+      ; Minimize sum (p u^2 + q v^2 - 1)^2: 2x2 normal equations
+      s40 := s22 := s04 := s20 := s02 := 0
+      us := [], vs := []
+      Loop cnt {
+         dx := px[A_Index] - mx, dy := py[A_Index] - my
+         u2 := (dx * c + dy * s) ** 2, v2 := (dy * c - dx * s) ** 2
+         us.Push(u2), vs.Push(v2)
+         s40 += u2 * u2, s22 += u2 * v2, s04 += v2 * v2, s20 += u2, s02 += v2
+      }
+      det := s40 * s04 - s22 * s22
+      If (Abs(det) < 1e-12)
+         Return 0
+      p := (s20 * s04 - s22 * s02) / det
+      q := (s40 * s02 - s22 * s20) / det
+      If (p <= 0 OR q <= 0)
+         Return 0
+      sum := 0
+      Loop cnt
+         sum += (Sqrt(p * us[A_Index] + q * vs[A_Index]) - 1) ** 2
+      Return { Box: OrientedBox(mx, my, 2 / Sqrt(p), 2 / Sqrt(q), ang * OrientedBox.RadToDeg)
+             , Err: Sqrt(sum / cnt) }
+   }
+
+   /**
+    * Tidy a fitted box: angle into (-45, 45] (a quarter turn swaps the sides), level when
+    * within SnapDeg, and an ellipse with nearly equal axes becomes a circle
+    * @returns {OrientedBox}
+    */
+   Static _Tidy(box, kind) {
+      bw := box.W, bh := box.H, a := box.Angle
+      While (a > 45)
+         a -= 90, t := bw, bw := bh, bh := t
+      While (a <= -45)
+         a += 90, t := bw, bw := bh, bh := t
+      a := OrientedBox.SnapAngle(a, 0, this.SnapDeg, 90)
+      If (kind = "Ellipse" AND Min(bw, bh) / Max(bw, bh) >= this.CircleRatio)
+         bw := bh := (bw + bh) / 2, a := 0
+      Return OrientedBox(box.CX, box.CY, bw, bh, a)
+   }
+
+   Static _Dist(x1, y1, x2, y2) => Sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2)
+}

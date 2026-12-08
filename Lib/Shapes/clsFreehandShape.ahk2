@@ -572,6 +572,32 @@ Class FreeHandShape extends commonShape {
    }
 
    /**
+    * Pens (not highlighters, whiteout, smudge or arc arrows) can snap to a rectangle or
+    * an ellipse (Shapes.PenToShape)
+    */
+   CanSnapShape => (this.Shape = Shapes.SHAPE_PEN OR this.Shape = Shapes.SHAPE_WIDEPEN)
+   /**
+    * The stroke's points in snip coordinates, as drawn now (scaled from the original size
+    * as _DrawSurface does), and whether it was drawn closed
+    * @returns {Object} {xs, ys, Closed}
+    */
+   SnipPoints() {
+      C  := this.shapeCoord, og := this.OG
+      sx := og.W ? Min(C.W / og.W, 500) : 1
+      sy := og.H ? Min(C.H / og.H, 500) : 1
+      xs := [], ys := []
+      If (Type(this._Points) = "Buffer") {
+         Loop this._Points.Size // 8 {
+            o := (A_Index - 1) * 8
+            xs.Push(NumGet(this._Points, o, "Float") * sx + C.X)
+            ys.Push(NumGet(this._Points, o + 4, "Float") * sy + C.Y)
+         }
+      }
+      fn := (this.HasProp("DrawFunction") AND IsObject(this.DrawFunction)) ? this.DrawFunction.Name : ""
+      Return { xs: xs, ys: ys, Closed: (fn = "GDIp.DrawPolygon" OR fn = "GDIp.DrawClosedCurve") }
+   }
+
+   /**
     * Points property for managing the freehand coordinate buffer
     * @type {Buffer}
     */

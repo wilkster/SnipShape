@@ -170,6 +170,8 @@ Class Shapes {
       this.widePenThickness      := IniReadValue("Freehand Shape", "Wide Pen Thickness", 14)
       this.penOpacity            := IniReadValue("Freehand Shape", "Pen Opacity", 0xFF)
       this.PenSmoothFactor       := IniReadValue("Freehand Shape", "Pen Smoothing Factor", "Low")
+      ; Snap to shape: a pen stroke that looks like a line, rectangle or ellipse becomes one
+      this.PenSnapShape          := IniReadValue("Freehand Shape", "Pen Snap To Shape", 0) ? 1 : 0
       ; Highlighters / Redact
       this.highLightThickness    := IniReadValue("Highlight Shape", "Highlight/Whiteout Factor", 18)
       this.HighlightSmoothFactor := IniReadValue("Highlight Shape", "Highlight/Whiteout Smoothing Factor", "High")
@@ -893,6 +895,13 @@ Class Shapes {
                ShapeObj.Close(true)
                SnipObj.OCRShape(ShapeObj)
             Default:
+               ; Snap to shape (pens): a stroke that looks like a line, a rectangle or an
+               ; ellipse is replaced by one, which gets the undo entry below
+               If (newShape AND this.PenSnapShape AND ShapeObj.HasMethod("SnipPoints")
+                  AND (body := this.PenToShape(ShapeObj))) {
+                  ShapeObj.Close(true)
+                  ShapeObj := body
+               }
                ; e.g. highlighters pick their blend from the area now under them
                ShapeObj.AfterDraw()
                if (newShape) {
@@ -1271,6 +1280,64 @@ Class Shapes {
          Default:
       }
       Return CloneObj ?? 0   ; the copy (the shape bar selects it)
+   }
+
+   /**
+    * Snap to shape: make the line, rectangle or ellipse a pen stroke looks like (ShapeFit),
+    * in the stroke's place in the z-order, with its color, thickness and opacity (boxes:
+    * no fill and no outline). The stroke is left as it is (the caller closes it) and no
+    * undo is posted.
+    * @param {FreeHandShape} pen
+    * @returns {LineShape|BodyShape|Integer} the new shape, 0 if the stroke isn't a pen or
+    *   fits none of them
+    */
+   Static PenToShape(pen) {
+      If NOT pen.CanSnapShape
+         Return 0
+      pts := pen.SnipPoints()
+      If NOT (fit := ShapeFit.Fit(pts.xs, pts.ys, pts.Closed))
+         Return 0
+      Switch fit.Kind {
+         Case "Line":    body := pen.Gui.AddNewShape(this.SHAPE_LINE)
+         Case "Ellipse": body := pen.Gui.AddNewShape(this.SHAPE_ELLIPSE)
+         Default:        body := pen.Gui.AddNewShape(this.SHAPE_RORECT)
+      }
+      body.Color          := pen.Color
+      body.shapeThickness := pen.shapeThickness
+      body.shapeOpacity   := pen.shapeOpacity
+      body.LineType       := "Solid"
+      If (fit.Kind = "Line") {
+         body.shapeCoord := { X1: Round(fit.X1), Y1: Round(fit.Y1), X2: Round(fit.X2), Y2: Round(fit.Y2) }
+         body.Refresh()
+      } Else {
+         body.fillOpacity        := 0
+         body.outlineThickFactor := 0
+         body.Roundness          := 0
+         body.SetBox(fit.Box)
+      }
+      body.SetZOrder({ ZAbove: WindowAbove(pen.hWnd) })
+      pen.Gui.Dirty++
+      Return body
+   }
+
+   /**
+    * Snap to shape for pen strokes already drawn (shape bar button): each stroke that
+    * looks like a line, a rectangle or an ellipse is replaced by one. One undo step for all.
+    * @param {Array} list - shapes (those that aren't pens are skipped)
+    * @returns {Map} stroke -> the shape that replaced it
+    */
+   Static ConvertPens(list) {
+      done := Map()
+      tag  := UnDo.NewTag("ToShape")
+      For ShapeObj in list {
+         If NOT (ShapeObj.HasMethod("SnipPoints") AND (body := this.PenToShape(ShapeObj)))
+            Continue
+         ShapeObj.PostAction(UnDo.DELETE_SHAPE, tag)
+         ShapeObj.Close(true)
+         body.PostAction(UnDo.ADD_SHAPE, tag)
+         done[ShapeObj] := body
+      }
+      Return done
    }
 
    /**

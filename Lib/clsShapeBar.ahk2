@@ -337,6 +337,8 @@ Class ShapeBar extends DrawnBar {
          } Else If (more.Length) {
             cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, shp) })
          }
+         If (shp.HasProp("CanSnapShape") AND shp.CanSnapShape)
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip, Action: this._SnapConvert.Bind(this, [shp]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Duplicate.ico", Tip: "Duplicate selected shape (Ctrl-D)", Action: this._Duplicate.Bind(this, shp) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape (Ctrl-C)", Action: (*) => ShapeGroup.CopyShapes(shp.Gui, [shp]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shape (Del)", Action: (*) => ShapeSelect.Delete() })
@@ -348,8 +350,19 @@ Class ShapeBar extends DrawnBar {
                cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off for the selected pictures", On: (*) => ShapeGroup.AllShadowed(), Action: (*) => ShapeGroup.ToggleShadow() })
                Break
             }
+         ; Pen strokes among them: snap them to shapes
+         For ShapeObj in ShapeGroup.List
+            If (ShapeObj.HasProp("CanSnapShape") AND ShapeObj.CanSnapShape) {
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip, Action: (*) => this._SnapConvert(ShapeGroup.List.Clone()) })
+               Break
+            }
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shapes (Ctrl-C)", Action: (*) => ShapeGroup.CopyToClipboard(true) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shapes (Del)", Action: (*) => ShapeGroup.Delete() })
+      } Else If (content.Shape = Shapes.SHAPE_PEN OR content.Shape = Shapes.SHAPE_WIDEPEN) {
+         ; Draw mode, pens: snap each stroke to a line, rectangle or ellipse as it is drawn
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png"
+            , Tip: "Snap to shape: a stroke that looks like a line, a rectangle or an ellipse becomes one (on/off)"
+            , On: (*) => Shapes.PenSnapShape, Action: this._SnapToggle.Bind(this) })
       }
       this.Items := [{ Kind: "Icon", Def: 0, X: pad, Y: pad, W: icoW, H: rowH }]
       left := pad + icoW + gap
@@ -1384,6 +1397,35 @@ Class ShapeBar extends DrawnBar {
       shp.ResetSize()
       shp.Gui.Dirty++
       focusBorder.ShowSelected(true)
+   }
+   Static SnapConvertTip := "Snap to shape: strokes that look like a line, a rectangle or an ellipse become one"
+   /**
+    * Draw mode, pens: turn Snap to shape on or off for the strokes drawn next
+    */
+   Static _SnapToggle(*) {
+      Shapes.PenSnapShape := Shapes.PenSnapShape ? 0 : 1
+      this.Redraw()   ; the button's pressed look
+   }
+   /**
+    * Snap selected pen strokes to shapes (Shapes.ConvertPens, one undo step) and select
+    * what they became, with the strokes that stayed
+    * @param {Array} list - the selected shapes
+    */
+   Static _SnapConvert(list, *) {
+      snip := list.Length ? list[1].Gui : 0
+      done := Shapes.ConvertPens(list)
+      If NOT done.Count {
+         qTrayTip("No line, rectangle or ellipse found in the stroke" (list.Length > 1 ? "s" : ""), 2)
+         Return
+      }
+      sel := []
+      For ShapeObj in list
+         sel.Push(done.Get(ShapeObj, ShapeObj))
+      If (sel.Length = 1) {
+         ShapeSelect.Select(sel[1])
+         focusBorder.ShowSelected(true)
+      } Else
+         ShapeGroup.Select(snip, sel)
    }
    /**
     * Duplicate the selected shape (as Ctrl-D / the shape menu) and select the copy, so the

@@ -641,6 +641,19 @@ are drawn. At **Extreme** the finished stroke is smoothed again when the button 
 the hand. The Arc Arrow uses this setting by default. With Shift held, straight lines are drawn, and a pause marks a 
 corner exactly where the mouse stopped.
 
+**Snap to shape** (the circle-and-square button on the Pen and Wide Pen shape bar) turns rough shapes into neat ones.
+While it is on, a stroke that looks like a straight line, a rectangle or an ellipse is replaced by one when you
+release the button, with the same color, thickness and opacity:
+
+- A nearly straight stroke becomes a line between where you started and stopped. Within 5° of level, upright or 45°
+  it is set to that angle.
+- A closed stroke can become a rectangle or an ellipse, with no fill, turned to the angle you drew it at (within 8° of
+  level it is made level). An ellipse that is nearly round becomes a circle.
+- Other strokes (a curve, a triangle, a scribble) stay as you drew them.
+
+The setting is remembered. With pen strokes already drawn, select one or more and
+press the same button on the shape bar to convert the ones that fit, in one undo step.
+
 ## 🟨 Highlighters
 
 | Key | Action                                                             |
