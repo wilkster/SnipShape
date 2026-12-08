@@ -358,21 +358,28 @@ Class DrawnBar {
          DrawnBar._AfterMenu(snip, hwnd)
    }
    Static _menuDepth := 0   ; bar menus open (see _GuardedMenu)
+   ; The left mouse button is down now (physical state; tests replace it)
+   Static _LeftDown() => DllCall("GetAsyncKeyState", "Int", 0x01, "Short") & 0x8000   ; VK_LBUTTON
    /**
-    * While a bar menu is open (timer): if the menu is below the snip, put it on top.
+    * While a bar menu is open (timer): if the snip or a bar is above the menu, put the menu
+    * on top.
     * Seen in the real app (logged 2026-11-26): opening a second toolbar category menu right
     * after the first, the new menu came up below the snip (and the toolbar/shape bar), at
     * once, not covered later; the first check puts it on top.
+    * With an always-on-top snip (topmost, as the bars) a menu could also come up above the
+    * snip but below the shape bar (2026-12-08), so the bars are checked too.
     * @param {Integer} snipHwnd
     */
    Static _KeepMenuOnTop(snipHwnd) {
       If NOT (m := WinExist("ahk_class #32768 ahk_pid " DllCall("GetCurrentProcessId")))
          Return
       h := m
-      While (h := DllCall("GetWindow", "Ptr", h, "UInt", 2, "Ptr"))   ; GW_HWNDNEXT: below the menu
-         If (h = snipHwnd)
-            Return                                                    ; menu is above the snip
-      SetWindowTop(m)   ; HWND_TOPMOST, no move/size/activate
+      While (h := DllCall("GetWindow", "Ptr", h, "UInt", 3, "Ptr")) {   ; GW_HWNDPREV: above the menu
+         If (h = snipHwnd OR DrawnBar._bars.Has(h)) {
+            SetWindowTop(m)   ; HWND_TOPMOST, no move/size/activate
+            Return
+         }
+      }
    }
    /**
     * A bar's menu or popup closed: activate the snip again, or if another window was

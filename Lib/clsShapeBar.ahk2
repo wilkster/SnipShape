@@ -49,6 +49,10 @@ Class ShapeBar extends DrawnBar {
    Static _valSig  := ""      ; values last drawn
    Static _cancel  := false   ; Esc pressed while dragging
    Static _wheel   := 0       ; last wheel change of shapes {Key, Tick, Id}
+   Static _menuItem   := 0    ; cell whose menu is open (_CellMenu)
+   Static _wasUp      := false
+   Static _pressTimer := 0
+   Static _lastClosed := 0    ; {Item, Tick}: a press on the bar closed that cell's menu
    ; Titles that are too long for a cell
    Static ShortTitles := Map("outlineThickFactor", "Outline Width", "FillOutline", "Border",
       "TCOpacity", "Center Opacity", "TagScheme", "Numbering", "OLOpacity", "Edge Opacity",
@@ -465,15 +469,33 @@ Class ShapeBar extends DrawnBar {
     */
    Static Click() {
       ; The color popup is open (the bar doesn't take the focus, so it stays): close it
-      If (DrawnBar.MenuSnip) {
-         If ColorPopDown.IsShown {
-            ColorPopDown._hideMe()
-            WinActivate(DrawnBar.MenuSnip)
-         }
+      If (DrawnBar.MenuSnip AND ColorPopDown.IsShown) {
+         ColorPopDown._hideMe()
+         WinActivate(DrawnBar.MenuSnip)
          Return
       }
       idx  := this._MouseItem(&x, &y)
       item := idx ? this.Items[idx] : 0
+      ; The press that closed this cell's own menu (_MenuPress): don't open it again
+      lc := this._lastClosed
+      If (item AND lc AND lc.Item = item AND A_TickCount - lc.Tick < 300)
+         Return
+      ; A menu closed by this press is still finishing: act once it has
+      If (DrawnBar.MenuSnip) {
+         If (item AND item.Kind != "Icon" AND item.Kind != "Slider")
+            this._ClickLater(item, A_TickCount)
+         Return
+      }
+      this._ClickItem(item, x, y)
+   }
+   ; Retry until the bar menu that was open is gone (at most a second)
+   Static _ClickLater(item, tick) {
+      If NOT DrawnBar.MenuSnip
+         this._ClickItem(item, 0, 0)
+      Else If (A_TickCount - tick < 1000)
+         SetTimer(this._ClickLater.Bind(this, item, tick), -20)
+   }
+   Static _ClickItem(item, x, y) {
       Switch item ? item.Kind : "Icon" {
          Case "Icon":   this._DragBar()
          Case "Slider": this._DragSlider(item, x, y)
@@ -595,8 +617,42 @@ Class ShapeBar extends DrawnBar {
       WinGetPos(&wX, &wY,,, this.hWnd)
       ; Menu.Show activates the script's main window: the snip ignores that meanwhile
       ; (DrawnBar._GuardedMenu), or it would leave draw mode and hide the bar
-      this._GuardedMenu(this.SnipObj, ShowIt)
+      this._ItemMenu(item, ShowIt)
       ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
+   }
+   /**
+    * Show a cell's menu (ShowIt blocks until it closes) while the snip ignores the menu's
+    * activation (_GuardedMenu). A menu holds the mouse and doesn't take a press on the bar
+    * (one of this script's windows, never activated) as a click outside it: it keeps the
+    * press waiting. So a timer closes the menu on a new press on the bar; the waiting press
+    * then reaches Click, which opens the cell pressed (not the same cell again: a toggle).
+    * As ButtonBar._MenuSlide.
+    * @param {Object} item - the cell the menu belongs to
+    * @param {Func} ShowIt
+    */
+   Static _ItemMenu(item, ShowIt) {
+      this._pressTimer := this._pressTimer || this._MenuPress.Bind(this)
+      this._menuItem := item
+      this._wasUp := false   ; a press counts only after the button has been released
+      SetTimer(this._pressTimer, 40)
+      Try
+         this._GuardedMenu(this.SnipObj, ShowIt)
+      Finally {
+         SetTimer(this._pressTimer, 0)
+         this._menuItem := 0
+      }
+   }
+   ; Timer while a cell's menu is open: a new left press on the bar closes it
+   Static _MenuPress() {
+      If NOT this._LeftDown() {
+         this._wasUp := true
+         Return
+      }
+      If (this._wasUp AND this.MouseOver) {
+         SetTimer(this._pressTimer, 0)
+         this._lastClosed := { Item: this._menuItem, Tick: A_TickCount }
+         EndMenu()
+      }
    }
    ; The menu shows labels: the value is the one at the item's position
    Static _ValuePicked(d, ItemName, ItemPos, *) {
@@ -619,7 +675,7 @@ Class ShapeBar extends DrawnBar {
       If (icon := this._ColorIcon(clr, this._Px(16)))
          M.SetIcon(txt, "HICON:" icon)   ; the menu owns it
       WinGetPos(&wX, &wY,,, this.hWnd)
-      this._GuardedMenu(this.SnipObj, ShowIt)
+      this._ItemMenu(item, ShowIt)
       ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
    }
    /**
@@ -743,7 +799,7 @@ Class ShapeBar extends DrawnBar {
          Try M.SetIcon(a.Text, Settings.Asset(a.Icon))
       }
       WinGetPos(&wX, &wY,,, this.hWnd)
-      this._GuardedMenu(this.SnipObj, ShowIt)
+      this._ItemMenu(item, ShowIt)
       ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
    }
 
@@ -872,7 +928,7 @@ Class ShapeBar extends DrawnBar {
       If (cur < 0 AND NOT mixed)
          M.Check(txt)
       WinGetPos(&wX, &wY,,, this.hWnd)
-      this._GuardedMenu(this.SnipObj, ShowIt)
+      this._ItemMenu(item, ShowIt)
       ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
    }
 

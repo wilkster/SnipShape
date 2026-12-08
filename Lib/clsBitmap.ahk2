@@ -858,15 +858,191 @@ Class BitMap {
     * Make a color transparent (in place) in a premultiplied picture: pixels whose color, with
     * their opacity taken out, is within threshold of fromRGB on each channel become exactly
     * toARGB, partly see-through pixels included. The default 0x01000000 is see-through but
-    * still catches clicks.
+    * still catches clicks. The anti-aliased edges next to them are unmixed: an edge pixel
+    * that is part background and part foreground keeps only its foreground share, as a
+    * partly see-through pixel, so no halo of the old background is left (see ColorToAlpha).
     * @param uBitmap hBitmap or pBitmap
     * @param fromRGB the color to make transparent (any alpha bits are ignored)
     * @param {Integer} [threshold=5] per-channel tolerance (0 = exact)
     * @param {Integer} [toARGB=0x01000000] premultiplied value for the matched pixels
+    * @param {Integer} [radius=2] edge width in pixels to unmix (0-3; 0 = background only)
     * @returns {Integer} number of pixels changed (pixels already equal to toARGB aren't counted)
     */
-   Static MakeColorTransparent(uBitmap, fromRGB, threshold := 5, toARGB := 0x01000000) {
-      Return BitMap.ReplaceBitmapColor(uBitmap, fromRGB, toARGB, 3, threshold)
+   Static MakeColorTransparent(uBitmap, fromRGB, threshold := 5, toARGB := 0x01000000, radius := 2) {
+      Return BitMap.ColorToAlpha(uBitmap, fromRGB, threshold, toARGB, radius)
+   }
+   /**
+    * Replace a background color (in place) in a premultiplied picture. Pixels within threshold
+    * of fromRGB (straight color, each channel) become toRGB at their own alpha, keeping their
+    * offset from fromRGB (toRGB + (pixel - fromRGB)), so shading and noise carry over: with
+    * radius 0 this is exactly RecolorColor's RGB mode. The anti-aliased edges next to them
+    * keep their foreground share, and their background share becomes toRGB, so text and
+    * lines blend into the new color with no fringe of the old one. Light areas that are not
+    * edges are left alone (see ColorToAlpha). RecolorColor's hue mode is still the one for
+    * every shade of a color, or thin lines with no pixel close to it.
+    * @param uBitmap hBitmap or pBitmap
+    * @param fromRGB the background color (any alpha bits are ignored)
+    * @param toRGB the new background color (any alpha bits are ignored)
+    * @param {Integer} [threshold=12] per-channel tolerance (0 = exact)
+    * @param {Integer} [radius=2] edge width in pixels to unmix (0-3; 0 = background only)
+    * @returns {Integer} number of pixels changed
+    */
+   Static ReplaceBackgroundColor(uBitmap, fromRGB, toRGB, threshold := 12, radius := 2) {
+      Return BitMap.ColorToAlpha(uBitmap, fromRGB, threshold, 0x01000000, radius, Integer(toRGB) & 0xFFFFFF)
+   }
+   /**
+    * The machine-code routine behind MakeColorTransparent (MCode/ColorToAlpha.cpp): call that.
+    * Background pixels become toARGB. A pixel within radius of the background and of a
+    * neighbor that is clearly further from it is a mix of the two: it gets the share of that
+    * neighbor's color it holds as its alpha, and the color that looks the same as before over
+    * the old background. Solid edges and the rims of pale areas are left alone.
+    * With fillRGB (an RGB color, not -1) the background is replaced by that color instead of
+    * made transparent: background pixels become it at their own alpha, keeping their offset
+    * from fromRGB, and an edge pixel's background share becomes it (see ReplaceBackgroundColor).
+    * Works on a copy of the pixels so neighbors are read unchanged (freed on return).
+    * @param uBitmap hBitmap or pBitmap (premultiplied)
+    * @returns {Integer} number of pixels changed
+    */
+   Static ColorToAlpha(uBitmap, fromRGB, threshold := 5, toARGB := 0x01000000, radius := 2, fillRGB := -1) {
+      Static mCodeFunc := 0
+      If (mCodeFunc = 0) {
+         ; gcc -O3 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns -fno-stack-protector
+         ;     -fno-asynchronous-unwind-tables -fno-pic (-m64 / -m32), .text as base64, no imports
+         If (A_PtrSize = 8) {
+            x64 := "
+            (
+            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
+            kJCQkJCQkJCQkJCQkJCQkJA=
+            )"
+            mCodeFunc := Bitmap.GetMcodePtr(x64)
+         } Else {
+            x86 := "
+            (
+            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
+            )"
+            mCodeFunc := Bitmap.GetMcodePtr(, x86)
+         }
+      }
+      If NOT mCodeFunc {
+         elog("Failed to compile MCode")
+         Return 0
+      }
+      fromRGB := Integer(fromRGB) & 0xFFFFFF
+      toARGB  := Integer(toARGB)
+      fillRGB := Integer(fillRGB) < 0 ? -1 : Integer(fillRGB) & 0xFFFFFF
+      ; Find the pixels (a pBitmap stays locked until the end)
+      iData := 0
+      Switch BitMap.getImageType(uBitmap) {
+         Case "pBitmap":
+            GDIp.GetImageDimensions(uBitmap, &w, &h)
+            ; Locked as premultiplied: a straight ARGB bitmap is converted for us
+            If GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &pBits, &iData, 3, 0xE200B)
+               Return 0   ; not locked (LockBits warned)
+         Case "hBitmap":
+            res := BitMap.GetDIBSectionInfo(uBitmap)
+            pBits := res.ptr, w := res.w, h := res.h, stride := res.stride
+         Default:
+            Return 0
+      }
+      changed := 0
+      If (pBits AND w > 0 AND h > 0) {
+         If (stride < 0)   ; rows run backwards in memory: start from the lowest row
+            pBits += (h - 1) * stride, stride := -stride
+         ; Neighbors are read from an unchanged copy; both buffers are freed on return
+         srcCopy := Buffer(stride * h)
+         DllCall("RtlMoveMemory", "Ptr", srcCopy, "Ptr", pBits, "UPtr", stride * h)
+         scratch := Buffer(w * h)
+         changed := DllCall(mCodeFunc, "Ptr", pBits, "Ptr", srcCopy, "Ptr", scratch, "Int", w, "Int", h,
+            "Int", stride, "UInt", fromRGB, "UInt", toARGB, "Int", threshold, "Int", radius, "Int", fillRGB, "Int")
+      }
+      If (iData)
+         GDIp.UnlockBits(uBitmap, &iData)
+      Return changed
    }
    /**
     * Recolor one color (in place) in a premultiplied picture. Pixels of any opacity match, and
@@ -881,13 +1057,13 @@ Class BitMap {
     * @param {Integer} [hue=true] match by hue; grays never match by hue
     * @returns {Integer} number of pixels changed
     */
-   Static RecolorColor(uBitmap, fromRGB, toRGB, threshold := 8, hue := true) {
+   Static RecolorColor(uBitmap, fromRGB, toRGB, threshold := 8, hue := false) {
       Return BitMap.ReplaceBitmapColor(uBitmap, fromRGB, toRGB, 2, threshold, hue)
    }
    /**
-    * The machine-code color routine behind SwapPixelValue (mode 1), RecolorColor (mode 2) and
-    * MakeColorTransparent (mode 3): call those. Pictures are premultiplied ARGB. Modes are
-    * described in MCode/ReplaceColor.cpp; any other mode changes nothing.
+    * The machine-code color routine behind SwapPixelValue (mode 1) and RecolorColor (mode 2):
+    * call those. Making a color transparent is ColorToAlpha. Pictures are premultiplied
+    * ARGB. Modes are described in MCode/ReplaceColor.cpp; any other mode changes nothing.
     * @param uBitmap hBitmap or pBitmap
     * @returns {Integer} number of pixels changed
     */
@@ -899,85 +1075,76 @@ Class BitMap {
          If (A_PtrSize = 8) {
             x64 := "
             (
-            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
+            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
+            kJCQkJA=
             )"
             mCodeFunc := Bitmap.GetMcodePtr(x64)
          } Else {
             x86 := "
             (
-            g+xMi0wkVItEJGiFyQ+OHQUAAItUJFiF0g+OEQUAAI1Q/4P6Ag+HBQUAAItMJGCJXCQ8iXQkQMHpEIl8JESJTCQUi0wkYIlsJEjB
-            6QiJTCQsi0wkZMHpGIlMJBiLTCRkwekQiUwkJItMJGTB6QiJTCQMg/gBD4STCAAAi3QkbDHShfYPSVQkbIlUJAiD+AMPhDsHAAAP
-            tnwkYA+2dCQsD7ZEJBQPtmwkDDn3ifKJfCQYD03XicGJRCQoieuJdCQcOdAPTMo5xg9Oxg+2dCQkiUwkEDn4D0/HD7Z8JGQ57w9N
-            3zneidmJXCQ0ifMPTc459Q9O3YkMJDn7idkPT8+Jy4lMJDiLDCQp2YlMJDCLTCQQKcGJTCQED4QlBAAAOVQkKA+NxwgAAItcJCiL
-            TCQcx0QkIAAABACLRCQYidop2CnKO0wkEA9E0LgAAAIAD0VEJCCJRCQgidCLXCQEweAQhdKJ2g+IaQgAAMHqHwHa0foB0ItMJCCZ
-            93wkBItUJDgBwY2BAAAGAA9JwTHJiUQkIDkUJHRUO3QkNA+NZAgAAInyifi7AAAEACnwKeo7LCQPRNC4AAACAA9E2InQi0wkMMHg
-            EIXSicoPiBMIAADB6h8BytH6AdCZ93wkMI0MGI2BAAAGAIXJD0jIi1QkcItcJGyF0g+UwIXbD57CCNAPhe0DAACDfCQEBw+O4gMA
-            AIt0JAi4tAAAAMdEJBwAAAAAOcYPTsYrTCQgiUwkKIsMJI0UQLgXbMEWweIRweoD9+LB6gKJVCQYhckPhcAHAACLBCQx0otMJFAx
-            /8HgEPd0JBDHRCQQAAAAAIlEJDCNdCYAxwQkAAAAAInNiXwkNIlMJFDpwAAAAGaQLo20JgAAAACNngAA+/+4AAAEACnYOdgPT8Mx
-            24XAD0jDuwAAAQA52A9Pw4nLD6/CBQCAAADB+BApw4hdAI2eAAD9/7gAAAQAKdg52A9PwzHbhcAPSMO7AAABADnYD0/DicsPr8IF
-            AIAAAMH4ECnDiF0BjZ4AAP//uAAABAAp2DnYD0/DMduFwA9Iw7sAAAEAOdgPT8MPr8IFAIAAAMH4ECnBg0QkEAGITQKDBCQBg8UE
-            iwQkOUQkVA+OMgIAAA+2TQOFyXTkD7ZFAA+2XQEPtlUCgfn/AAAAdQo4RCRgD4RUAgAAD7b7OfiJ+4n+D03YOdqJXCQED03aOfgP
-            TvCJXCQIOdYPT/Ip83SfO1QkBA+NwwEAAInWKdDHRCQEAAAEACn+O3wkCA9E8LgAAAIAD0VEJASJRCQEidqJ8MHqH8HgEAHa0fqF
-            9nkC99oB0It0JASJ35n3+wHGjYYAAAYAD0jwwecIjQTNAAAAACnfOccPjDT///+J8itUJCCJ0PfYD0nQuAAABgAp0IH6AQADAA9N
-            0DtUJBgPjw3///+LXCQIi0QkMLr/AAAAD6/DBQCAAADB6BA50A9HwjnID07IidjR+AH4mff7i1QkHA+v0Lj/AAAAgcIAgAAAweoQ
-            OcIPR9C4gYCAgA+v0YPCf/fiweoHA3QkKA+ILAEAAI2GAAD6/4H+//8FAA9P8I2+AAABAIH///8FAA+P6/3//7gAAAQAicMp+zn7
-            D0/fMf+F2w9I378AAAEAOfsPT9+Jzw+v2oHDAIAAAMH7ECnfifuIXQCNngAAAwCB+///BQAPj9r9//8p2DnYD0/DMduFwA9Iw7sA
-            AAEAOdgPT8OJyw+vwgUAgAAAwfgQKcOIXQGNngAABQCB+///BQAPjtn9///pzv3//410JgDHRCQQAAAAAItEJBCDxEzCJACLRCQw
-            hcAPhKIAAADHRCQgAAAAAOk6/P//Lo10JgCJ/sdEJAQAAAAAKcbpT/7//420JgAAAACLfCQ0i0wkUANMJFyDxwE5fCRYD4/f/P//
-            i0QkEItcJDyLdCRAi3wkRItsJEiDxEzCJAAujXQmAIHGAAAGAOnY/v//Lo10JgA4XCQsD4Wi/f//OFQkFA+FmP3//w+2RCRkD7ZM
-            JCSIRQAPtkQkDIhFAek8/f//ZpArfCQYK2wkHDHbx0QkEAAAAAArdCQoi0wkUIl8JDCJbCQ0iXQkOGaQLo20JgAAAADHBCQAAAAA
-            ic6JXCQsiUwkUI20JgAAAAAujbQmAAAAAA+2TgOJy4XJD4RDAQAAD7Yui3wkGItUJAgPr/mJ6IlsJATB4AgPr9Ep6Cn4iceD6oD3
-            3w9I+DnXD48TAQAAD7Z+AYn4iXwkDMHgCCn4i3wkHA+v+Sn4icf33w9I+DnXD4/sAAAAD7ZGAonHweAIKfiJfCQUi3wkKA+v+Sn4
-            icf33w9I+DnXD4/FAAAAi0QkNItUJDAPr8EPr9GJxYtEJDgPr8GJRCQgidDB+B8kAo18EH+4gYCAgPfviejB+B8kAgH6wf8fjWwo
-            f7iBgICAwfoHKfqJVCQk9+2NPCqLVCQgwf0fwf8HidAp78H4HyQCjWwQf4tEJAzGRCQMAAHHuIGAgID37Y0EKsH9H8H4Bynoi2wk
-            BANEJBQDbCQkeAs56YnqD0zRiFQkDA+2VCQMiBYx0oX/eAc5+Yn6D0zTiFYBhcB4RDnBD03Yg0QkEAGIXgKDBCQBg8YEiwQkOUQk
-            VA+Pm/7//4tcJCyLTCRQA0wkXIPDATlcJFgPj2L+///pzv3//y6NdCYAMdvrvY10JgAPtmwkYItcJFDHRCQQAAAAADHSiSwki2wk
-            VI22AAAAAA+2TCQsiVQkHInYMf+JXCRQiUwkBOmgAAAAjbYAAAAAidqLdCQIweIIKdqLHCQPr/EPr9mD7oAp2onT99sPSNo5839s
-            D7ZYAYnaweIIKdqLXCQED6/ZKdqJ0/fbD0jaOfN/TQ+2WAKJ2sHiCCnaD7ZcJBQPr9kp2onR99kPSMo58X8tD7ZMJGSDRCQQAYgI
-            D7ZMJAyISAEPtkwkJIhIAg+2TCQYiEgDkC6NtCYAAAAAg8cBg8AEOf1+Rg+2SAOFyXTuD7YYOlwkZA+FUf///w+2VCQMOFABD4VD
-            ////D7ZUJCQ4UAIPhTX///87TCQYD4Ur////67mQLo20JgAAAACLVCQci1wkUANcJFyDwgE5VCRYD4/n/v//6YP8//+LRCRgx0Qk
-            EAAAAAAx9otsJCyLfCRQwegYi1wkVItMJGCIBCSNtgAAAAAujbQmAAAAAIlMJGCJ+DHS6yCNtgAAAAAujbQmAAAAAC6NtCYAAAAA
-            g8IBg8AEOdN+Tg+2TCRgOAh17YnpOEgBdeYPtkwkFDhIAnXcD7YMJDhIA3XTD7ZMJGSDRCQQAYgID7ZMJAyISAEPtkwkJIhIAg+2
-            TCQYiEgD660ujXQmAItMJGCDxgEDfCRcOXQkWA+Pc////+m/+///weofAdrR+vfa6ZD3///B6h8BytH699rp5vf//4tUJBwrVCQY
-            x0QkIAAAAADpU/f//4nqMdsp+ums9///i3QkMInK0fqJ8MHgCCnwAdCZ9/mLTCQEweAQicOJyMHgCCnIi0wkEInK0foB0Jn3+THS
-            icGJ2PfxiUQkHOn+9///kJCQkJCQkJCQkJCQkJCQkA==
+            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
             )"
             mCodeFunc := Bitmap.GetMcodePtr(,x86)
          }
@@ -2028,7 +2195,7 @@ Class BitMap {
     * Apply a color matrix transformation to a pBitmap in place using GdipBitmapApplyEffect.
     * @param {Integer} pBitmap Handle to the pBitmap to transform (modified in place)
     * @param {Integer} numEffect Transformation type:
-    *                            1 = Invert (default),
+    *                            1 = Invert (default; premultiplied pixels: A - C),
     *                            2 = Greyscale (perceptual weights),
     *                            3 = B&W high contrast
     * @returns {Integer} pBitmap on success, or a negative GDI+ error code on failure
@@ -2059,14 +2226,17 @@ Class BitMap {
                0.114, 0.114, 0.114, 0.0, 0.0,
                0.0, 0.0, 0.0, 1.0, 0.0,
                0.0, 0.0, 0.0, 0.0, 1.0]
-         ; Invert as default
+         ; Invert as default. Snip pictures are premultiplied, so each channel becomes
+         ; A - C (the alpha row feeds the colors), not 255 - C: a partly see-through
+         ; pixel stays valid (no channel above alpha), a clear one stays clear, and an
+         ; opaque one is the same as 255 - C
          Default:
             transformMatrix := [
                -1, 0.0, 0.0, 0.0, 0.0,
                0.0, -1, 0.0, 0.0, 0.0,
                0.0, 0.0, -1, 0.0, 0.0,
-               0.0, 0.0, 0.0, 1.0, 0.0,
-               1.0, 1.0, 1.0, 0.0, 1.0]
+               1.0, 1.0, 1.0, 1.0, 0.0,
+               0.0, 0.0, 0.0, 0.0, 1.0]
       }      
       ColorMatrixBuf := GDIp.GetMatrixBuffer(transformMatrix)
 

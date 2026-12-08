@@ -4,8 +4,9 @@
 /*
    ToColor: color operations on 32 bit premultiplied ARGB pixels (BGRA bytes), in place.
    Returns the number of pixels changed. Called through the BitMap wrappers in
-   clsBitmap.ahk2: SwapPixelValue (mode 1), RecolorColor (mode 2),
-   MakeColorTransparent (mode 3). Any other mode changes nothing and returns 0.
+   clsBitmap.ahk2: SwapPixelValue (mode 1) and RecolorColor (mode 2). Any other mode
+   changes nothing and returns 0. (Making a color transparent, the old mode 3, is
+   ColorToAlpha.cpp.)
 
    mode = 1, swap an exact pixel value: pixels equal to fromARGB (all 32 bits) become
              toARGB. th and hue are ignored. Used for the alpha 0 <-> 1 swaps that
@@ -36,12 +37,6 @@
                       c' = c + (to - from) * a / 255, clamped to 0..a
                    which for an opaque pixel is to + (pixel - from).
 
-        = 3, make a color transparent: a pixel of any alpha above 0 whose straight R, G
-             and B are each within th of the from RGB (compared as in mode 2's RGB
-             tolerance) becomes exactly toARGB (no offset; toARGB must itself be
-             premultiplied, e.g. 0x01000000). Pixels already equal to toARGB aren't
-             counted. hue and the alpha of fromARGB are ignored.
-
    Integer math only (no floating constants in .rdata, no 64-bit divides for x86).
    Hue is held in 1/65536 of a 60 degree sextant: 0 .. HUE_MAX-1.
 */
@@ -57,7 +52,7 @@ __stdcall int ToColor(uint8_t *pixels, int width, int height, int stride,
                       uint32_t fromARGB, uint32_t toARGB, int mode, int th, int hue)
 {
    int replaced = 0;
-   if (width <= 0 || height <= 0 || mode < 1 || mode > 3)
+   if (width <= 0 || height <= 0 || mode < 1 || mode > 2)
       return replaced;
    uint8_t fmA = (fromARGB >> 24) & 0xFF;
    uint8_t fmR = (fromARGB >> 16) & 0xFF;
@@ -87,32 +82,6 @@ __stdcall int ToColor(uint8_t *pixels, int width, int height, int stride,
                p[3] = toA;
                replaced++;
             }
-         }
-      }
-      return replaced;
-   }
-
-   if (mode == 3)
-   {
-      // Transparency: compare the straight color, write toARGB
-      for (int y = 0; y < height; y++, row += stride)
-      {
-         uint8_t *p = row;
-         for (int x = 0; x < width; x++, p += 4)
-         {
-            int a = p[3];
-            if (a == 0 || (p[0] == toB && p[1] == toG && p[2] == toR && a == toA))
-               continue;
-            int tol = th * a + 128;
-            if (abs((int)p[0] * 255 - (int)fmB * a) > tol ||
-                abs((int)p[1] * 255 - (int)fmG * a) > tol ||
-                abs((int)p[2] * 255 - (int)fmR * a) > tol)
-               continue;
-            p[0] = toB;
-            p[1] = toG;
-            p[2] = toR;
-            p[3] = toA;
-            replaced++;
          }
       }
       return replaced;

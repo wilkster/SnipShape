@@ -257,7 +257,14 @@ from where you select from a color picker:
 
 **Pick Background Color** Pick the new color from the color picker.
 
+With either one, the anti-aliased edges of text and lines drawn on the old background blend into the new color, with
+no fringe of the old one. Slight shading or noise in the old background carries over to the new color. Light areas
+that are not edges are left alone.
+
 **MakeBackground Color Transparent** Replace the picked color with near transparency so the background under the snip shows through.
+The anti-aliased edges next to it (text, lines, shapes drawn on that color) keep only their foreground share, as partly
+see-through pixels, so they blend onto whatever is behind the snip with no halo of the old color. Light areas that
+are not edges stay solid.
 
 **Snip Effects** also rotates the snip picture by +90 / -90 or **+45 / -45** degrees, or flips it. A 45 degree
 turn grows the snip to fit the turned picture, with transparent corners, and keeps it centred where it was. Shapes are
@@ -513,7 +520,8 @@ Some defaults are shared by several kinds of shape:
   back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings.
 - **Sliders**: drag the knob, click the track, or turn the mouse wheel over it. Press `Esc` while dragging to put the old
   value back. Right-click for a list of preset values.
-- **Lists** (font, style, alignment, ...): click to choose, or turn the mouse wheel over it.
+- **Lists** (font, style, alignment, ...): click to choose, or turn the mouse wheel over it. While a list or menu is
+  open, clicking its cell again closes it, and clicking another list or menu cell opens that one instead.
 - **Type**: for selected text shapes, changes them to another text type (Text, Fill Text, Outline Text, Tag, Left/Right
   Arrow Text). The text, font and color are kept, the shapes stay centered where they were, and a single undo changes
   them back. For selected Pixelate, Blur and Gaussian Blur shapes it switches between those three, keeping the amount.
@@ -540,8 +548,8 @@ Some defaults are shared by several kinds of shape:
     Send Backwards.
   - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
   - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
-    transparent, including partly see-through pixels of that color, such as anti-aliased edges. The picture can still
-    be grabbed there. Undo puts it back.
+    transparent, including partly see-through pixels of that color. Anti-aliased edges next to it keep only their
+    foreground share, so there is no halo of the old color. The picture can still be grabbed there. Undo puts it back.
 - **Duplicate** (left of the clipboard icon, for one selected shape): the same as Ctrl-D. The copy is then selected, so
   clicking again makes another copy from it. Undo removes it.
 - **Copy** (the clipboard icon): copies the selected shapes. Other apps get a picture of them; in SnipShape, Ctrl-V

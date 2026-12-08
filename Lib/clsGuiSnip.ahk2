@@ -1043,8 +1043,10 @@ Class GuiSnip extends Gui {
     * Replace the background color of the snip with the color under the cursor where the menu was launched
     * @param {Integer} X, Y - Coordinates to look for a color to replace
     * @param {Integer} radius - Radius to search for color
+    * @param {Integer} [threshold=12] - per-channel tolerance for the background color; the
+    *   anti-aliased edges next to it are unmixed, so it doesn't need to be large
     */
-   ReplaceSnipBGColor(X, Y, how:="dialog", radius := 8) {
+   ReplaceSnipBGColor(X, Y, how:="dialog", radius := 8, threshold := 12) {
       hBitmap := GDI.CopyImage(this._base)
       ; We are launched from a menu, so the coordinates are where the menu was launched
       ; fromRGB := this.BackgroundPICColorFromXY(X, Y, radius)
@@ -1059,10 +1061,10 @@ Class GuiSnip extends Gui {
       }
       If (toRGB >= 0 AND fromRGB != toRGB) {
          this.PostAction(UnDo.CHANGE_SNIP)
-         ; Within 8 degrees of hue (a gray background: within 8 per channel), partly
-         ; see-through pixels included; each pixel keeps its own alpha
-         ; TODO - Hue vs RGB, Hue works better for same color but different transparency, RGB otherwise
-         hits := BitMap.RecolorColor(hBitmap, fromRGB, toRGB, 10, false)
+         ; Background pixels (within threshold per channel, partly see-through ones included)
+         ; become toRGB at their own alpha; anti-aliased edges keep their foreground share
+         ; over the new color, so no fringe of the old background is left
+         hits := BitMap.ReplaceBackgroundColor(hBitmap, fromRGB, toRGB, threshold)
          If (hits > 0) {
             ; Replace the picture
             this.SetBase(hBitmap) ; destroys the old master
