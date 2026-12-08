@@ -1103,6 +1103,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
     - `Edge Shadow Background` - blank (default) leaves the shadow's margin transparent; an RGB color such as
       0xFFFFFF fills it, for apps that show transparency as black.
     - `Vertical Sync on Select` - Set to 1 to prevent rectangle artifacts when drawing. Only needed if they appear on your system. Default is 0.
+      Windows 11 ignores it: there the selection, and shape drawing and dragging, update once per screen refresh
+      (they follow the display's own frame clock, including high and variable refresh rates).
   - `[User Shapes]`, Shape related settings.
     - `ScaleFreehand` - Set to 1 to also scale line width when scaling a line based shape. Default is 0 for no scaling.
     - `Padding` - Amount of padding in pixels outside the snip to allow shapes to be drawn. Default is 450 pixels.

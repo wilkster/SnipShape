@@ -706,7 +706,13 @@ Class Snips {
          - Can create a dynamic DIB each time the size of the bounding rectangle.
          - Modify update layered code to pass in the offset of the window x/y to update on each pass
          */
+         ; Windows 11: one update per composed frame, the mouse read just after the tick
+         ; (GDI.WaitFrame). Older Windows: Sleep / Vertical Sync on Select as before.
+         clock := GDI.FrameClock
+
          Loop {
+            If (clock)
+               GDI.WaitFrame()
             now := A_TickCount
             If (this.escCancel) {   ; set by the Escape hotkey (closeSelect)
                X := Y := W := H := 0
@@ -762,11 +768,13 @@ Class Snips {
                ; GDIp.Flush(selSurf.G, 1) ; Doesn't seem to do anything
                selSurf.UpdateLayer(winX, winY) ; This is where all the time is now
                ; Sync with vertical refresh to prevent tearing (needed on slower computers)
-               if (this.vertSync)
-                  selSurf.vSync()
-               else
-                  Sleep(-1)
-            } Else {
+               If (NOT clock) {
+                  If (this.vertSync)
+                     selSurf.vSync()
+                  Else
+                     Sleep(-1)
+               }
+            } Else If (NOT clock) {
                dur := A_TickCount - now ; 16 ms on niwot 16-32 on Okra
                Sleep(Max(0, this.updateInterval - dur))
             }

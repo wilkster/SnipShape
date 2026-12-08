@@ -659,8 +659,10 @@ Class ObscureShape extends commonShape {
     */
    RefillFace() {
       r := this._DrawSurface()
-      ; FIX for flickering on move, DWM vsync/flush just before update
-      r.Surf.vSync() ; works better before here
+      ; FIX for flickering on move: DWM flush just before the update. Windows 11 doesn't need
+      ; it, the drag loops already wait for the compositor clock (GDI.WaitFrame)
+      if (NOT GDI.FrameClock)
+         r.Surf.vSync() ; works better before here
       r.Surf.UpdateLayer(r.X, r.Y)
       r := ""
    }
