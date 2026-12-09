@@ -63,6 +63,7 @@ requirements, see the [Readme](Readme.md).
     - [Clicking on Shapes](#clicking-on-shapes)
     - [Selecting a group of shapes](#selecting-a-group-of-shapes)
   - [⚙️ Tray Menu options](#️-tray-menu-options)
+  - [⚙️ Settings window](#️-settings-window)
   - [📝 Configuration Files](#-configuration-files)
 
 ## 📸 Snipping Overview
@@ -1043,6 +1044,8 @@ Choose `Settings...` from the tray menu to change SnipShape's settings without e
 - A value that isn't valid (not a number, out of range) is shown with a message and nothing is saved.
 - Changes made from the shape bar and the tray menu show here the next time the window opens; all are saved when
   SnipShape exits, as before.
+
+<img src="Snips/Settings.png" alt="Settings GUI" width="600">
 
 ## 📝 Configuration Files
 
