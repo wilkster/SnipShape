@@ -42,6 +42,9 @@ Class TextShape extends CommonShape {
    Static FTPadding       := IniReadValue("Text", "Fill Text Padding Percent", 30)
    ; Border color of fill and arrow text (RGB); -1 = the text color
    Static BDColor         := IniReadValue("Text", "Fill Text Border Color", -1)
+   ; Fill and arrow text: 1 = fill with the border color and draw no border, 0 = fill with
+   ; the color of the snip under the text (both at Fill Opacity)
+   Static FillBorder      := IniReadValue("Text", "Fill Text With Border Color", 0)
 
    Static OLFontName      := IniReadValue("Text", "Outline Font Name", "Verdana")
    Static OLFontStyle     := IniReadValue("Text", "Outline Font Style", "Bold")
@@ -75,6 +78,7 @@ Class TextShape extends CommonShape {
       this.FTPadding            := TextShape.FTPadding
       this.FTOLFactor           := TextShape.FTOLFactor
       this.BDColor              := TextShape.BDColor
+      this.FillBorder           := TextShape.FillBorder
       this.FTOLOpacity          := TextShape.FTOLOpacity
       this.OLOpacity            := TextShape.OLOpacity
       this.OLFillThickness      := TextShape.OLFillThickness
@@ -953,14 +957,15 @@ Class TextShape extends CommonShape {
                oPath.TranslateRotatePath(180, bodyW, bodyH)
             }
             ; Fill shape opaque
-            fillBrush := GDIp.BrushCreateSolid((this.FTOpacity << 24) | (this._BGColor & 0xFFFFFF))
+            fillBrush := GDIp.BrushCreateSolid(this._FillARGB)
             oPath.FillPath(fillBrush)
             GDIp.DeleteBrush(fillBrush)
             ; Draw the shape outline
             outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
             GDIp.SetPenLineJoin(outlinePen, 2) ; gives a rounded curve to the inset only
             GDIp.SetPenAlignment(outlinePen, 1)
-            oPath.DrawPath(outlinePen)
+            If NOT this.FillBorder   ; filled with the border color: no border
+               oPath.DrawPath(outlinePen)
             ; Clean up
             GDIp.DeletePen(outlinePen)
             oPath := ""
@@ -970,7 +975,7 @@ Class TextShape extends CommonShape {
             GDIpText.DrawString(G, this._Text, hFont, hFormat, textBrush, &RCTextF)
 
          Case Shapes.SHAPE_FILLTEXT:
-            fillBrush := GDIp.BrushCreateSolid((this.FTOpacity << 24) | (this._BGColor & 0xFFFFFF))
+            fillBrush := GDIp.BrushCreateSolid(this._FillARGB)
             radius := emPx * 45 ; Min(txt.W, txt.H) * 0.10  (also in _Layout's rounded corner clearance)
             If (L.tail AND this._HasFillOutline()) {
                ;----------------------------------------------------------------------
@@ -1002,7 +1007,7 @@ Class TextShape extends CommonShape {
                   bodyPath := this._RoundRectPath(G, pw, pw, bodyW - pw * 2, bodyH - pw * 2, r)
                   GDIp.SetPenLineJoin(outlinePen, 2)  ; rounded, matches the corners
                }
-               this._FillUnion(G, L, bodyPath, fillBrush, outlinePen)
+               this._FillUnion(G, L, bodyPath, fillBrush, this.FillBorder ? 0 : outlinePen)   ; BD Fill: no border
                GDIp.DeletePen(outlinePen)
                bodyPath := ""
                GDIp.DeleteBrush(fillBrush)
@@ -1015,22 +1020,25 @@ Class TextShape extends CommonShape {
                Case "Rectangle":
                   outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
                   GDIp.SetPenAlignment(outlinePen, 1)
-                  GDIp.FillRectangle(G,fillBrush, 0, 0, bodyW, bodyH)
-                  GDIp.DrawRectangle(G, outlinePen, 0, 0, bodyW, bodyH)
+                  GDIp.FillRectangle(G, fillBrush, 0, 0, bodyW, bodyH)
+                  if (! this.FillBorder)
+                     GDIp.DrawRectangle(G, outlinePen, 0, 0, bodyW, bodyH)
                   GDIp.DeletePen(outlinePen)
                Case "Rounded Rectangle":
                   of := radius/8
                   outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
                   GDIp.SetPenAlignment(outlinePen, 0)
                   GDIp.FillRoundedRectangle(G, fillBrush, of, of, bodyW - of * 2, bodyH - of * 2, radius)
-                  GDIp.DrawRoundedRectangle(G, outlinePen, 0, 0, bodyW, bodyH, radius)
+                  if (! this.FillBorder)
+                     GDIp.DrawRoundedRectangle(G, outlinePen, 0, 0, bodyW, bodyH, radius)
                   GDIp.DeletePen(outlinePen)
                Case "Ellipse":
                   ; Pen centred half a width inside the body, so the border's outer edge is the body edge
                   outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
                   pw := outlineThickness / 2
                   GDIp.FillEllipse(G, fillBrush, pw, pw, bodyW - pw * 2, bodyH - pw * 2)
-                  GDIp.DrawEllipse(G, outlinePen, pw, pw, bodyW - pw * 2, bodyH - pw * 2)
+                  if (! this.FillBorder)
+                     GDIp.DrawEllipse(G, outlinePen, pw, pw, bodyW - pw * 2, bodyH - pw * 2)
                   GDIp.DeletePen(outlinePen)
                Default:
                   GDIp.FillRoundedRectangle(G, fillBrush, RCTextF.X1, RCTextF.Y1, RCTextF.W, RCTextF.H, radius)
@@ -1271,6 +1279,13 @@ Class TextShape extends CommonShape {
     * @type {Integer}
     */
    _BorderRGB => ((this.BDColor ?? -1) >= 0) ? (this.BDColor & 0xFFFFFF) : this.Color
+   /**
+    * ARGB of the fill of fill and arrow text, at Fill Opacity: the border color
+    * (FillBorder, shape bar BD Fill; the border itself is then not drawn), else the snip
+    * color under the text
+    * @type {Integer}
+    */
+   _FillARGB => ((this.FTOpacity & 0xFF) << 24) | ((this.FillBorder ?? 0) ? this._BorderRGB : (this._BGColor & 0xFFFFFF))
 
    /**
     * Rerender the text at its current position using the original (pre-resize) font size

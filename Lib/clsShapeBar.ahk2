@@ -56,7 +56,10 @@ Class ShapeBar extends DrawnBar {
    ; Titles that are too long for a cell
    Static ShortTitles := Map("outlineThickFactor", "Outline Width", "FillOutline", "Border",
       "TCOpacity", "Center Opacity", "TagScheme", "Numbering", "OLOpacity", "Edge Opacity",
-      "OLBlur", "Edge Blur", "OLFillThickness", "Edge Width")
+      "OLBlur", "Edge Blur", "OLFillThickness", "Edge Width", "FillBorder", "BD Fill")
+   ; Tooltips of check box cells (unit "check"), by key
+   Static CheckTips := Map("FillBorder", "Fill with the border color, no border`n"
+      . "(off: fill with the color under the text)")
    ; Cell widths (at 96 DPI) of lists, by Param
    Static ListWidths := Map("FontName", 124, "FillOutline", 116, "Type", 128)
 
@@ -302,12 +305,15 @@ Class ShapeBar extends DrawnBar {
          tip := content.Single ? "Color of the selected shape" : content.Group ? "Color of the selected shapes" : "Color for new shapes"
          cells.Push({ Kind: "Color", Def: 0, W: this._Px(42), Tip: tip " (right-click: use it for all new shapes)" })
       }
-      ; Color properties (unit "color", e.g. the border color of fill text) go next to
-      ; Color, the others after them in table order
+      ; Color properties (unit "color", e.g. the border color of fill text) and check
+      ; boxes (unit "check", e.g. fill with that color) go next to Color, the others
+      ; after them in table order
       at := cells.Length
       For d in content.Defs {
          If (d.Unit = "color") {
             cells.InsertAt(++at, { Kind: "AltColor", Def: d, W: this._Px(50), Tip: d.Title " (right-click: same as the text color)" })
+         } Else If (d.Unit = "check") {
+            cells.InsertAt(++at, { Kind: "Check", Def: d, W: this._Px(46), Tip: this.CheckTips.Get(d.Key, d.Title) })
          } Else {
             isSlider := IsObject(d.Range)
             cells.Push({ Kind: isSlider ? "Slider" : "List", Def: d, W: this._Px(isSlider ? 128 : this.ListWidths.Get(d.Param, 86)) })
@@ -517,6 +523,7 @@ Class ShapeBar extends DrawnBar {
          Case "List":   SetTimer(this.ShowValues.Bind(this, item), -10)
          Case "Color":  SetTimer(this.ShowColors.Bind(this), -10)
          Case "AltColor": SetTimer(this.ShowAltColor.Bind(this, item), -10)
+         Case "Check":  SetTimer(this._ToggleCheck.Bind(this, item), -10)
          Case "Button": SetTimer(item.Action, -10)
       }
    }
@@ -538,8 +545,9 @@ Class ShapeBar extends DrawnBar {
    Static Wheel(dir) {
       If NOT (idx := this._MouseItem(&x, &y))
          Return
-      ; Not the text type: a stray notch would change the shape. Not a color (no steps).
-      If (NOT (d := this.Items[idx].Def) OR d.Apply = "Type" OR d.Unit = "color")
+      ; Not the text type: a stray notch would change the shape. Not a color (no steps)
+      ; or a check box.
+      If (NOT (d := this.Items[idx].Def) OR d.Apply = "Type" OR d.Unit = "color" OR d.Unit = "check")
          Return
       cur := this._Get(d)
       If IsObject(d.Range) {
@@ -953,6 +961,18 @@ Class ShapeBar extends DrawnBar {
       ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
    }
 
+   /**
+    * Click on a check box cell (unit "check"): turn it on, or off when it is on for all
+    * (mixed turns it on). A value like any other: undo, groups, defaults (SetValue).
+    * @param {Object} item - the cell
+    */
+   Static _ToggleCheck(item) {
+      If NOT this.snipHwnd
+         Return
+      cur := this._Get(item.Def, &mixed)
+      this.SetValue(item.Def, (cur AND NOT mixed) ? 0 : 1)
+   }
+
    ;----------------------------------------------------------------------
    ; Values: defaults in draw mode, the shapes' own in a group
    ;----------------------------------------------------------------------
@@ -1270,6 +1290,11 @@ Class ShapeBar extends DrawnBar {
                GDIpText.DrawString(G, "BD Color", fTitle, fmtC, bTitle, &rc)
                this._DrawColors(G, item, C.Edge, this._AltColorsShown(item.Def))
                Continue
+            Case "Check":
+               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
+               GDIpText.DrawString(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle, &rc)
+               this._DrawCheck(G, item, C, bAccent)
+               Continue
          }
          d     := item.Def
          value := this._Get(d, &mixed)
@@ -1305,6 +1330,33 @@ Class ShapeBar extends DrawnBar {
       GDIpText.DeleteFontFamily(family)
       GDIp.DeletePen(pOn)
       Return Surf
+   }
+   /**
+    * Draw the box of a check box cell under its title: filled with a check mark when
+    * on, a dash when the selected shapes differ, empty when off
+    * @param {Ptr} G - Graphics of the bar's surface
+    * @param {Object} item - the Check cell
+    * @param {Object} C - bar colors (this.Colors)
+    * @param {Ptr} bAccent - accent brush
+    */
+   Static _DrawCheck(G, item, C, bAccent) {
+      value := this._Get(item.Def, &mixed)
+      sz := this._Px(13)
+      X  := item.X + (item.W - sz) / 2, Y := item.Y + this._Px(20)
+      If (value OR mixed) {
+         GDIp.FillRoundedRectangle(G, bAccent, X, Y, sz, sz, this._Px(2))
+         pen := GDIp.CreatePen(C.Back, Max(1.5, this.Scale * 1.8))
+         If (mixed) {
+            GDIp.DrawLine(G, pen, X + sz * 0.25, Y + sz / 2, X + sz * 0.75, Y + sz / 2)
+         } Else {
+            GDIp.DrawLine(G, pen, X + sz * 0.22, Y + sz * 0.52, X + sz * 0.42, Y + sz * 0.72)
+            GDIp.DrawLine(G, pen, X + sz * 0.42, Y + sz * 0.72, X + sz * 0.78, Y + sz * 0.30)
+         }
+      } Else {
+         pen := GDIp.CreatePen(C.Title, Max(1, this.Scale))
+         GDIp.DrawRoundedRectangle(G, pen, X, Y, sz, sz, this._Px(2))
+      }
+      GDIp.DeletePen(pen)
    }
    /**
     * Draw the icon of the shape type the bar is for (this.Shape) in the "Icon" cell:

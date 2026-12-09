@@ -440,6 +440,9 @@ Some defaults are shared by several kinds of shape:
 - **BD Color** (Fill Text and Left/Right Arrow Text, next to Color): the color of the border. Click to choose it from
   the color popup. It follows the text color until one is chosen; right-click and choose **Same as Text Color** to go
   back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings.
+- **BD Fill** (check box next to BD Color): fill with the BD Color instead of the color of the snip under the text,
+  and draw no border. Fill Opacity sets how solid the fill is either way. Click to turn it on or off; it works with
+  undo, groups and the default for new shapes like the other settings.
 - **Sliders**: drag the knob, click the track, or turn the mouse wheel over it. Press `Esc` while dragging to put the old
   value back. Right-click for a list of preset values.
 - **Lists** (font, style, alignment, ...): click to choose, or turn the mouse wheel over it. While a list or menu is
