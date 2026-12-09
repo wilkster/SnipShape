@@ -181,6 +181,7 @@ Choose `Snip Window or Control` from the tray menu (or set the `SnipWindowPick` 
 
 - The window or control under the cursor is outlined, with its size and name.
 - Click to snip the outlined rectangle. A whole window keeps its Windows 11 rounded corners.
+- Press and drag instead to select an area as with Win-S. The selection starts where you pressed the button.
 - If another window covers it, the window is brought to the top first (with Freeze Screen on, that snip is taken live).
 - The mouse wheel moves the outline out to the parent panel and the window (wheel up), and back in (wheel down).
 - `Esc` or a right-click cancels.

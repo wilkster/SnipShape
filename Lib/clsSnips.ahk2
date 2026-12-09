@@ -590,9 +590,11 @@ Class Snips {
     * @param {Integer} [SnipMode=false] - Set in stage 1 to create a static GUI snip; values 11+ activate OCR modes
     * @param {Integer} [captureStatic=false] - Freeze a static copy of the screen before showing the selection overlay
     * @param {Integer} [dimScreen=false] - Apply a darkening overlay to the screen during selection
+    * @param {Object} [start] - Mode 3: {X, Y} screen point the selection starts from, in place of the
+    *    mouse position (a drag that began before the call, e.g. from WindowPick)
     * @returns {Object|undefined} Area object with X, Y, W, H of the selected region, or undefined if cancelled
     */
-   Static SelectScreenRegion(mode, Key, BorderColor := "Orange", pushClipboard:=false, SnipMode := false, captureStatic:=false, dimScreen := false) {
+   Static SelectScreenRegion(mode, Key, BorderColor := "Orange", pushClipboard:=false, SnipMode := false, captureStatic:=false, dimScreen := false, start?) {
       Static selSurf := "", winX, winY, winW, winH, bDim := 0, fill, cpMode := false, bColor := "Orange", TempCap := ""
       Static ActiveState := 0
       Static SBW := Settings.snippingBorderWidth
@@ -631,7 +633,10 @@ Class Snips {
          ; MonInfo := activeMonArea(0)
          ; for slower computers grab the mouse start before any delays
          If (mode = 3) {
-            MouseGetScreenPos(&sX, &sY)
+            If (IsSet(start))
+               sX := start.X, sY := start.Y
+            Else
+               MouseGetScreenPos(&sX, &sY)
          }
          ; If we want a static overlay, then put it up now
          if (captureStatic) {

@@ -7,6 +7,7 @@
  * rectangle. Kept apart from the drag selection (Snips.SelectScreenRegion) so
  * that one doesn't change.
  *   - Wheel up/down: from the control out to its parents and the window, and back
+ *   - Drag: a drag selection from where the button went down (DragSelect)
  *   - Esc or right-click: cancel
  *
  * The top-level windows are listed once at the start, in z-order (the overlay
@@ -24,6 +25,7 @@
 #include libMisc.ahk2
 #include clsGDIp.ahk2
 #include clsBitmap.ahk2
+#include clsSnipDrag.ahk2
 
 #HotIf WindowPick.Active
    WheelUp::   WindowPick.Wheel(1)
@@ -248,11 +250,18 @@ Class WindowPick {
       Return txt
    }
    /**
-    * Left click on the overlay (Snips.WM_LBUTTONDOWN): snip the outlined rectangle
+    * Left click on the overlay (Snips.WM_LBUTTONDOWN): snip the outlined rectangle.
+    * A drag instead (past the system drag distance) becomes a drag selection from
+    * where the button went down.
     */
    Static Click() {
       SetTimer(this.onTimer, 0)   ; stay on this monitor
       t := this.Target
+      MouseGetScreenPos(&mX, &mY)
+      If (SnipDrag.DragDetect(Snips.guiSSR.hWnd, mX, mY)) {
+         this.DragSelect(mX, mY)
+         Return
+      }
       KeyWait("LButton", "T3")
       If (NOT t) {
          this.Cancel()
@@ -280,6 +289,20 @@ Class WindowPick {
       Else
          Snips.SnipArea(Area, Snips.UpdateClipboard, Snips.autoSaveToFile, true)
       this._End()
+   }
+   /**
+    * The mouse was dragged with the button down: end the pick and run the drag
+    * selection (as Win-S) from the press point, with the button still held.
+    * With Freeze Screen the pick's frozen picture is kept for the selection, so the
+    * screen isn't captured again (and the picture is the one the drag started on).
+    * @param {Integer} x - Screen X where the button went down
+    * @param {Integer} y - Screen Y where the button went down
+    */
+   Static DragSelect(x, y) {
+      keep := this.Freeze   ; released when this returns, after the snip is taken
+      this._End()
+      Snips.SelectScreenRegion(3, 'LButton', Settings.SnipBorderColor, Snips.UpdateClipboard, 1
+         , Snips.captureStatic AND NOT keep, Snips.dimScreen, { X: x, Y: y })
    }
    /**
     * The top-level window of a target if a window above it in the z-order (as
