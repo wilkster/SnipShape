@@ -1062,7 +1062,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
   - The Tray menu allows you to edit these directly in Notepad.
 - Optional key bindings: these are defaults, so they aren't shown in the file unless you add them. Select Edit Settings File from the tray menu to add them.
 
-- Below are the various global hotkeys and their default values.
+- Below are the various global hotkeys and their default values. The tray menu shows the key you set (for example `<#S` shows as Win-S); an entry with no key shows none. Restart SnipShape after changing a key.
 
 | `[Hotkey]`                       | Description                                                                                         |
 | -------------------------------- | --------------------------------------------------------------------------------------------------- |

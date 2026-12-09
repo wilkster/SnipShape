@@ -69,7 +69,6 @@ GDIp.SystemStartup()
 ; INITIALIZATION - VARIABLES
 ;-----------------------------------------------
 SETTINGS.SnipShapeIcon := Settings.Asset("SnipShape.ico")
-A_IconTip := "Ctrl-Win: Clip Screen Area to Window`nWin-Alt: Clip Screen Area Only "
 ; =====================================================================
 ;                          I N C L U D E S
 ; =====================================================================
@@ -78,6 +77,7 @@ A_IconTip := "Ctrl-Win: Clip Screen Area to Window`nWin-Alt: Clip Screen Area On
 ; cycles, which crash the AutoHotkey2 language server); open this file in the editor so
 ; names from higher files resolve in the Lib files.
 #include libMisc.ahk2
+#include clsHotKeys.ahk2
 #include clsShellOpen.ahk2
 #include StopWatch.ahk2
 #include clsOrientedBox.ahk2
@@ -164,7 +164,7 @@ ClipActiveWindow(*) {
       qTrayTip("Did not find an active window")
    }
 }
-Hotkey(IniReadValue("HotKey", "ClipActiveWindow", "<+PrintScreen"), ClipActiveWindow.Bind())
+HotKeys.Register("ClipActiveWindow", ClipActiveWindow.Bind())
 
 /**
  * Snips the bounding area of the active/under mouse window and optionally saves/copies it.
@@ -189,8 +189,8 @@ SnipActiveWindow(how:=1,*) {
       qTrayTip("Did not find an active window")
    }
 }
-Hotkey(IniReadValue("HotKey", "SnipActiveWindow", "<!PrintScreen"), SnipActiveWindow.Bind(1))
-Hotkey(IniReadValue("HotKey", "SnipOverWindow", "<^!PrintScreen"), SnipActiveWindow.Bind(0))
+HotKeys.Register("SnipActiveWindow", SnipActiveWindow.Bind(1))
+HotKeys.Register("SnipOverWindow", SnipActiveWindow.Bind(0))
 
 /**
  * Captures the entire active monitor as a snip without placing it on the clipboard.
@@ -206,7 +206,7 @@ SnipActiveMonitor(*) {
       qTrayTip("Snip Failed")
    }
 }
-Hotkey(IniReadValue("HotKey", "SnipActiveMonitor", "<^PrintScreen"), SnipActiveMonitor.Bind())
+HotKeys.Register("SnipActiveMonitor", SnipActiveMonitor.Bind())
 
 /**
  * Opens the current clipboard image (if any) in a SnipShape editing window.
@@ -225,7 +225,7 @@ EditClipboard(*) {
    }
    qTrayTip("No image on the clipboard to edit",2)
 }
-Hotkey(IniReadValue("HotKey", "EditClipboard", "+#e"), EditClipboard.Bind())
+HotKeys.Register("EditClipboard", EditClipboard.Bind())
 
 /**
  * Copies the currently selected content in an external application to the clipboard,
@@ -253,7 +253,7 @@ SnipAndEditClipboard(*) {
    if Not Snips.UpdateClipboard
       A_Clipboard := CB_Orig
 }
-Hotkey(IniReadValue("HotKey", "SnipAndEditClipboard", "+#c"), SnipAndEditClipboard.Bind())
+HotKeys.Register("SnipAndEditClipboard", SnipAndEditClipboard.Bind())
 
 /**
  * Toggles the visibility of all open snip windows.
@@ -266,7 +266,7 @@ ShowHideAllSnips(*) {
    else
       Snips.MinimizeAll()
 }
-Hotkey(IniReadValue("HotKey", "ShowHideAllSnips", "!F12"), ShowHideAllSnips.Bind())
+HotKeys.Register("ShowHideAllSnips", ShowHideAllSnips.Bind())
 
 /**
  * Returns true if the hotkey is being repeated within the specified timeout period,
@@ -286,10 +286,9 @@ hotkeySnipArea(*) {
       Snips.SelectScreenRegion(1, 'LButton', Settings.SnipBorderColor, Snips.UpdateClipboard, 1, Snips.captureStatic, Snips.dimScreen)
    }
 }
-Hotkey(IniReadValue("HotKey", "SnipArea2Step1", "<#S"), hotkeySnipArea.Bind())
+HotKeys.Register("SnipArea2Step1", hotkeySnipArea.Bind())
 ; I use AppsKey as it is tied to a mouse key
-if ((altSnip := IniReadValue("HotKey", "SnipArea2Step2", "")))
-   Hotkey(altSnip, hotkeySnipArea.Bind())
+HotKeys.Register("SnipArea2Step2", hotkeySnipArea.Bind())
 
 /**
  * Initiates a two-step screen region selection to copy the selected area to the clipboard only
@@ -301,10 +300,10 @@ hotkeyClipArea(*) {
       Snips.SelectScreenRegion(1, 'LButton', "Red", True, 0, Snips.captureStatic, Snips.dimScreen)
    }
 }
-Hotkey(IniReadValue("HotKey", "ClipArea2Step", "<#Z"), hotkeyClipArea.Bind())
-Hotkey(IniReadValue("HotKey", "SnipArea1Step1", "^#Lbutton"), (*) => Snips.SelectScreenRegion(3, 'LButton', Settings.SnipBorderColor, Snips.UpdateClipboard, 1))
-Hotkey(IniReadValue("HotKey", "ClipArea1Step1", "!#Lbutton"), (*) => Snips.SelectScreenRegion(3, 'LButton', Settings.ClipBorderColor, True, 0))
-Hotkey(IniReadValue("HotKey", "OCRArea2Step1", "<#O"), (*) => Snips.SelectScreenRegion(1, 'LButton', Settings.OCRBorderColor, False, 13))
+HotKeys.Register("ClipArea2Step", hotkeyClipArea.Bind())
+HotKeys.Register("SnipArea1Step1", (*) => Snips.SelectScreenRegion(3, 'LButton', Settings.SnipBorderColor, Snips.UpdateClipboard, 1))
+HotKeys.Register("ClipArea1Step1", (*) => Snips.SelectScreenRegion(3, 'LButton', Settings.ClipBorderColor, True, 0))
+HotKeys.Register("OCRArea2Step1", (*) => Snips.SelectScreenRegion(1, 'LButton', Settings.OCRBorderColor, False, 13))
 /**
  * Starts picking a window or control to snip (outline under the cursor, click to snip).
  * @param {*} * - Unused hotkey parameter.
@@ -314,14 +313,24 @@ hotkeyWindowPick(*) {
       WindowPick.Start()
 }
 ; No default key
-if ((pickKey := IniReadValue("HotKey", "SnipWindowPick", "")))
-   Hotkey(pickKey, hotkeyWindowPick)
+HotKeys.Register("SnipWindowPick", hotkeyWindowPick)
 ; Capture the last dragged area again; no default key
-if ((lastKey := IniReadValue("HotKey", "SnipLastArea", "")))
-   Hotkey(lastKey, (*) => isRepeat(300) || Snips.SnipLastArea())
+HotKeys.Register("SnipLastArea", (*) => isRepeat(300) || Snips.SnipLastArea())
 ; Delayed capture: count down [Snips] Capture Delay seconds, then freeze and select; no default key
-if ((delayKey := IniReadValue("HotKey", "SnipDelayed", "")))
-   Hotkey(delayKey, (*) => isRepeat(300) || (Snips.StartDelayed(Integer(IniReadValue("Snips", "Capture Delay", 5))) ?? 0))
+HotKeys.Register("SnipDelayed", (*) => isRepeat(300) || (Snips.StartDelayed(Integer(IniReadValue("Snips", "Capture Delay", 5))) ?? 0))
+
+/**
+ * Tray icon tip: the one step capture keys, as set in [HotKey]. A key that is not set
+ * leaves its line out.
+ */
+SetTrayIconTip() {
+   tip := ""
+   For item in [["SnipArea1Step1", "Snip Region"], ["ClipArea1Step1", "Clipboard Region"]]
+      If ((keyName := HotKeys.Display(HotKeys.Get(item[1]))) != "")
+         tip .= (tip = "" ? "" : "`n") keyName ": " item[2]
+   A_IconTip := (tip = "") ? "SnipShape" : tip
+}
+SetTrayIconTip()
 
 
 ;======================================================================

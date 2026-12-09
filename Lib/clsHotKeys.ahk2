@@ -1,0 +1,119 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description Hotkey names for menus, and the [HotKey] settings table
+ * @file clsHotKeys.ahk2
+ *
+ * Menu labels carry their key as a placeholder, so a key changed in the settings
+ * file shows in the menu:
+ *   HotKeys.Label("Snip Selection ({SnipArea2Step1})")  -> "Snip Selection (Win-S)"
+ *   HotKeys.Label("Copy Snip to Clipboard ({^c})")      -> "Copy Snip to Clipboard (Ctrl-C)"
+ * {Name} is a [HotKey] setting (Defaults below); anything else in braces is an
+ * AutoHotkey key string. A setting with no key drops its " (...)" from the label.
+ *
+ * Global hotkeys register through HotKeys.Register(name, callback), so the default
+ * the menu shows and the key that is registered come from the same table.
+ ***********************************************************************/
+class HotKeys {
+   ; [HotKey] setting -> default key ("" = no default key)
+   Static Defaults := HotKeys._NoCaseMap(
+      "ClipActiveWindow",     "<+PrintScreen",
+      "SnipActiveWindow",     "<!PrintScreen",
+      "SnipOverWindow",       "<^!PrintScreen",
+      "SnipActiveMonitor",    "<^PrintScreen",
+      "EditClipboard",        "+#e",
+      "SnipAndEditClipboard", "+#c",
+      "ShowHideAllSnips",     "!F12",
+      "SnipArea2Step1",       "<#S",
+      "SnipArea2Step2",       "",
+      "ClipArea2Step",        "<#Z",
+      "SnipArea1Step1",       "^#LButton",
+      "ClipArea1Step1",       "!#LButton",
+      "OCRArea2Step1",        "<#O",
+      "SnipWindowPick",       "",
+      "SnipLastArea",         "",
+      "SnipDelayed",          "")
+
+   /**
+    * The key of a [HotKey] setting, from the settings file or its default
+    * @param {String} name - setting name (must be in Defaults)
+    * @returns {String} AutoHotkey key string, e.g. "<#S", or "" when none is set
+    */
+   Static Get(name) => Trim(IniReadValue("HotKey", name, this.Defaults[name]))
+
+   /**
+    * Register a [HotKey] setting's key, if it has one
+    * @param {String} name - setting name (must be in Defaults)
+    * @param {Func} callback - hotkey function
+    * @returns {String} the key registered, or ""
+    */
+   Static Register(name, callback) {
+      If ((key := this.Get(name)) != "")
+         Hotkey(key, callback)
+      Return key
+   }
+
+   /**
+    * Fill a menu label's {key} placeholders with key names. " ({Name})" of a
+    * setting with no key is removed, parentheses included.
+    * @param {String} text - label, e.g. "Snip Selection ({SnipArea2Step1})"
+    * @returns {String} e.g. "Snip Selection (Win-S)"
+    */
+   Static Label(text) {
+      pos := 1
+      ; {key}, with the " (" and ")" around it when both are there
+      While (pos := RegExMatch(text, "(\s*\()?\{([^{}]+)\}(?(1)\))", &m, pos)) {
+         spec := m[2]
+         keyName := this.Display(this.Defaults.Has(spec) ? this.Get(spec) : spec)
+         rep := (keyName = "") ? "" : (m[1] ? m[1] keyName ")" : keyName)
+         text := SubStr(text, 1, m.Pos - 1) rep SubStr(text, m.Pos + m.Len)
+         pos := m.Pos + StrLen(rep)
+      }
+      Return text
+   }
+
+   /**
+    * Readable name of an AutoHotkey key string
+    *   "<#S" -> "Win-S", "^!PrintScreen" -> "Ctrl+Alt-PrtSc", "+Del" -> "Shift-Del",
+    *   "!LButton" -> "Alt-Click", "AppsKey & s" -> "Menu+S"
+    * Modifiers are in Windows order (Ctrl+Shift+Alt+Win); ~ $ * < > and " Up" are dropped.
+    * @param {String} key - AutoHotkey key string
+    * @returns {String} the name, or "" for ""
+    */
+   Static Display(key) {
+      Static mods := Map("^", "Ctrl", "+", "Shift", "!", "Alt", "#", "Win")
+      Static names := HotKeys._NoCaseMap(
+         "LButton", "Click", "RButton", "Right-Click", "MButton", "Middle-Click",
+         "PrintScreen", "PrtSc", "AppsKey", "Menu", "Delete", "Del", "Escape", "Esc",
+         "WheelUp", "Wheel Up", "WheelDown", "Wheel Down", "NumpadAdd", "Num +", "NumpadSub", "Num -",
+         "PgUp", "PgUp", "PgDn", "PgDn", "Space", "Space", "Enter", "Enter")
+      key := RegExReplace(Trim(key), "i)\s+up$")   ; key-up hotkey
+      If (key = "")
+         Return ""
+      ; Custom combination: "AppsKey & s"
+      If InStr(key, " & ") {
+         parts := StrSplit(key, "&", " `t")
+         Return this.Display(parts[1]) "+" this.Display(parts[2])
+      }
+      ; Prefix symbols; the last character is the key even if it is a symbol ("^+" = Ctrl-+)
+      have := ""
+      While (StrLen(key) > 1 AND InStr("~$*<>^+!#", ch := SubStr(key, 1, 1))) {
+         If (mods.Has(ch) AND NOT InStr(have, ch))
+            have .= ch
+         key := SubStr(key, 2)
+      }
+      keyName := names.Has(key) ? names[key] : StrUpper(SubStr(key, 1, 1)) SubStr(key, 2)
+      out := ""
+      For ch in ["^", "+", "!", "#"]
+         If InStr(have, ch)
+            out .= (out = "" ? "" : "+") mods[ch]
+      Return (out = "") ? keyName : out "-" keyName
+   }
+
+   ; Map with case-insensitive keys (setting and key names are not case sensitive)
+   Static _NoCaseMap(pairs*) {
+      m := Map()
+      m.CaseSense := "Off"
+      m.Set(pairs*)
+      Return m
+   }
+}
