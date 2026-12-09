@@ -49,7 +49,7 @@ Class Snips {
 
       this.vertSync        := IniReadValue("User Snips", "Vertical Sync on Select", false)
       this.autoSaveToFile  := IniReadValue("Snips", "Auto Save Clips to File", false)
-      this.minimizeOnSnip  := IniReadValue("Snips", "Minimize On Snip", false)
+      this.minimizeOnSnip  := IniReadValue("Snips", "Minimize On Snip to File", false)
       this.confirmClose    := IniReadValue("Snips", "Confirm Snip Close if it has Shapes", true)
       this.dimScreen       := IniReadValue("Snips", "Dim Screen When Selecting", false)
       this.snipGuides      := IniReadValue("Snips", "Snip Guides When Selecting", false)
@@ -123,6 +123,7 @@ Class Snips {
       this.TrayMenu.Add()
       this.TrayMenu.AddEntry("Open Saved Snips", Snips.OpenSnipDialog.Bind(this), "Edit.ico") ; Creates a new menu item.
       this.TrayMenu.Add()
+      this.TrayMenu.AddEntry("Settings...", (*) => SettingsEditor.Show(), "Settings.ico")
       this.TrayMenu.AddEntry("Edit Settings File", (*) => Run(SETTINGS.File), "Settings.ico") ; Creates a new menu item.
 
       ; Track activation for border colors and draw mode
@@ -526,6 +527,22 @@ Class Snips {
    Static AddMenuCheck(ItemName, VarName) {
       this.TrayMenu.Add(ItemName, Snips.MenuHandler.Bind(this, VarName))  ; Creates a new menu item.
       this.SetMenuCheck(VarName, ItemName, this.TrayMenu)
+      this.MenuChecks[VarName] := ItemName
+   }
+   Static MenuChecks := Map()   ; tray check items: Snips property -> item name (AddMenuCheck)
+   /**
+    * Update the tray check marks and the Export Edge choice from the settings
+    * (after the settings window changed them)
+    */
+   Static RefreshMenuChecks() {
+      For VarName, ItemName in this.MenuChecks
+         this.SetMenuCheck(VarName, ItemName, this.TrayMenu)
+      For edge in this.EdgeNames {
+         If (edge = this.ExportEdge)
+            this.EdgeMenu.Check(edge)
+         Else
+            this.EdgeMenu.UnCheck(edge)
+      }
    }
    /**
     * Toggle a boolean settings property and refresh the menu checkmark

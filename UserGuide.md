@@ -1021,12 +1021,33 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened
 - Explorer Menu: Edit in SnipShape (toggle): adds "Edit in SnipShape" to the right-click menu of picture files and a
   Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))
+- Settings: opens the [Settings window](#️-settings-window)
 - Edit Settings File in Notepad to edit additional settings
+
+## ⚙️ Settings window
+
+Choose `Settings...` from the tray menu to change SnipShape's settings without editing `SnipShape.ini`.
+
+- Pick a category on the left: General, Capture, Snip Window, Clipboard & Export, Uploads, Hotkeys, Shapes,
+  Default Colors, Arrows, Pens & Highlighters, Obscure & Magnify, Text: Fill, Text: Outline & Tags.
+- Point at a setting to see what it does, its range, its default and where it is kept in the file
+  (`[Section] Key`), on the line below the settings.
+- Settings marked ⟳ are read when SnipShape starts: they take effect after a restart. All others take effect at
+  once (the tray menu check marks follow), for new shapes and the next snip.
+- Colors are typed as hex (0xRRGGBB); the swatch shows the color, and `…` opens the color wheel. Folders have a `…`
+  folder picker; a folder that doesn't exist is created.
+- Hotkeys use AutoHotkey key strings (`^` Ctrl, `+` Shift, `!` Alt, `#` Win, `<` left key only); the readable name
+  shows beside each one. Blank means no key.
+- Buttons: `Apply` saves the changes and keeps the window open, `OK` saves and closes, `Cancel` closes without saving
+  what wasn't applied, `Restart` saves and restarts SnipShape (it asks first if snips are open, as they are closed).
+- A value that isn't valid (not a number, out of range) is shown with a message and nothing is saved.
+- Changes made from the shape bar and the tray menu show here the next time the window opens; all are saved when
+  SnipShape exits, as before.
 
 ## 📝 Configuration Files
 
 - By default a configuration file called SnipShape.ini is created in your local AppData folder.
-- Most of the options are set via the Tray Menu and Toolbar; however, some options can only be changed by editing the file. A restart is required after changing these. You can edit the SnipShape.ini file directly from the tray icon menu `Edit Settings File`.
+- Most of the options are set via the Tray Menu, the Toolbar and the [Settings window](#️-settings-window). You can also edit the SnipShape.ini file directly from the tray icon menu `Edit Settings File`; a restart is required after editing the file (SnipShape writes its current settings back when it exits).
   - `[User Shape Color]`, the colors of the color popup, 1 through 34 (35 and 36 are the eyedropper and the color
     wheel; values saved for them are not used). Named colors or hex RGB (e.g. 0xCE1126) are allowed.
   - `[User Snips]`, location of the program's pictures, saved snip files and the picture shapes (stickies).

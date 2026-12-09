@@ -1,0 +1,647 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description Settings window: edit SnipShape.ini by category (tray menu Settings)
+ *
+ * Table driven: one entry per setting (Build). An entry with Live set is a static that
+ * SnipShape reads while it runs (and SaveSettings writes at exit): Apply sets it and
+ * writes the file, so it takes effect at once (new shapes, the next snip...). An
+ * entry without Live is read only at start: Apply writes the file and its row is
+ * tagged ⟳ (restart). Restart applies, then reloads SnipShape.
+ *
+ * Nothing is kept while the window is closed: the table and the window are made by
+ * Show and released by _Close (low idle memory).
+ ***********************************************************************/
+#include Settings.ahk2
+#include libMisc.ahk2
+#include clsHotKeys.ahk2
+#include Theming.ahk2
+#include clsColorWheel.ahk2
+#include clsShapes.ahk2
+#include clsShapeStyles.ahk2
+#include clsButtonBar.ahk2
+#include clsStickyBar.ahk2
+#include clsSnips.ahk2
+#include clsUpload.ahk2
+Class SettingsEditor {
+   Static gui      := 0     ; the window while it is open
+   Static items    := 0     ; entries (Build), while open
+   Static cats     := 0     ; category names in list order
+   Static byHwnd   := 0     ; control hwnd -> entry (help line)
+   Static themer   := 0     ; ControlThemes of the window
+   Static mouseFn  := 0     ; WM_MOUSEMOVE handler while open
+   Static helpFor  := 0     ; entry the help line shows
+   Static curCat   := 0     ; category shown
+   Static restartPending := false  ; a ⟳ setting was applied
+   Static catList  := 0     ; category list box
+   Static helpText := 0     ; help line
+   Static noteText := 0     ; ⟳ note
+
+   ; Layout (DPI scaled by the Gui)
+   Static RowH  := 30
+   Static ListW := 170
+   Static LabelW := 250
+
+   /**
+    * Open the settings window (or bring it to the front)
+    * @param {String} [cat] - category to show first
+    */
+   Static Show(cat := "", *) {
+      If (this.gui) {
+         WinActivate(this.gui.hWnd)
+         Return
+      }
+      this.restartPending := false
+      this.Build()
+      this._MakeGui(cat)
+   }
+
+   ;----------------------------------------------------------------------
+   ; The table
+   ;----------------------------------------------------------------------
+   /**
+    * Fill this.items. _Add arguments: category, title, [section], key, default, type,
+    * options. Types: check, num (Min/Max), int (Min/Max, up-down), choice (Values), color,
+    * path, text, hotkey. Options:
+    *   Live   - [object, property] or [Map, key, "map"]: the running value; none = ⟳
+    *   Values - choices; Min/Max - range of a number
+    *   Blank  - "" or -1 is allowed for a color, and what it means (help)
+    *   After  - called after the setting is applied
+    *   Help   - one line shown when the mouse is over the setting
+    */
+   Static Build() {
+      this.items := []
+      this.cats := []
+      S := Shapes, T := TextShape
+
+      ;---- General
+      c := "General"
+      this._Add(c, "Show the toolbar", "Button Bar", "Enabled", 1, "check",
+         {Live: [ButtonBar, "Enabled"], After: this._BarEnabled.Bind(this), Help: "The toolbar next to the active snip (F1 toggles it)"})
+      this._Add(c, "Toolbar size (font size)", "User Button Bar", "Font Size", 8, "num",
+         {Min: 4, Max: 30, Help: "Size of the toolbar, the shape bar and the color popup together. Fractional sizes are allowed."})
+      this._Add(c, "Toolbar orientation", "User Button Bar", "Orientation", "Vertical", "choice",
+         {Values: ["Vertical", "Horizontal"], Help: "Vertical: left of the snip. Horizontal: above it."})
+      this._Add(c, "Snips always on top", "Snips", "Keep Snip Always On Top", 1, "check", {Live: [Snips, "topMost"]})
+      this._Add(c, "Confirm snip close if it has shapes", "Snips", "Confirm Snip Close if it has Shapes", 1, "check", {Live: [Snips, "confirmClose"]})
+      this._Add(c, "Explorer menu: Edit in SnipShape", "", "", "", "check",
+         {Live: [Snips, "ExplorerMenu"], Help: "Adds Edit in SnipShape to the right-click menu of picture files and a Send To entry (kept in the registry, not the file)"})
+      this._Add(c, "Snip folder", "User Snips", "SnipPath", GetFullPathName(A_MyDocuments . "\..\Pictures\Screenshots\"), "path",
+         {Live: [Settings, "SavePath_Image"], Help: "Where snips are saved and opened from"})
+      this._Add(c, "Picture shapes (stickies) folder", "User Snips", "IconPath", GetFullPathName('.\Stickies\'), "path",
+         {Live: [Settings, "SavePath_Icons"], Help: "Small pictures placed with the toolbar's Picture Shapes button"})
+      this._Add(c, "Program pictures (assets) folder", "User Snips", "AssetPath", GetFullPathName('.\assets\'), "path",
+         {Help: "The program's icons, cursors and toolbar pictures (icons, cursors and buttons folders)"})
+
+      ;---- Capture
+      c := "Capture"
+      this._Add(c, "Freeze active screen before selection", "Snips", "Capture Static Screen", 0, "check", {Live: [Snips, "captureStatic"]})
+      this._Add(c, "Dim screen when selecting", "Snips", "Dim Screen When Selecting", 0, "check", {Live: [Snips, "dimScreen"]})
+      this._Add(c, "Snip guides when selecting", "Snips", "Snip Guides When Selecting", 0, "check", {Live: [Snips, "snipGuides"]})
+      this._Add(c, "Minimize snip after capture", "Snips", "Minimize On Snip to File", 0, "check", {Live: [Snips, "minimizeOnSnip"]})
+      this._Add(c, "Delayed capture hotkey: seconds", "Snips", "Capture Delay", 5, "int",
+         {Min: 1, Max: 60, Live: 0, Help: "Delay of the SnipDelayed hotkey (read each time it is pressed)"})
+      this._Add(c, "Selection border width", "User Snips", "Snipping Border Width", 2, "num",
+         {Min: 1, Max: 10, Live: [Settings, "rawSnippingBorderWidth"], Help: "Rectangle drawn while selecting, pixels at 100% scaling"})
+      this._Add(c, "Vertical sync on select", "User Snips", "Vertical Sync on Select", 0, "check",
+         {Live: [Snips, "vertSync"], Help: "Prevents rectangle artifacts when drawing; only if they appear. Windows 11 ignores it."})
+
+      ;---- Snip window
+      c := "Snip Window"
+      this._Add(c, "Border width", "User Snips", "Border Width", 2, "num",
+         {Min: 0, Max: 10, Help: "Width of snip borders. Fractional sizes are allowed."})
+      this._Add(c, "Rounded corner radius", "User Snips", "Rounded Corner", 0, "num",
+         {Min: 0, Max: 50, Live: [Settings, "rawCornerRadius"], Help: "Corner radius of new snips, pixels at 100% scaling (0 = square). Window snips use the window's corners."})
+      this._Add(c, "Active snip border color", "User Snips", "Active Snip Border Color", "0x00d120", "color", {Live: [Settings, "ActiveSnipBorderColor"]})
+      this._Add(c, "Snip border color", "User Snips", "Snip Border Color", "0xf89b06", "color", {Live: [Settings, "SnipBorderColor"], Help: "Border of inactive snips and of the snip selection"})
+      this._Add(c, "Clipboard selection color", "User Snips", "Clip Border Color", "0xf00a0a", "color", {Live: [Settings, "ClipBorderColor"]})
+      this._Add(c, "OCR selection color", "User Snips", "OCR Border Color", "0xaecff4", "color", {Live: [Settings, "OCRBorderColor"]})
+      this._Add(c, "Drawing padding outside the snip", "User Shapes", "Padding", 450, "int",
+         {Min: 0, Max: 5000, Help: "Pixels outside the snip that shapes can be drawn in"})
+
+      ;---- Clipboard and export
+      c := "Clipboard & Export"
+      this._Add(c, "Auto update clipboard", "Snips", "Auto Update Clipboard", 0, "check", {Live: [Snips, "UpdateClipboard"]})
+      this._Add(c, "Include metafile in clipboard", "Snips", "Include Metafile in Clipboard", 1, "check",
+         {Live: [Snips, "noBitmapClip"], Help: "Copies keep their transparent pixels in OneNote; turn off only for an old app that reads bitmaps only"})
+      this._Add(c, "Auto save snips to file", "Snips", "Auto Save Clips to File", 0, "check", {Live: [Snips, "autoSaveToFile"]})
+      this._Add(c, "Allow edits to saved snips", "Snips", "Allow edits to saved Snips", 1, "check",
+         {Live: [Snips, "SaveSidecar"], Help: "Saves the shapes with the PNG so a reopened snip can still be edited"})
+      this._Add(c, "Export edge (default)", "Snips", "Export Edge", "None", "choice",
+         {Live: [Snips, "ExportEdge"], Values: Snips.EdgeNames, Help: "Edge around copied, saved, dragged and uploaded pictures of snips without their own choice"})
+      this._Add(c, "Edge border color", "User Snips", "Edge Border Color", "0x808080", "color", {Live: [Settings, "EdgeBorderColor"]})
+      this._Add(c, "Edge border opacity", "User Snips", "Edge Border Opacity", 255, "int", {Min: 0, Max: 255, Live: [Settings, "EdgeBorderOpacity"]})
+      this._Add(c, "Edge border width", "User Snips", "Edge Border Width", 1, "num", {Min: 1, Max: 20, Live: [Settings, "rawEdgeBorderWidth"], Help: "Pixels at 100% scaling"})
+      this._Add(c, "Edge shadow blur", "User Snips", "Edge Shadow Blur", 14, "num",
+         {Min: 0, Max: 60, Live: [Settings, "rawEdgeShadowBlur"], Help: "Pixels at 100% scaling; the picture grows by about 1.5 x the blur on each side"})
+      this._Add(c, "Edge shadow offset", "User Snips", "Edge Shadow Offset", 8, "num", {Min: 0, Max: 60, Live: [Settings, "rawEdgeShadowOffset"], Help: "How far down, pixels at 100% scaling"})
+      this._Add(c, "Edge shadow opacity", "User Snips", "Edge Shadow Opacity", 110, "int", {Min: 0, Max: 255, Live: [Settings, "EdgeShadowOpacity"]})
+      this._Add(c, "Edge shadow background", "User Snips", "Edge Shadow Background", "", "color",
+         {Live: [Settings, "EdgeShadowBackground"], Blank: "blank = transparent", Help: "A color fills the shadow's margin, for apps that show transparency as black"})
+
+      ;---- Uploads
+      c := "Uploads"
+      this._Add(c, "ImgBB API key", "Uploads", "imgbbKey", "", "text", {Live: [Upload, "ImgbbKey"], Help: "ImgBB is listed in Upload Snip only when this is set"})
+      this._Add(c, "Imgur client ID", "Uploads", "imgurClientID", "", "text", {Live: [Upload, "ImgurID"], Help: "Imgur is listed in Upload Snip only when this is set"})
+      this._Add(c, "Catbox user hash", "Uploads", "catboxUserHash", "", "text", {Live: [Upload, "CatboxHash"], Help: "Optional: uploads show (and can be deleted) in your catbox.moe account"})
+      this._Add(c, "Litterbox keeps uploads", "Uploads", "litterboxTime", "24h", "choice",
+         {Values: ["1h", "12h", "24h", "72h"], Live: 0, After: (*) => (Upload.LitterTime := Upload._LitterTime())})
+
+      ;---- Hot keys (registered at start)
+      c := "Hotkeys"
+      For hk in [["SnipArea2Step1", "Snip selection (two step)"], ["SnipArea2Step2", "Snip selection, second key"],
+                 ["ClipArea2Step", "Clipboard selection (two step)"], ["OCRArea2Step1", "OCR selection (two step)"],
+                 ["SnipArea1Step1", "Snip selection (hold and drag)"], ["ClipArea1Step1", "Clipboard selection (hold and drag)"],
+                 ["SnipWindowPick", "Snip window or control"], ["SnipLastArea", "Snip last area"],
+                 ["SnipDelayed", "Delayed snip"], ["SnipActiveWindow", "Snip active window"],
+                 ["SnipOverWindow", "Snip window under the mouse"], ["SnipActiveMonitor", "Snip active monitor"],
+                 ["ClipActiveWindow", "Copy active window to clipboard"], ["EditClipboard", "Snip the clipboard"],
+                 ["SnipAndEditClipboard", "Copy selection and snip it"], ["ShowHideAllSnips", "Show or hide all snips"]]
+         this._Add(c, hk[2], "HotKey", hk[1], HotKeys.Defaults[hk[1]], "hotkey",
+            {Help: "AutoHotkey key: ^ Ctrl, + Shift, ! Alt, # Win, < left only (e.g. <#S = left Win-S). Blank = no key."})
+
+      ;---- Shapes
+      c := "Shapes"
+      this._Add(c, "Default shape color", "Common Shape", "Default Shape Color", "0xFF0000", "color", {Live: [S, "globalShapeColor"]})
+      this._Add(c, "Outline color", "User Shape Color", "Outline Color", "Silver", "color",
+         {Live: [S, "outlineColor"], Help: "Outline of outlined arrows and of shapes with an outline"})
+      this._Style(c, "Outline opacity", "Common Shape", "Outline Opacity", 160, "outlineOpacity")
+      this._Style(c, "Outline thickness factor", "Common Shape", "Outline Thickness Factor", 3, "outlineThickFactor", "0 = no outline")
+      this._Style(c, "Line thickness", "Common Shape", "Line Thickness", 3, "rawLineThickness", "Lines, connectors, brackets, rectangles and ellipses")
+      this._Style(c, "Line type", "Common Shape", "Line Type", "Solid", "ShapeLineType")
+      this._Style(c, "Opacity", "Common Shape", "Shape Opacity", 255, "shapeOpacity")
+      this._Style(c, "Fill opacity", "Body Shape", "Shape Fill Opacity", 0, "fillOpacity", "Rectangles and ellipses")
+      this._Style(c, "Rectangle roundness", "Body Shape", "Rectangle Roundness", 2, "Roundness", "0 square .. 10 fully round ends")
+      this._Style(c, "Connector start", "Connector Shape", "Connector Start", "Circle", "ConnectStart")
+      this._Style(c, "Connector end", "Connector Shape", "Connector End", "Circle", "ConnectEnd")
+      this._Add(c, "Scale line width with shape", "User Shapes", "ScaleFreehand", 0, "check",
+         {Live: [Settings, "Scale_Freehand"], Help: "Also scale the line width when a line based shape is resized (new shapes)"})
+      this._Add(c, "Picture shape (sticky) placement size %", "Sticky Shape", "Scale", 100, "choice",
+         {Live: [StickyBar, "PlaceScale"], Values: StickyBar.Scales, Help: "Size a picture shape is placed at, percent of its own size (also on the right-click menu of the toolbar's Picture Shapes button)"})
+
+      ;---- Default colors of each category
+      c := "Default Colors"
+      For cat in ["Arrows", "Shapes", "Free Hand", "Text", "Tags", "Magnify"]
+         this._Add(c, cat, "Default Color", cat, cat = "Magnify" ? "0x404040" : "0xFF0000", "color",
+            {Live: [S.CatColors, cat, "map"], Help: "Color of new " StrLower(cat) " shapes"})
+      this._Add(c, "Highlighter", "Highlight Shape", "Highlighter Color", "0xFFFF00", "color", {Live: [S, "highlightColor"]})
+
+      ;---- Arrows
+      c := "Arrows"
+      this._Style(c, "Thickness", "Arrow Shape", "Arrow Thickness", 5, "arrowLineThickness")
+      this._Style(c, "Opacity", "Arrow Shape", "Arrow Opacity", 255, "arrowOpacity")
+      this._Style(c, "Start", "Arrow Shape", "Arrow Start", "Flat", "ArrowStart")
+      this._Style(c, "End", "Arrow Shape", "Arrow End", "Arrow", "ArrowEnd")
+      this._Style(c, "Line type", "Arrow Shape", "Arrow Line Type", "Solid", "ArrowLineType")
+      this._Style(c, "Arc arrow smoothing", "Arrow Shape", "Arrow Smoothing Factor", "High", "ArrowSmoothFactor")
+
+      ;---- Pens and highlighters
+      c := "Pens & Highlighters"
+      this._Style(c, "Pen thickness", "Freehand Shape", "Pen Thickness", 3, "penLineThickness")
+      this._Style(c, "Wide pen thickness", "Freehand Shape", "Wide Pen Thickness", 14, "widePenThickness")
+      this._Style(c, "Pen opacity", "Freehand Shape", "Pen Opacity", 255, "penOpacity")
+      this._Style(c, "Pen smoothing", "Freehand Shape", "Pen Smoothing Factor", "Low", "PenSmoothFactor")
+      this._Add(c, "Pen snap to shape", "Freehand Shape", "Pen Snap To Shape", 0, "check",
+         {Live: [S, "PenSnapShape"], Help: "A pen stroke that looks like a line, rectangle or ellipse becomes one"})
+      this._Style(c, "Highlight / whiteout thickness", "Highlight Shape", "Highlight/Whiteout Factor", 18, "highLightThickness")
+      this._Style(c, "Highlight / whiteout smoothing", "Highlight Shape", "Highlight/Whiteout Smoothing Factor", "High", "HighlightSmoothFactor")
+      this._Style(c, "Highlighter opacity", "Highlight Shape", "Highlighter Opacity", 160, "highlightOpacity")
+
+      ;---- Obscure and magnify
+      c := "Obscure & Magnify"
+      this._Style(c, "Pixelate block size", "Obscure Shape", "Pixelate Block Size", 4, "PixelateBlockSize")
+      this._Style(c, "Blur amount", "Obscure Shape", "Blur Factor", 10, "BlurDivisor")
+      this._Style(c, "Magnifier form", "Magnify Shape", "Form", "Ellipse", "MagnifyForm")
+      this._Style(c, "Magnification", "Magnify Shape", "Magnification", 2, "MagnifyFactor")
+      this._Style(c, "Magnifier border width", "Magnify Shape", "Border Width", 3, "magnifyThickness")
+      this._Style(c, "Magnifier border opacity", "Magnify Shape", "Border Opacity", 255, "magnifyOpacity")
+
+      ;---- Fill text (text, fill and arrow text)
+      c := "Text: Fill"
+      this._Style(c, "Font", "Text", "Fill Font Name", "Tahoma", "FillFontName")
+      this._Style(c, "Font size", "Text", "Fill Font Size", 12, "FillFontSize")
+      this._Style(c, "Font style", "Text", "Fill Font Style", "Bold", "FillFontStyle")
+      this._Style(c, "Alignment", "Text", "Fill Text Alignment", "Center", "FillAlignment")
+      this._Style(c, "Text opacity", "Text", "Text Opacity", 255, "textOpacity", "Text, fill, arrow and outline text")
+      this._Style(c, "Fill opacity", "Text", "Fill Text Opacity", 192, "FTOpacity")
+      this._Style(c, "Border opacity", "Text", "Outline Opacity", 255, "FTOLOpacity")
+      this._Style(c, "Border around text", "Text", "Rectangle Around Text", "None", "FillOutline")
+      this._Style(c, "Border width %", "Text", "Fill Text Border Percent", 15, "FTOLFactor", "Percent of the font size")
+      this._Style(c, "Padding %", "Text", "Fill Text Padding Percent", 30, "FTPadding", "Space from the text to the border, percent of the font size")
+      this._Add(c, "Border color", "Text", "Fill Text Border Color", -1, "color",
+         {Live: [T, "BDColor"], Blank: "-1 = the text color"})
+      this._Style(c, "Fill with the border color", "Text", "Fill Text With Border Color", 0, "FillBorder", "Off: fill with the color of the snip under the text")
+
+      ;---- Outline text and tags
+      c := "Text: Outline & Tags"
+      this._Style(c, "Outline font", "Text", "Outline Font Name", "Verdana", "OLFontName")
+      this._Style(c, "Outline font size", "Text", "Outline Font Size", 15, "OLFontSize")
+      this._Style(c, "Outline font style", "Text", "Outline Font Style", "Bold", "OLFontStyle")
+      this._Style(c, "Outline alignment", "Text", "Outline Font Alignment", "Left", "OLAlignment")
+      this._Style(c, "Outline edge opacity", "Text", "Outline Edge Opacity", 160, "OLOpacity")
+      this._Style(c, "Outline width %", "Text", "Outline Width Percent", 16, "OLFillThickness")
+      this._Style(c, "Outline edge blur", "Text", "Outline Blur Value", 1, "OLBlur")
+      this._Style(c, "Tag font", "Text", "Tag Font Name", "Tahoma", "TagFontName")
+      this._Style(c, "Tag font size", "Text", "Tag Font Size", 15, "TagFontSize")
+      this._Style(c, "Tag font style", "Text", "Tag Font Style", "Bold", "TagFontStyle")
+      this._Style(c, "Tag center opacity", "Text", "Tag Center Opacity", 160, "TCOpacity")
+      this._Style(c, "Tag number scheme", "Text", "Tag Scheme", "Numbers", "TagScheme")
+   }
+   /**
+    * Add an entry (see Build)
+    */
+   Static _Add(cat, title, sec, key, def, type, opt := {}) {
+      If NOT this._Has(this.cats, cat)
+         this.cats.Push(cat)
+      e := {Cat: cat, Title: title, Sec: sec, Key: key, Def: def, Type: type,
+            Live: opt.Live ?? 0, Values: opt.Values ?? 0, Min: opt.Min ?? "", Max: opt.Max ?? "",
+            Blank: opt.Blank ?? "", After: opt.After ?? 0, Help: opt.Help ?? "",
+            Ctrl: 0, Ctrls: [], Orig: ""}
+      ; Only a setting with no running value needs a restart; Live: 0 = read when used
+      e.Restart := NOT opt.HasOwnProp("Live")
+      this.items.Push(e)
+      Return e
+   }
+   /**
+    * Add a shape style default (ShapeStyles table): its owner and property, value list or range
+    * @param {String} styleKey - ShapeStyles key (also the static property of Shapes/TextShape)
+    * @param {String} [help]
+    */
+   Static _Style(cat, title, sec, key, def, styleKey, help := "") {
+      d := ShapeStyles.Def(styleKey)
+      opt := {Live: [d.Owner, styleKey], Help: help}
+      Switch {
+         Case d.Unit = "check":
+            type := "check"
+         Case d.Unit = "color":
+            type := "color"
+         Case IsObject(d.Range):
+            type := "num", opt.Min := d.Range.Min, opt.Max := d.Range.Max
+         Default:
+            type := "choice", opt.Values := d.Values
+      }
+      Return this._Add(cat, title, sec, key, def, type, opt)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Values
+   ;----------------------------------------------------------------------
+   ; The value the setting has now: running value, else the file's
+   Static _Current(e) {
+      If (e.Live = 0)
+         v := IniReadValue(e.Sec, e.Key, e.Def)
+      Else If (e.Live.Length = 3)
+         v := e.Live[1].Get(e.Live[2], e.Def)
+      Else
+         v := e.Live[1].%e.Live[2]%
+      Return this._Format(e, v)
+   }
+   ; Value as text for the control
+   Static _Format(e, v) {
+      Switch e.Type {
+         Case "check":
+            Return v ? 1 : 0
+         Case "color":
+            If (Trim(v) = "" OR v = -1)
+               Return Trim(v)
+            Return Format("0x{:06X}", RGBval(IsInteger(v) ? Integer(v) : v) & 0xFFFFFF)
+         Case "num", "int":
+            Return this._Num(v)
+         Default:
+            Return String(v)
+      }
+   }
+   ; Number as short text: 0.69999999999999996 -> 0.7
+   Static _Num(v) {
+      If IsInteger(v)
+         Return String(Integer(v))
+      If IsNumber(v) {
+         t := RTrim(Format("{:.4f}", v), "0")
+         Return RTrim(t, ".")
+      }
+      Return String(v)
+   }
+   /**
+    * Check a control's text and turn it into the value to set
+    * @returns {String} "" if it is good (val set), else the problem
+    */
+   Static _Parse(e, text, &val) {
+      text := Trim(text)
+      Switch e.Type {
+         Case "check":
+            val := text ? 1 : 0
+         Case "num", "int":
+            If NOT IsNumber(text)
+               Return "is not a number"
+            If (e.Type = "int" AND NOT IsInteger(text))
+               Return "must be a whole number"
+            val := Number(text)
+            If ((e.Min != "" AND val < e.Min) OR (e.Max != "" AND val > e.Max))
+               Return "must be from " e.Min " to " e.Max
+         Case "color":
+            If (e.Blank AND (text = "" OR text = "-1") AND InStr(e.Blank, text = "" ? "blank" : "-1")) {
+               val := text = "" ? "" : -1
+               Return ""
+            }
+            If NOT this._IsColor(text)
+               Return "is not a color (0xRRGGBB)"
+            val := Integer(text) & 0xFFFFFF
+         Case "path":
+            If (text = "")
+               Return "is blank"
+            text := RTrim(text, "\") "\"
+            If NOT InStr(FileExist(text), "D") {
+               Try DirCreate(text)
+               Catch
+                  Return "is not a folder that can be made"
+            }
+            val := text
+         Default:
+            val := text
+      }
+      Return ""
+   }
+   ; A color as typed: hex (0xRRGGBB) or decimal; names in the file show as hex
+   Static _IsColor(text) => IsInteger(Trim(text)) AND Integer(Trim(text)) >= 0
+   ; Whether an array holds a value (case-insensitive, as the settings are)
+   Static _Has(arr, v) {
+      For x in arr
+         If (x = v)
+            Return true
+      Return false
+   }
+   ; Value as written to the file
+   Static _IniText(e, val) {
+      Switch e.Type {
+         Case "color": Return (val = "" OR val = -1) ? val : Format("0x{:06X}", val)
+         Case "num": Return this._Num(val)
+         Default: Return val
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Window
+   ;----------------------------------------------------------------------
+   Static _MakeGui(startCat) {
+      dark := GetWindowsTheme()
+      g := Gui("+AlwaysOnTop -MinimizeBox -MaximizeBox +DPIScale", "SnipShape Settings")
+      this.gui := g
+      g.MarginX := 10, g.MarginY := 10
+      g.SetFont("s9" (dark ? " cE0E0E0" : ""), "Segoe UI")
+      this.byHwnd := Map()
+
+      rows := Map()
+      For e in this.items
+         rows[e.Cat] := rows.Get(e.Cat, 0) + 1
+      maxRows := 0
+      For k, n in rows
+         maxRows := Max(maxRows, n)
+      pageH := maxRows * this.RowH
+      lx := 10 + this.ListW + 15          ; labels
+      cx := lx + this.LabelW + 10         ; controls
+      pageW := this.LabelW + 10 + 360
+
+      lb := this.catList := g.AddListBox(Format("x10 y10 w{} h{}", this.ListW, pageH), this.cats)
+      lb.OnEvent("Change", (ctl, *) => this._ShowCat(ctl.Text))
+
+      ; Each category's rows, hidden until its category is chosen
+      row := Map()
+      For e in this.items {
+         r := row[e.Cat] := row.Get(e.Cat, 0) + 1
+         y := 10 + (r - 1) * this.RowH
+         e.Orig := this._Current(e)
+         this._AddRow(g, e, lx, cx, y)
+      }
+
+      ; Help line and buttons
+      fy := 10 + pageH + 8
+      this.helpText := g.AddText(Format("x{} y{} w{} h40", lx, fy, pageW), "")
+      by := fy + 48
+      bx := lx + pageW - 4 * 90 - 3 * 8
+      this.noteText := g.AddText(Format("x10 y{} w{} h26 +0x200", by, bx - 20), "⟳ = takes effect after a restart")
+      btn := g.AddButton(Format("x{} y{} w90 h26", bx, by), "&Restart")
+      btn.OnEvent("Click", (*) => this._Restart())
+      btn := g.AddButton("x+8 yp w90 h26 Default", "OK")
+      btn.OnEvent("Click", (*) => (this._Apply() AND this._Close()))
+      btn := g.AddButton("x+8 yp w90 h26", "Cancel")
+      btn.OnEvent("Click", (*) => this._Close())
+      btn := g.AddButton("x+8 yp w90 h26", "&Apply")
+      btn.OnEvent("Click", (*) => this._Apply())
+      g.OnEvent("Close", (*) => this._Close())
+      g.OnEvent("Escape", (*) => this._Close())
+
+      this.themer := ControlThemes(g, dark)
+      this.mouseFn := this._MouseMove.Bind(this)
+      OnMessage(0x200, this.mouseFn)   ; WM_MOUSEMOVE: help line
+      this.curCat := 0
+      cat := this._Has(this.cats, startCat) ? startCat : this.cats[1]
+      lb.Choose(cat)
+      this._ShowCat(cat)
+      g.Show("AutoSize Center")
+      lb.Focus()
+   }
+   /**
+    * Make the label and controls of a setting (hidden)
+    */
+   Static _AddRow(g, e, lx, cx, y) {
+      pos := Format("x{} y{} h24 Hidden", cx, y)
+      lbl := g.AddText(Format("x{} y{} w{} h24 +0x200 +0x100 Hidden", lx, y, this.LabelW), e.Title (e.Restart ? "  ⟳" : ""))
+      e.Ctrls.Push(lbl)
+      Switch e.Type {
+         Case "check":
+            ctl := g.AddCheckbox(pos " w24", "")
+            ctl.Value := e.Orig
+         Case "num":
+            ctl := g.AddEdit(pos " w90", e.Orig)
+         Case "int":
+            ctl := g.AddEdit(pos " w90 Number", e.Orig)
+            ud := g.AddUpDown(Format("Hidden Range{}-{} 0x80", e.Min, e.Max), e.Orig)   ; 0x80 UDS_NOTHOUSANDS
+            e.Ctrls.Push(ud)
+         Case "choice":
+            ; H of a drop-down list is the height of its open list: give rows instead
+            list := this._ChoiceList(e)
+            ctl := g.AddDropDownList(Format("x{} y{} w200 R{} Hidden", cx, y, Min(list.Length, 15)), list)
+            ctl.Text := e.Orig
+         Case "color":
+            ctl := g.AddEdit(pos " w90", e.Orig)
+            sw := g.AddText("x+6 yp w24 h24 +Border Hidden")
+            pick := g.AddButton("x+6 yp w30 h24 Hidden", "…")
+            e.Ctrls.Push(sw, pick)
+            e.Swatch := sw
+            ctl.OnEvent("Change", (*) => this._Swatch(e))
+            pick.OnEvent("Click", (*) => this._PickColor(e))
+         Case "path":
+            ctl := g.AddEdit(pos " w320", e.Orig)
+            pick := g.AddButton("x+6 yp w30 h24 Hidden", "…")
+            e.Ctrls.Push(pick)
+            pick.OnEvent("Click", (*) => this._PickFolder(e))
+         Case "hotkey":
+            ctl := g.AddEdit(pos " w150", e.Orig)
+            shown := g.AddText("x+10 yp w160 h24 +0x200 Hidden", HotKeys.Display(e.Orig))
+            e.Ctrls.Push(shown)
+            ctl.OnEvent("Change", (c, *) => (shown.Text := HotKeys.Display(c.Text)))
+         Default:   ; text
+            ctl := g.AddEdit(pos " w320", e.Orig)
+      }
+      e.Ctrl := ctl
+      e.Ctrls.Push(ctl)
+      If (e.Type = "color")
+         this._Swatch(e)
+      For c in e.Ctrls
+         this.byHwnd[c.hWnd] := e
+   }
+   ; The choices of a list, with the current value added if it isn't one (e.g. a font typed in the file)
+   Static _ChoiceList(e) {
+      list := []
+      For v in e.Values
+         list.Push(String(v))
+      If NOT this._Has(list, e.Orig)
+         list.Push(e.Orig)
+      Return list
+   }
+   ; Show one category's rows
+   Static _ShowCat(cat) {
+      If (cat = this.curCat)
+         Return
+      For e in this.items {
+         If (e.Cat = this.curCat OR e.Cat = cat)
+            For c in e.Ctrls
+               c.Visible := (e.Cat = cat)
+      }
+      this.curCat := cat
+      this.helpFor := 0
+      this.helpText.Text := ""
+   }
+   ; Help line for the setting under the mouse
+   Static _MouseMove(wParam, lParam, msg, hwnd) {
+      If NOT (this.gui AND this.byHwnd)
+         Return
+      If (NOT (e := this.byHwnd.Get(hwnd, 0)) OR e = this.helpFor)
+         Return
+      this.helpFor := e
+      t := e.Help
+      more := ""
+      If (e.Min != "")
+         more .= "Range " e.Min " to " e.Max ". "
+      If (e.Blank)
+         more .= e.Blank ". "
+      If (e.Sec != "")
+         more .= "[" e.Sec "] " e.Key ", default " (e.Def = "" ? "blank" : this._Format(e, e.Def)) "."
+      If e.Restart
+         more .= "  ⟳ Restart to use a change."
+      this.helpText.Text := (t = "" ? "" : t "`n") more
+   }
+   ; Color swatch beside a color box
+   Static _Swatch(e) {
+      t := Trim(e.Ctrl.Text)
+      If this._IsColor(t)
+         e.Swatch.Opt("+Background" Format("{:06X}", Integer(t) & 0xFFFFFF))
+      Else
+         e.Swatch.Opt("+BackgroundDefault")
+      e.Swatch.Redraw()
+   }
+   Static _PickColor(e) {
+      t := Trim(e.Ctrl.Text)
+      start := this._IsColor(t) ? Integer(t) & 0xFFFFFF : 0x808080
+      ; Below the color box (screen pixels)
+      WinGetPos(&x, &y, , &h, e.Ctrl.hWnd)
+      c := ColorWheel.Pick(start, x, y + h, this.gui.hWnd)
+      If (this.gui AND c >= 0) {
+         e.Ctrl.Text := Format("0x{:06X}", c)
+         this._Swatch(e)
+      }
+   }
+   Static _PickFolder(e) {
+      this.gui.Opt("+OwnDialogs")
+      If ((dir := DirSelect("*" Trim(e.Ctrl.Text), 3, e.Title)) != "")
+         e.Ctrl.Text := RTrim(dir, "\") "\"
+   }
+
+   ;----------------------------------------------------------------------
+   ; Apply, restart, close
+   ;----------------------------------------------------------------------
+   /**
+    * Apply the changed settings: check them all first, then set and write them
+    * @returns {Integer} true if applied, false if a value is wrong (it is shown)
+    */
+   Static _Apply() {
+      changed := []
+      For e in this.items {
+         text := (e.Type = "check") ? e.Ctrl.Value : e.Ctrl.Text
+         If (String(text) == String(e.Orig))
+            Continue
+         If (err := this._Parse(e, text, &val)) {
+            this.catList.Choose(e.Cat)
+            this._ShowCat(e.Cat)
+            this.gui.Opt("+OwnDialogs")
+            MsgBox(e.Title " " err ".", "SnipShape Settings", 0x30)
+            e.Ctrl.Focus()
+            Return false
+         }
+         changed.Push({E: e, Val: val})
+      }
+      For ch in changed {
+         e := ch.E, val := ch.Val
+         If (e.Sec != "")
+            IniWriteValue(this._IniText(e, val), e.Sec, e.Key)
+         If IsObject(e.Live) {
+            If (e.Live.Length = 3)
+               e.Live[1][e.Live[2]] := val
+            Else
+               e.Live[1].%e.Live[2]% := val
+         }
+         If e.After
+            e.After()
+         If e.Restart
+            this.restartPending := true
+         e.Orig := this._Format(e, val)
+         ; Show the value as it was stored (a path gets its "\", a color its hex)
+         If (e.Type != "check" AND e.Type != "choice")
+            e.Ctrl.Text := e.Orig
+      }
+      If changed.Length
+         Snips.RefreshMenuChecks()
+      If this.restartPending
+         this.noteText.Text := "⟳ Restart SnipShape to use the changes marked ⟳"
+      Return true
+   }
+   ; Toolbar turned off: hide it now (on: it shows with the next active snip)
+   Static _BarEnabled() {
+      If NOT ButtonBar.Enabled
+         ButtonBar.Hide(0)
+   }
+   /**
+    * Apply, then restart SnipShape (open snips are closed: ask first)
+    */
+   Static _Restart() {
+      If NOT this._Apply()
+         Return
+      this.gui.Opt("+OwnDialogs")
+      If (Snips.guiSnips.Count AND MsgBox("Restarting closes the open snips (" Snips.guiSnips.Count "). Restart now?",
+            "SnipShape Settings", 0x31) != "OK")
+         Return
+      this._Close()
+      Reload()
+   }
+   ; Close the window and release everything it held
+   Static _Close() {
+      If NOT this.gui
+         Return true
+      OnMessage(0x200, this.mouseFn, 0)
+      this.mouseFn := 0
+      If this.themer
+         this.themer.Dispose()
+      this.themer := 0
+      g := this.gui
+      this.gui := 0
+      g.Destroy()
+      For e in this.items
+         e.Ctrls := 0, e.Ctrl := 0, e.DeleteProp("Swatch"), e.After := 0
+      this.items := 0, this.byHwnd := 0, this.cats := 0, this.helpFor := 0, this.curCat := 0
+      this.catList := 0, this.helpText := 0, this.noteText := 0
+      ; The color wheel is kept for the snips; with none open, let it go
+      If NOT Snips.guiSnips.Count
+         ColorWheel.Release()
+      Return true
+   }
+}
+dlog("Include File Loaded")

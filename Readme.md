@@ -83,6 +83,12 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
 
 See [Copying and saving](UserGuide.md#-copying-and-saving).
 
+**Settings**
+
+- A Settings window (tray menu) edits every setting by category: hotkeys, folders, colors, shape defaults and more.
+
+See [Settings window](UserGuide.md#️-settings-window).
+
 ## 🖼️ Examples
 
 <img src="Snips/Example1.png" alt="Example with various shapes" width="900">
