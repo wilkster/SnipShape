@@ -462,21 +462,21 @@ Some defaults are shared by several kinds of shape:
   The button shows pressed (outlined in the accent color) while the picture, or every selected picture, has a shadow.
 - **Reset size** (several shapes selected, some of them pictures): puts every selected picture back to its own size,
   as Reset Picture Size does for one. One undo step.
-- **⋯ (More)** (for one selected shape): a menu of the less used actions; its tooltip lists them. Only the ones that
-  apply are there:
-  - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
-    picture back to its own size and level (no turn), or a text shape back to its original font size. Undo puts it back.
-  - **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
-    step down (the same as Alt-Click). Undo puts it back where it was. For a selected Redact, Pixelate, Blur,
-    Gaussian Blur, Magnify or block Highlight box these two are buttons on the bar instead, and it has no ⋯ menu. A selected
-    picture also has buttons instead of a ⋯ menu: Reset Picture Size, Send to Back, Send Backwards and Transparent
-    Background. So does a pen stroke (pen, marker, highlighter, whiteout, smudge): Reset Size, Send to Back and
-    Send Backwards. So do an Arrow (Send to Back, Send Backwards) and an arc arrow (Reset Size too), whose bars take
-    two rows anyway.
-  - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
-  - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
-    transparent, including partly see-through pixels of that color. Anti-aliased edges next to it keep only their
-    foreground share, so there is no halo of the old color. The picture can still be grabbed there. Undo puts it back.
+- **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
+  picture back to its own size and level (no turn), or a text shape back to its original font size. Undo puts it back.
+- **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
+  step down (the same as Alt-Click). Undo puts it back where it was. For a selected Redact, Pixelate, Blur,
+  Gaussian Blur, Magnify or block Highlight box these two are buttons on the bar instead, and it has no ⋯ menu. A selected
+  picture also has buttons instead of a ⋯ menu: Reset Picture Size, Send to Back, Send Backwards and Transparent
+  Background. So does a pen stroke (pen, marker, highlighter, whiteout, smudge): Reset Size, Send to Back and
+  Send Backwards. So do an Arrow (Send to Back, Send Backwards) and an arc arrow (Reset Size too), whose bars take
+  two rows anyway.
+- **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
+- **Transparent Background** (pictures): makes the picture's background color
+  (the color around its edges) transparent, including partly see-through
+  pixels of that color for the chosen color. Anti-aliased edges next to it
+  keep only their foreground share, so there is no halo of the old color. The
+  picture can still be grabbed there. Undo puts it back.
 - **Duplicate** (left of the clipboard icon, for one selected shape): the same as Ctrl-D. The copy is then selected, so
   clicking again makes another copy from it. Undo removes it.
 - **Copy** (the clipboard icon): copies the selected shapes. Other apps get a picture of them; in SnipShape, Ctrl-V

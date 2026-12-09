@@ -10,6 +10,7 @@
 #include ..\libMisc.ahk2
 #include ..\Settings.ahk2
 #include ..\UnDo.ahk2
+#include ..\clsColorPicker.ahk2
 #include clsCommonShape.ahk2
 /**
  * BitmapShape class
@@ -214,11 +215,17 @@ Class BMShape extends commonShape {
    /**
     * Make the background color of a shape transparent (alpha = 1)
     */
-   TransparentBackground() {
+   TransparentBackground(useColorPicker := 0) {
       this.PostAction(UnDo.BITMAP_CHANGE)
       hBitmap := GDI.CopyImage(this.Handle)
       changed := 0
-      bgColor := BitMap.GetBackgroundColor(hBitmap, &matchCount := 0)
+      If (useColorPicker) {
+         bgColor := ColorPicker.Run("Pick Transparent Color")
+         matchCount := bgColor >= 0 ? 1  : 0
+      } Else {
+         bgColor := BitMap.GetBackgroundColor(hBitmap, &matchCount := 0)
+      }
+
       ; Background pixels, partly see-through ones included, become alpha 1 (0x01000000):
       ; clear, but the picture can still be grabbed there
       If ((matchCount > 0) AND (changed := BitMap.MakeColorTransparent(hBitmap, bgColor, 8))) {
