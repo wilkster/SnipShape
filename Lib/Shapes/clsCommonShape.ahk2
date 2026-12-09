@@ -1116,7 +1116,7 @@ Class commonShape extends Gui.Pic {
    Static StyleProps := ["Factor", "shapeThickness", "shapeOpacity", "outlineOpacity",
       "fillOpacity", "outlineThickFactor", "textOpacity", "TCOpacity", "FTOpacity",
       "FTOLOpacity", "FillOutline", "OLOpacity", "OLBlur", "OLFillThickness", "Roundness",
-      "ArrowStart", "ConnectStart", "ConnectEnd", "FTPadding", "FTOLFactor", "BDColor",
+      "ArrowStart", "ArrowEnd", "ConnectStart", "ConnectEnd", "FTPadding", "FTOLFactor", "BDColor",
       "MagnifyForm", "LineType"]
    ; Line types (LineType): dash and gap lengths in pen widths. The shape bar shows the
    ; LineTypeGlyphs instead of the names, to keep its menu narrow.
@@ -1167,21 +1167,49 @@ Class commonShape extends Gui.Pic {
       Return pen
    }
    /**
-    * Arrowhead at the end of the pen and the chosen start (ArrowStart) of an Arrow or
-    * arc arrow: "Arrow" (a second head), "Square" (flat), "Round", "Circle" (a dot wider
-    * than the line) or "Pointed" (a short tip). Outlines are the widened pen path, so
-    * they follow these caps.
+    * The chosen start (ArrowStart) and end (ArrowEnd) of an Arrow or arc arrow:
+    * "Arrow" (a filled head), "Open Arrow" (a head of two strokes), "Flat", "Round",
+    * "Circle", "Square" or "Diamond" (a dot of that shape wider than the line) or
+    * "Pointed" (a short tip).
+    * Outlines are the widened pen path, so they follow these caps.
     * @param {Ptr} pen
     * @param {String} start - one of the ArrowStart values in ShapeStyles.Build
+    * @param {String} end - one of the ArrowEnd values (same choices)
     */
-   SetArrowCaps(pen, start) {
-      GDIp.CustomArrowCap(pen, 5, 4, 1, 1, start = "Arrow")
-      Switch start {
-         Case "Round":   GDIp.SetPenStartCap(pen, 2)      ; LineCapRound
-         Case "Circle":  GDIp.SetPenStartCap(pen, 0x12)   ; LineCapRoundAnchor
-         Case "Pointed": GDIp.SetPenStartCap(pen, 3)      ; LineCapTriangle
+   SetArrowCaps(pen, start, end := "Arrow") {
+      commonShape.SetArrowCap(pen, start, true)
+      commonShape.SetArrowCap(pen, end, false)
+   }
+   /**
+    * Set one end of an arrow pen (see SetArrowCaps)
+    * @param {Ptr} pen
+    * @param {String} kind - one of the ArrowStart values in ShapeStyles.Build
+    * @param {Integer} atStart - true for the start of the line, false for its end
+    */
+   Static SetArrowCap(pen, kind, atStart) {
+      ; LineCapFlat, Round, Triangle, RoundAnchor, SquareAnchor, DiamondAnchor
+      Static stdCaps := Map("Flat", 0, "Round", 2, "Pointed", 3, "Circle", 0x12, "Square", 0x11, "Diamond", 0x13)
+      Switch kind {
+         Case "Arrow":      GDIp.CustomArrowCap(pen, 5, 4, 1, 1, atStart, NOT atStart)
+         Case "Open Arrow": GDIp.CustomArrowCap(pen, commonShape.OpenHeadH, commonShape.OpenHeadW, 0, 0, atStart, NOT atStart)
+         Default:
+            If (atStart)
+               GDIp.SetPenStartCap(pen, stdCaps.Get(kind, 0))
+            Else
+               GDIp.SetPenEndCap(pen, stdCaps.Get(kind, 0))
       }
    }
+   ; Open arrowhead length and base width, in pen widths. Its strokes are a pen width
+   ; thick, so their mitred point is OpenHeadReach pen widths past the line's end
+   ; (half a width / sin of the half angle): LineShape draws that end pulled in by it.
+   Static OpenHeadH := 3, OpenHeadW := 4
+   Static OpenHeadReach := 0.5 / Sin(ATan(commonShape.OpenHeadW / 2 / commonShape.OpenHeadH))
+   /**
+    * True if an arrow end choice is wider than the line (needs more padding)
+    * @param {String} kind - an ArrowStart/ArrowEnd value
+    */
+   Static WideArrowCap(kind) => (kind = "Arrow" OR kind = "Open Arrow" OR kind = "Circle"
+                               OR kind = "Square" OR kind = "Diamond")
    /**
     * Set a style property. A thicker line or outline needs more padding first, or the
     * redraw clips it (Refresh then shrinks the padding to fit)

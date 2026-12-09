@@ -328,10 +328,11 @@ Class ShapeBar extends DrawnBar {
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off", On: (*) => shp.Shadow ? 1 : 0, Action: this._Shadow.Bind(this, shp) })
          }
          more := this._MoreActions(shp)
-         If (this._IsRedactBox(shp) OR shp.Source = "File" OR shp.Source = "Clip" OR this._IsPen(shp)) {
+         If (this._IsRedactBox(shp) OR shp.Source = "File" OR shp.Source = "Clip" OR this._IsPen(shp)
+             OR this._IsTwoEndArrow(shp)) {
             ; Redact boxes are often pushed under other shapes, and z-order is all their
-            ; ... menu would hold; pictures and pens have room for reset, z-order (and
-            ; transparent background): their items are buttons instead
+            ; ... menu would hold; pictures, pens and arrows (two rows anyway) have room for
+            ; reset, z-order (and transparent background): their items are buttons instead
             For a in more
                cells.Push({ Kind: "Button", Def: 0, W: bW, File: a.Icon, Tip: a.Text, Action: a.Action })
          } Else If (more.Length) {
@@ -773,6 +774,13 @@ Class ShapeBar extends DrawnBar {
     * @returns {Boolean}
     */
    Static _IsPen(shp) => (shp.Source = "FreeHand" AND shp.Shape != Shapes.SHAPE_ARCARROW)
+   /**
+    * Arrow and arc arrow (Start and End lists): their bar takes two rows, so their ...
+    * menu actions go on it as buttons
+    * @param {commonShape} shp
+    * @returns {Boolean}
+    */
+   Static _IsTwoEndArrow(shp) => (shp.Shape = Shapes.SHAPE_OARROW OR shp.Shape = Shapes.SHAPE_ARCARROW)
    ; Tooltip of the ... button: what is in its menu
    Static _MoreTip(list) {
       s := ""

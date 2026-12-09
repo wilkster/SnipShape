@@ -35,7 +35,7 @@ Class LineShape extends commonShape {
             this.shapeOpacity := Shapes.arrowOpacity
             this.shapeThickness := Shapes.arrowLineThickness * this.Factor * this.DPIFactor
             If (this.Shape = Shapes.SHAPE_OARROW)
-               this.ArrowStart := Shapes.ArrowStart
+               this.ArrowStart := Shapes.ArrowStart, this.ArrowEnd := Shapes.ArrowEnd
             this.LineType := Shapes.ArrowLineType
          Case Shapes.SHAPE_LINE, Shapes.SHAPE_BRACKET, Shapes.SHAPE_CONNECT:
             this.shapeThickness := Shapes.rawLineThickness * this.Factor * this.DPIFactor
@@ -74,11 +74,11 @@ Class LineShape extends commonShape {
          Case Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
             ; Outline arrow is a little more complex to draw
             this.pOutline := this.OutlinePen(3) ; Grey thickness/color of the outer border, 0 = none
-            ; Start end: a second head ("Arrow", and the retired double arrow), flat
-            ; ("Square", the default) or rounded ("Round", as the old plain arrow).
+            ; Ends (commonShape.SetArrowCaps): a filled or open head, "Flat" (the start's
+            ; default), rounded... The retired double arrow has heads at both.
             ; The outline is the widened pen path, so it follows the caps.
-            start := (this.shape = Shapes.SHAPE_ODARROW) ? "Arrow" : (this.ArrowStart ?? "Square")
-            this.SetArrowCaps(this.pPrime, start)
+            start := (this.shape = Shapes.SHAPE_ODARROW) ? "Arrow" : (this.ArrowStart ?? "Flat")
+            this.SetArrowCaps(this.pPrime, start, this.ArrowEnd ?? "Arrow")
             ; GDIp.CustomArrowCap(this.pOutline, 5, 4, 1, 1, this.shape = Shapes.SHAPE_ODARROW) ; This isn't necessary since we are drawing along a path
 
          Case Shapes.SHAPE_BRACKET:
@@ -127,9 +127,10 @@ Class LineShape extends commonShape {
     * @param {Any} value
     */
    SetStyle(prop, value) {
-      ; (also an Arrow's start: a second head or a circle)
+      ; (also an Arrow's ends: a head or a circle)
       If ((((prop = "ConnectStart" OR prop = "ConnectEnd") AND value = "Arrow")
-          OR (prop = "ArrowStart" AND (value = "Arrow" OR value = "Circle"))) AND this.%prop% != value) {
+          OR ((prop = "ArrowStart" OR prop = "ArrowEnd") AND commonShape.WideArrowCap(value)))
+          AND (this.%prop% ?? "") != value) {
          g := Ceil(this.shapeThickness * 3) + 2
          P := this.sPad
          this.sPad := { L: P.L + g, T: P.T + g, R: P.R + g, B: P.B + g }
@@ -159,12 +160,16 @@ Class LineShape extends commonShape {
                Else
                   GDIp.DrawLine(G, this.pGrab, X1, Y1, X2, Y2)
             }
+            ; Open heads: draw the line short so the head's point is on the end point
+            ; (shapeCoord below keeps the real end points)
+            dX1 := X1, dY1 := Y1, dX2 := X2, dY2 := Y2
+            this._OpenHeadTrim(&dX1, &dY1, &dX2, &dY2, bend)
             If (this.pOutline) {
                oPath := GDIp.Path(G)
                If (bend)
                   oPath.AddPathCurve2(bend)
                Else
-                  oPath.AddPathLine(X1, Y1, X2, Y2)
+                  oPath.AddPathLine(dX1, dY1, dX2, dY2)
                oPath.WidenPath(this.pPrime)
                oPath.DrawPath(this.pOutline)
                ; If we are not opaque we have to remove the arrow-head inside lines from the shape
@@ -177,7 +182,7 @@ Class LineShape extends commonShape {
             If (bend)
                this._DrawCurve(G, this.pPrime, bend)       ; inside pen
             Else
-               GDIp.DrawLine(G, this.pPrime, X1, Y1, X2, Y2) ; inside pen
+               GDIp.DrawLine(G, this.pPrime, dX1, dY1, dX2, dY2) ; inside pen
 
          Case Shapes.SHAPE_TAPARROW:
             ; Start point is tiny, hard to grab
@@ -575,6 +580,33 @@ Class LineShape extends commonShape {
       Loop right.Length
          pArray.Push(right[right.Length + 1 - A_Index])
       Return pArray
+   }
+
+   /**
+    * Pull in the ends that have an open arrowhead (ArrowStart/ArrowEnd "Open Arrow"), so
+    * the head's stroked point lands on the end point instead of past it: by
+    * commonShape.OpenHeadReach pen widths along the line's direction at that end. A bent
+    * arrow's curve ends (bend[1], bend[3]) are moved too. Not on lines too short for it.
+    * @param {VarRef} X1, Y1, X2, Y2 - the line's ends, changed in place
+    * @param {Array|Integer} bend - curve points from _BendPoints, or 0
+    */
+   _OpenHeadTrim(&X1, &Y1, &X2, &Y2, bend) {
+      d := this.shapeThickness * commonShape.OpenHeadReach
+      If ((this.ArrowEnd ?? "") = "Open Arrow") {
+         ; direction at the end: from the bend point (the curve's end tangent) or the start
+         fx := bend ? bend[2][1] : X1, fy := bend ? bend[2][2] : Y1
+         len := Sqrt((X2 - fx) ** 2 + (Y2 - fy) ** 2)
+         If (len > d * 2)
+            X2 -= (X2 - fx) / len * d, Y2 -= (Y2 - fy) / len * d
+      }
+      If ((this.ArrowStart ?? "") = "Open Arrow" AND this.Shape != Shapes.SHAPE_ODARROW) {
+         fx := bend ? bend[2][1] : X2, fy := bend ? bend[2][2] : Y2
+         len := Sqrt((X1 - fx) ** 2 + (Y1 - fy) ** 2)
+         If (len > d * 2)
+            X1 -= (X1 - fx) / len * d, Y1 -= (Y1 - fy) / len * d
+      }
+      If (bend)
+         bend[1] := [X1, Y1], bend[3] := [X2, Y2]
    }
 
    /**

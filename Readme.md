@@ -402,7 +402,7 @@ itself stays where it is; only the cursor moves, with a small picture of the sni
 <table>
   <tr>
     <td rowspan="6" valign="top"><img src="Snips/toolbar.png" alt="Toolbar" height="430"></td>
-    <td><img src="Snips/ArrowBar.png" alt="Shape bar for arrows" height="46"></td>
+    <td><img src="Snips/ArrowBar.png" alt="Shape bar for arrows" height="86"></td>
   </tr>
   <tr><td><img src="Snips/BodyBar.png" alt="Shape bar for rectangles and ellipses" height="86"></td></tr>
   <tr><td><img src="Snips/PenBar.png" alt="Shape bar for pens"  height="46"></td></tr>
@@ -500,7 +500,7 @@ Some defaults are shared by several kinds of shape:
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background the highlight tints the background and light text stays light; lower opacity gives a fainter tint) |
 | Outline opacity and width  | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline) |
-| Start                      | Arrow and arc arrow: the start end is a second arrowhead, square (flat), round, a circle or pointed |
+| Start, End                 | Arrow and arc arrow: each end is a filled or open arrowhead, flat, round, pointed, or a circle, square or diamond |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Line                       | The line type: solid, dash, dot, dash dot or dash dot dot (the bar shows each as a line, ──── ─ ─ ─ ···· ─ · ─ · ─ ·· ─ ··). Arrow and arc arrow share one default; lines, connectors, brackets, rectangles and ellipses share another. A group of both shares the cell. Outlines follow the dashes |
 | Blur amount, Block Size    | Blur, Gaussian Blur and Smudge; Pixelate. One scale (1 to 60, in picture pixels) for all three, so the same value obscures about as much with each, on any monitor scale |
@@ -546,7 +546,8 @@ Some defaults are shared by several kinds of shape:
     Gaussian Blur, Magnify or block Highlight box these two are buttons on the bar instead, and it has no ⋯ menu. A selected
     picture also has buttons instead of a ⋯ menu: Reset Picture Size, Send to Back, Send Backwards and Transparent
     Background. So does a pen stroke (pen, marker, highlighter, whiteout, smudge): Reset Size, Send to Back and
-    Send Backwards.
+    Send Backwards. So do an Arrow (Send to Back, Send Backwards) and an arc arrow (Reset Size too), whose bars take
+    two rows anyway.
   - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
   - **Transparent Background** (pictures): makes the picture's background color (the color around its edges)
     transparent, including partly see-through pixels of that color. Anti-aliased edges next to it keep only their
@@ -596,11 +597,13 @@ While drawing, the cursor changes to the selected shape and the snip border indi
 | &#92; | Creates a tapered outline arrow from end to arrowhead   |
 | J     | Creates a freehand outlined arc arrow (with slow bends) |
 
-The Arrow's **Start** on the shape bar sets the end it is drawn from: **Arrow** (a second arrowhead, a double arrow),
-**Square** (flat, the default), **Round**, **Circle** (a dot wider than the line, to mark where the arrow comes from)
-or **Pointed** (a short tip). The arrowhead end has no choice. The outline follows the ends. The arc arrow (J) has the
-same **Start**, and shares its default with the Arrow. Arc arrows in older saved snips open with a Pointed start, the
-look they had.
+The Arrow's **Start** and **End** on the shape bar set its two ends: **Arrow** (a filled arrowhead), **Open Arrow**
+(an open head of two strokes, ➜), **Flat**, **Round**, **Pointed** (a short tip), or a **Circle**, **Square** or
+**Diamond** (a dot of that shape wider than the line, to mark where the arrow comes from). The defaults are a Flat
+start and an Arrow end; an Arrow or Open
+Arrow at both ends makes a double arrow. The outline follows the ends. The arc arrow (J) has the same **Start** and
+**End**, and shares their defaults with the Arrow. Arc arrows in older saved snips open with a Pointed start, the look
+they had, and arrows saved before End existed open with a filled head.
 
 **Line** on the shape bar draws the Arrow or arc arrow solid, dashed, dotted, dash dot or dash dot dot. The arrowhead
 stays whole and the outline goes around each dash. The tapered arrow is always solid. Shapes in older saved snips open
@@ -1157,5 +1160,3 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 | `ClipArea1Step1=!#Lbutton`       | Start a clipboard capture of the screen using the one step method (keep hotkey down while dragging) |
 
 ## 🚧 Limitations/Future
-
-- A choice for the arrowhead end of the Arrow as well (the start end already has one)

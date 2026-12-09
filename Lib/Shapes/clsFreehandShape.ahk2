@@ -47,6 +47,7 @@ Class FreeHandShape extends commonShape {
             this.outlineColor       := Shapes.outlineColor
             this.outlineThickFactor := Shapes.outlineThickFactor
             this.ArrowStart         := Shapes.ArrowStart   ; shared with the Arrow
+            this.ArrowEnd           := Shapes.ArrowEnd
             this.LineType           := Shapes.ArrowLineType
          Case Shapes.SHAPE_HILITER:
             this.shapeThickness := Shapes.highLightThickness * this.DPIFactor * this.Factor
@@ -104,8 +105,8 @@ Class FreeHandShape extends commonShape {
                      this.createImageBrush()
             }
          Case Shapes.SHAPE_ARCARROW:
-            ; Start end as the Arrow's (commonShape.SetArrowCaps)
-            this.SetArrowCaps(this.pPrime, this.ArrowStart ?? "Square")
+            ; Ends as the Arrow's (commonShape.SetArrowCaps)
+            this.SetArrowCaps(this.pPrime, this.ArrowStart ?? "Flat", this.ArrowEnd ?? "Arrow")
             ; Dashed or dotted: the outline is the widened pen path, so it follows the dashes
             this.SetLineType(this.pPrime)
             this.pOutline := this.OutlinePen(3) ; Grey thickness/color of the outer border, 0 = none
@@ -219,14 +220,15 @@ Class FreeHandShape extends commonShape {
    }
 
    /**
-    * Set a style property (shape bar). A second arrowhead or a circle at the start is
-    * wider than the line: make room for it first, RefillFace only measures the padding it
+    * Set a style property (shape bar). An arrowhead or a circle at an end is wider
+    * than the line: make room for it first, RefillFace only measures the padding it
     * needs for the next redraw.
     * @param {String} prop
     * @param {Any} value
     */
    SetStyle(prop, value) {
-      If (prop = "ArrowStart" AND (value = "Arrow" OR value = "Circle") AND this.%prop% != value) {
+      If ((prop = "ArrowStart" OR prop = "ArrowEnd") AND commonShape.WideArrowCap(value)
+          AND (this.%prop% ?? "") != value) {
          g := Ceil(this.shapeThickness * 3) + 2
          P := this.sPad
          this.sPad := { L: P.L + g, T: P.T + g, R: P.R + g, B: P.B + g }
