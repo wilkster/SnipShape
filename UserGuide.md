@@ -1019,7 +1019,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Confirm Snip Close if it has Shapes (toggle)
 - Export Edge (Default): None, Border or Shadow around copied, saved, dragged and uploaded images, for snips without
   their own choice (see [Copying and saving](#-copying-and-saving))
-- Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened
+- Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened.
+  Any picture opens as a snip: png, jpg, bmp, gif, wmf, icons (.ico) and cursors (.cur)
 - Explorer Menu: Edit in SnipShape (toggle): adds "Edit in SnipShape" to the right-click menu of picture files and a
   Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))
 - Settings: opens the [Settings window](#️-settings-window)

@@ -186,10 +186,11 @@ Class FileObject {
          }
       }
 
-      ; 2. Then look for sidecar files if png doesn't contain the data
-      SplitPath(pngFileName,,&folder,,&baseName)
+      ; 2. Then look for sidecar files if png doesn't contain the data (only snips
+      ;    saved as png have one: name.json next to an .ico is not this file's)
+      SplitPath(pngFileName,,&folder,&ext,&baseName)
       sideCarFileName := folder "\" baseName ".json"
-      If (FileExist(sideCarFileName)) {
+      If (ext = "png" AND FileExist(sideCarFileName)) {
          If (txt := FileRead(sideCarFileName)) {
             If (SnipObj := this._buildSnip(txt)) {
                If (Snips.SaveSidecar) {
@@ -200,25 +201,31 @@ Class FileObject {
                Return SnipObj
             }
          } Else {
-            MsgBox("Failed to read any text from " sideCarFileName E.message, 0x30)
+            MsgBox("Failed to read any text from " sideCarFileName, 0x30)
          }
       }
 
-      ; 3. Finally try to load the png file with layers merged, transparency is supported
-      pBitmap := GDIp.CreateBitmapFromFile(pngFileName) 
-      If (pBitmap) {
+      ; 3. Finally load the picture itself with layers merged, transparency is supported
+      hBitmap := 0
+      If (ext = "ico" OR ext = "cur") {
+         ; GDI+ can't read cursors: LoadPicture draws an icon or cursor into a bitmap,
+         ; as picture shapes load them. It is already premultiplied (drawn with alpha)
+         hBitmap := LoadPicture(pngFileName)
+      } Else If (pBitmap := GDIp.CreateBitmapFromFile(pngFileName)) {
          ; Need an hBitmap for the picture, hand if off
          hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
          GDIp.DisposeImage(pBitmap)
          ; GDI+ ARGB is straight alpha: premultiply once (or make opaque) for the snip
          BitMap.NormalizePictureAlpha(hBitmap)
+      }
+      If (hBitmap) {
          SnipObj := Snips.CreateSnipFromHBitmap(hBitmap)
          ; Keep the file it came from (window title, and Ctrl-S saves back to it)
          If (SnipObj)
             SnipObj.FileName := pngFileName
          Return SnipObj
       } Else {
-         MsgBox("Did not find a valid bitmap to load for " pngFileName E.message, 0x30)
+         MsgBox("Did not find a valid bitmap to load for " pngFileName, 0x30)
       }
       ; Nothing worked, return failure
       Return 0
@@ -460,9 +467,16 @@ class PngMeta {
       Return out
    }
 
-   ; ---- Locate every top-level chunk in a PNG buffer ----
+   ; ---- True if the buffer starts with the PNG signature 89 50 4E 47 0D 0A 1A 0A ----
+   static IsPng(buf) {
+      Return buf.Size >= 8 AND NumGet(buf, 0, "Int64") = 0x0A1A0A0D474E5089
+   }
+
+   ; ---- Locate every top-level chunk in a PNG buffer (none if it isn't a PNG) ----
    static Parse(buf) {
       chunks := []
+      If NOT PngMeta.IsPng(buf)
+         Return chunks
       pos := 8
       While (pos + 8 <= buf.Size) {
          len  := PngMeta.Swap32(NumGet(buf, pos, "UInt"))
@@ -477,6 +491,9 @@ class PngMeta {
    ; Writes bitmaps as well as base64, uses keywords but tradeoff is file size
    static WriteText(fileName, keyword, text) {
       buf := FileRead(fileName, "RAW")
+      ; Rewriting anything else would leave a broken file (the caller falls back to a sidecar)
+      If NOT PngMeta.IsPng(buf)
+         Throw Error("Not a PNG file", -1, fileName)
       chunks := PngMeta.Parse(buf)
       payload := PngMeta.BuildITXtPayload(keyword, text)
       newChunk := PngMeta.BuildChunk("iTXt", payload.Ptr, payload.Size)
