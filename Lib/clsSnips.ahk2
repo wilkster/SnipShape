@@ -154,13 +154,13 @@ Class Snips {
    /**
     * Check whether a window handle corresponds to a known snip object
     * @param {Integer} hWnd - Window handle to check
-    * @returns {Object|Integer} The snip object if valid, 0 otherwise
+    * @returns {GuiSnip} The snip object if valid, 0 otherwise
     */
    Static IsValid(hWnd)    =>   this.guiSnips.Get(hWnd, 0)
    /**
     * Retrieve the snip GUI object for a given window handle
     * @param {Integer} hWnd - Window handle of the snip
-    * @returns {Object} The GuiSnip object associated with hWnd
+    * @returns {GuiSnip} The GuiSnip object associated with hWnd
     */
    Static GetGuiObj(hWnd?) => this.guiSnips.get((hWnd ??= WinExist("A")), 0)
    /**
@@ -876,6 +876,7 @@ Class Snips {
     * @param {Integer} [SaveFile=false] - Automatically save the new snip to the configured save path
     * @param {Integer} [CreateSnip=true] - Create a static GUI window to display the snip
     * @param {GuiSnip} [SnipObj=false] - Existing GuiSnip object to reuse instead of creating a new one
+    * @returns {GuiSnip|Integer} The snip, or 0 if none was made
     */
    Static SnipArea(Area, SetClipboard := false, SaveFile := false, CreateSnip := true, SnipObj := false, Radius?) {
       If (Area.W > 15 and Area.H > 15) {
@@ -1021,6 +1022,9 @@ Class Snips {
       }
       Return SavePath . SnipObj.BaseName . "." . ext
    }
+   /**
+    * @param {GuiSnip} [SnipObj]
+    */
    Static SaveHBitMapFile(hBitmap, SavePath, SnipObj?, dpi := 0) {
       try {
          pBitmap := Gdip.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
@@ -1194,6 +1198,7 @@ Class Snips {
     * @param {Integer} hBitmap - GDI HBITMAP handle to display in the new snip
     * @param {Object} [useArea] - Optional area object override (moved onto the nearest monitor if off screen);
     *                             if omitted, the snip is centered on the active monitor
+    * @returns {GuiSnip|Integer} The new snip, or 0 if hBitmap is 0
     */
    Static CreateSnipFromHBitmap(hBitmap, useArea?) {
       if (hBitmap) {
@@ -1206,7 +1211,6 @@ Class Snips {
          ; Setup the new Snip information
          ; A saved area may be off screen here (saved with other monitors): bring it onto the nearest one
          Area := IsSet(useArea) ? ClampAreaToMonitor(useArea) : { X: X+50, Y: Y+50, W: W, H: H, X2: X + W, Y2: Y + H }
-         /** @type {GuiSnip} SnipObj */
          SnipObj := GuiSnip(Area)   ;-' FormatTime(,"HH:mm:ss"
          SnipObj.AddSnipPic(hBitmap)
          ; Shift by margin so picture lays over the real image, specify h/w in case we need to be larger than the screen

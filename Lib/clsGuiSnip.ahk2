@@ -177,7 +177,7 @@ Class GuiSnip extends Gui {
     * Put a snip and border for the background of the GUI
     * @param hBitmap Handle to bitmap to use as the snip background
     * @param x/y Optional location to place the snip on the screen
-    * @returns {Any} 
+    * @returns {Integer} hBitmap
     */
    AddSnipPic(hBitmap, x?, y?) {
       this.OnEvent("ContextMenu", SnipMenus.Post.bind(SnipMenus))
@@ -942,6 +942,7 @@ Class GuiSnip extends Gui {
     * When the drag ends, Windows moves a caption-dragged window whose top is above the
     * monitor back down to the top (seen: y -400 -> 0). The drag itself isn't limited, so
     * the last WM_MOVING position is kept and WM_WINDOWPOSCHANGING_GUI puts it back.
+    * @param {GuiSnip} snipObj
     * @returns 1
     */
    WM_SIZEEMOVE_GUI(snipObj, wParam, lParam, msg) {
@@ -982,6 +983,7 @@ Class GuiSnip extends Gui {
     * WM_WINDOWPOSCHANGING: while a caption drag is running (or just ended), keep the
     * snip where it was dragged if Windows moves it somewhere else, i.e. back below the
     * monitor's top (see WM_SIZEEMOVE_GUI). WINDOWPOS (64 bit): x at 16, y at 20, flags at 32.
+    * @param {GuiSnip} snipObj
     */
    WM_WINDOWPOSCHANGING_GUI(snipObj, wParam, lParam, msg) {
       If NOT (want := this._wantPos)
@@ -994,6 +996,7 @@ Class GuiSnip extends Gui {
    /**
     * WM_ACTIVATE message handler — updates the snip border color and draw mode
     * when a snip window gains or loses focus, and shows or hides the button bar accordingly
+    * @param {GuiSnip} SnipObj
     * @param {Integer} wParam - Activation code (0=deactivate, 1=activate, 2=click-activate)
     * @param {Integer} lParam - Handle of the other window involved in the activation change
     * @param {Integer} msg - Message identifier (0x006)
@@ -1370,7 +1373,7 @@ Class GuiSnip extends Gui {
    }
    /**
     * Crop the image to one of the drawn shapes/pictures
-    * @param CropObj Is the crop rectangle just drawn
+    * @param {ToolShape} CropObj Is the crop rectangle just drawn
     * @param Clipboard Also copy to clipboard
     * @returns Nothing 
     */
@@ -1712,6 +1715,9 @@ Class GuiSnip extends Gui {
  * Helper class to set owndialogs, when it goes out of scope the dialog is released
  */
 Class PreDialog {
+   /**
+    * @param {GuiSnip} SnipObj
+    */
    __New(SnipObj) {
       this.SnipObj := SnipObj
       SnipObj.Opt("+OwnDialogs")

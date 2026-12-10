@@ -86,12 +86,13 @@ class ColorPicker {
    ;======================================================================
    ; caption: optional text shown in its own row under the grid, above the color name
    static Run(caption := "", viewMode := "grid") {
-      this.SetSysCursor("reset")
-      ; Ignore another instance if already running
+      ; Ignore another instance if already running (before the reset: it would undo that
+      ; instance's crosshair cursor)
       If WinExist(this.title) {
          OutputDebug("Gui Already Exists!!")
          Return -1
       }
+      this.SetSysCursor("reset")
       dpiCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
 
       ; Reset per-run state
@@ -131,12 +132,12 @@ class ColorPicker {
          this.MouseSpeed(ms / 2)
          this.block := true
          While (this.block) {
-            GDI.WaitFrame()
             If NOT WinExist(this.gui.Hwnd)
                this.block := false
             If GetKeyState("Shift", "P") ; dynamic colors under the picker
                this.isDirty := true
-            this.CaptureAndPreview()
+            if (! this.CaptureAndPreview())
+               Sleep(100)
          }
       } Finally {
          ;-------------------------------------------------------------------
@@ -214,9 +215,9 @@ class ColorPicker {
    static CaptureAndPreview() {
       ; Fails on the secure desktop (UAC, lock screen): skip the update
       If NOT MouseGetScreenPos(&cursorX, &cursorY)
-         Return
+         Return 0
       If (NOT this.isDirty AND cursorX == this.lastX AND cursorY == this.lastY)
-         Return
+         Return 0
 
       captureSize := this.captureSize
       zoomFactor  := this.baseZoomFactor
@@ -255,16 +256,21 @@ class ColorPicker {
       ;-------------------------------------------------------------------
       ; Create the large bitmap and StretchBlt the screen into it
       ;-------------------------------------------------------------------
+      rawDC     := DllCall("Gdi32\CreateCompatibleDC", "Ptr", hScrDC, "Ptr")
+      rawBitmap := DllCall("Gdi32\CreateCompatibleBitmap", "Ptr", hScrDC, "Int", width, "Int", height, "Ptr")
+      rawObm    := DllCall("Gdi32\SelectObject", "Ptr", rawDC, "Ptr", rawBitmap)
+      DllCall("Gdi32\BitBlt", "Ptr", rawDC, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", hScrDC, "Int", left, "Int", top, "UInt", 0x00CC0020)
       hBitmap := DllCall("Gdi32\CreateCompatibleBitmap", "Ptr", hScrDC, "Int", previewWidth, "Int", totalHeight, "Ptr")
-      obm := DllCall("Gdi32\SelectObject", "Ptr", hMemDC, "Ptr", hBitmap, "Ptr")
+      obm := DllCall("Gdi32\SelectObject", "Ptr", hMemDC, "Ptr", hBitmap)
       DllCall("Gdi32\SetStretchBltMode", "Ptr", hMemDC, "Int", this.stretchMode) ; HALFTONE = 4, COLORONCOLOR = 3
-      DllCall("Gdi32\StretchBlt", "Ptr", hMemDC, "Int", 0, "Int", 0, "Int", previewWidth, "Int", previewHeight
-         , "Ptr", hScrDC, "Int", left, "Int", top, "Int", width, "Int", height, "UInt", 0x00CC0020)
+      DllCall("Gdi32\SetBrushOrgEx", "Ptr", hMemDC, "Int", 0, "Int", 0, "Ptr", 0) ; required after setting HALFTONE
+      DllCall("Gdi32\StretchBlt", "Ptr", hMemDC, "Int", 0, "Int", 0, "Int", previewWidth, "Int", previewHeight, "Ptr", rawDC, "Int", 0, "Int", 0, "Int", width, "Int", height, "UInt", 0x00CC0020)
 
       ;-------------------------------------------------------------------
       ; Get color of central pixel (GDI uses BGR) and create text
       ;-------------------------------------------------------------------
-      centralBGRColor := DllCall("Gdi32\GetPixel", "Ptr", hMemDC, "Int", previewWidth // 2, "Int", previewHeight // 2, "UInt")
+      ; Read from the unscaled capture: HALFTONE blends the center of the stretched copy
+      centralBGRColor := DllCall("Gdi32\GetPixel", "Ptr", rawDC, "Int", halfSize, "Int", halfSize, "UInt")
       this.lastRGB    := this.RGB_BGR(centralBGRColor)
       highlightColor  := this.GetTextColor(this.lastRGB)
       nullBrush       := DllCall("Gdi32\GetStockObject", "Int", 5, "Ptr") ; NULL_BRUSH: fill GDI solids with blank area
@@ -368,9 +374,9 @@ class ColorPicker {
       If (NOT this.anchored) {
          If (viewMode != "magnifier") {
             KeepOnMonitor(cursorX + this.previewXOffset, cursorY + this.previewYOffset, previewWidth, totalHeight, &x, &y, 0x10000)
-            NumPut("UInt", x, "UInt", y, this.prevLoc)
+            NumPut("Int", x, "Int", y, this.prevLoc)
          } Else {
-            NumPut("UInt", cursorX - previewWidth // 2, "UInt", cursorY - totalHeight // 2, this.prevLoc)
+            NumPut("Int", cursorX - previewWidth // 2, "Int", cursorY - totalHeight // 2, this.prevLoc)
          }
       }
       DllCall("User32\UpdateLayeredWindow", "Ptr", this.gui.hWnd, "Ptr", 0, "Ptr", this.prevLoc
@@ -382,9 +388,13 @@ class ColorPicker {
       DllCall("Gdi32\SelectObject", "Ptr", hMemDC, "Ptr", obm)
       DllCall("Gdi32\DeleteObject", "Ptr", hBitmap)
       DllCall("Gdi32\DeleteDC", "Ptr", hMemDC)
+      DllCall("Gdi32\SelectObject", "Ptr", rawDC, "Ptr", rawObm)
+      DllCall("Gdi32\DeleteObject", "Ptr", rawBitmap)
+      DllCall("Gdi32\DeleteDC", "Ptr", rawDC)
       DllCall("User32\ReleaseDC", "Ptr", 0, "Ptr", hScrDC)
       this.lastX := cursorX, this.lastY := cursorY
       this.isDirty := false
+      Return 1
    }
 
    ;======================================================================

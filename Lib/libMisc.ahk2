@@ -15,6 +15,7 @@
 ;======================================================================
 ; Top-level code: runs as the script loads, before any class whose static __New builds a
 ; menu (libMisc is the first file loaded), so every menu can use it.
+;@reference libMisc.d.ahk
 Menu.Prototype.DefineProp("AddEntry", { Call: MenuAddEntry })
 ; Full path of an icon name without a path (Settings replaces it to look in its asset folders)
 Menu.Prototype.DefineProp("IconFile", { Call: (m, name) => name })
@@ -321,7 +322,7 @@ SetWindowBottom(hWnd, flag:=0x0013) {
 }
 /**
  * Count the number of layered (WS_EX_LAYERED + WS_VISIBLE) sibling child windows
- * @param shapeObj Shape object whose parent GUI is enumerated
+ * @param {commonShape} shapeObj Shape object whose parent GUI is enumerated
  * @returns {Integer} Number of visible layered peer windows
  */
 PeerCount(shapeObj) {
@@ -348,7 +349,7 @@ PeerCount(shapeObj) {
 /**
  * Move a layered shape window one position lower in the Z-order
  * among its visible layered siblings
- * @param shapeObj Shape object to push down
+ * @param {commonShape} shapeObj Shape object to push down
  * @returns {Ptr} Handle to the sibling window it was inserted after, 0 if not moved
  */
 PushShapeDownOne(shapeObj) {
@@ -392,7 +393,7 @@ PushShapeDownOne(shapeObj) {
 }
 /**
  * Move a shape window to the top of the Z-order among its siblings
- * @param shapeObj Shape object to bring to top
+ * @param {commonShape} shapeObj Shape object to bring to top
  * @returns {Integer} Non-zero if successful, empty if already on top
  */
 ShapeOnTop(shapeObj) {
@@ -816,7 +817,7 @@ activeDPIFactor() {
 /**
  * Translate a string name for drawfunction into a proper method
  * @param txt String name of drawfunction
- * @returns {Object}  Drawfunction method
+ * @returns {Func}  Drawfunction method
  */
 getFunctionObject(txt) {
    fa := StrSplit(txt, ".")
@@ -1110,7 +1111,7 @@ HLStoRGB(objHLS) {
  * @param {Integer} rgb RBG Value
  * @param {Integer} adjustment in .1% (0 to 1000)
  * @param {Boolean} scale, true = adjust, false=set new value
- * @returns {Object} 
+ * @returns {Integer} adjusted RGB color
  */
 RGBAdjustLuma(rgb, adjust:=0, scale:=true) {
 	static Shlwapi := DllCall("LoadLibrary", "Str", "Shlwapi.dll", "Ptr")
@@ -1414,9 +1415,9 @@ BFN(fpath) {
 }
 /**
  * Return true if a point is within a rectangle
- * @param Rect Rectangle Structure
- * @param Pt Packed 64Bit word with point x < 32 || y
- * @returns {Float | Integer | String} 
+ * @param {stRECTI} Rect Rectangle Structure
+ * @param {Integer} Pt Packed 64Bit word with point x < 32 || y
+ * @returns {Integer} true if the point is inside
  */
 PtInRect(Rect, Pt) => DllCall("User32\PtInRect", "UPtr", Rect.ptr, "Int64", Pt, "Uint")
 
@@ -1484,7 +1485,7 @@ InflateRect(lprc, dx, dy) {
 }
 /**
  * Create a copy of an existing Buffer object including its contents
- * @param pSource Source Buffer object to clone
+ * @param {Buffer} pSource Source Buffer object to clone
  * @param newSize Optional size override for the new buffer (default: same as source)
  * @returns {Buffer} New Buffer containing a copy of the source data
  */

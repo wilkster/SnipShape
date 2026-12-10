@@ -795,9 +795,9 @@ int DrawText(
    }
    /**
     * Return the associated font structure for a control
-    * @param handle to control
-    * @param HFONT structure
-    * @returns Font Object 
+    * @param {Integer} hWnd - handle to control
+    * @param {Buffer} cFont - LOGFONT buffer that receives the font's structure
+    * @returns {Integer} the control's HFONT
     */
    Static getDefaultFont(hWnd, cFont) {
       Static WM_GETFONT        := 0x0031
@@ -806,9 +806,9 @@ int DrawText(
       return defFont
    }
    /**
-    * Create a font from a populated HFONT structure
-    * @param HFONT structure
-    * @returns Font Object 
+    * Create a font from a populated LOGFONT structure
+    * @param {Buffer} cFont - LOGFONT buffer
+    * @returns {Integer} HFONT
     */
    Static CreateFontIndirect(cFont) {
       return DllCall("Gdi32\CreateFontIndirect","Ptr", cFont.Ptr, "Ptr")
@@ -967,7 +967,7 @@ Class GDIp {
       }
       /**
        * Add a cubic Bezier spline sequence to the path
-       * @param bufObj Buffer containing the control point coordinates (floats)
+       * @param {Buffer} bufObj Buffer containing the control point coordinates (floats)
        * @param count Number of points in the buffer
        */
       AddPathBeziers(bufObj, count) {
@@ -979,7 +979,7 @@ Class GDIp {
       }
       /**
        * Add a curve shaped by B-spline control points (see GDIp.DrawBSpline)
-       * @param bufObj Buffer of float control points
+       * @param {Buffer} bufObj Buffer of float control points
        * @param cnt Number of control points (default: all in the buffer)
        */
       AddPathBSpline(bufObj, cnt?) {
@@ -2469,7 +2469,7 @@ Class GDIp {
    ; return             No Return value
    /**
     * Create a single floating-point point structure
-    * @param {VarRef} PointF Returns a Buffer containing the X/Y float pair
+    * @param {VarRef<Buffer>} PointF Returns a Buffer containing the X/Y float pair
     * @param x X coordinate
     * @param y Y coordinate
     */
@@ -2480,7 +2480,7 @@ Class GDIp {
    }
    /**
     * Create a buffer of floating-point points from a pipe-delimited "x,y|x,y" string
-    * @param {VarRef} PointsF Returns the Buffer containing all point pairs
+    * @param {VarRef<Buffer>} PointsF Returns the Buffer containing all point pairs
     * @param inPoints String of points in "x1,y1|x2,y2|..." format
     * @returns {Integer} Number of points parsed
     */
@@ -2512,7 +2512,7 @@ Class GDIp {
    }
    /**
     * Create an integer rectangle structure (stRECTI) from x, y, w, h values
-    * @param {VarRef} RectI Returns the stRECTI structure
+    * @param {VarRef<stRECTI>} RectI Returns the stRECTI structure
     * @param x Left coordinate
     * @param y Top coordinate
     * @param w Width
@@ -2521,7 +2521,7 @@ Class GDIp {
    Static CreateRect(&RectI, x, y, w, h)   =>   NumPut("Uint", x, "Uint", y, "Uint", w, "Uint", h, RectI := stRECTI())
    /**
     * Create a floating-point rectangle structure (stRECTF) from x, y, w, h values
-    * @param {VarRef} RectF Returns the stRECTF structure
+    * @param {VarRef<stRECTF>} RectF Returns the stRECTF structure
     * @param x Left coordinate
     * @param y Top coordinate
     * @param w Width
@@ -2530,7 +2530,7 @@ Class GDIp {
    Static CreateRectF(&RectF, x, y, w, h)   =>   NumPut("float", x, "float", y, "float", w, "float", h, RectF := stRECTF())
    /**
     * Update individual fields of an existing integer rectangle structure in place
-    * @param RectI Existing stRECTI buffer to update
+    * @param {stRECTI} RectI Existing stRECTI buffer to update
     * @param x Optional new left coordinate
     * @param y Optional new top coordinate
     * @param w Optional new width
@@ -3194,7 +3194,7 @@ Class GDIp {
     * control point (2*P1-P2), so the curve starts and ends exactly on the end points,
     * heading toward their neighbours. Each segment j uses Q[j..j+3]:
     * start (Q0+4Q1+Q2)/6, controls (2Q1+Q2)/3 and (Q1+2Q2)/3, end (Q1+4Q2+Q3)/6.
-    * @param pPoints Pointer to (or Buffer of) float point pairs
+    * @param {Buffer|Integer} pPoints Pointer to (or Buffer of) float point pairs
     * @param count Number of control points (2 or more)
     * @returns {Buffer} Float point pairs for GdipDrawBeziers / GdipAddPathBeziers
     */

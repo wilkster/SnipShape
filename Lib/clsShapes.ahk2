@@ -290,7 +290,7 @@ Class Shapes {
     * and a drawing mode is active.
     * 
     * Calls either the Draw function or differernt Text functions
-    * @param SnipObj - Snip Object that is currently active
+    * @param {GuiSnip} SnipObj - Snip Object that is currently active
     */
    Static InitateDrawHandler(SnipObj) {
       Static WM_NCLBUTTONDOWN := 0xA1
@@ -945,6 +945,7 @@ Class Shapes {
 
       /**
        * Return a snap point for sister objects (closure)
+       * @param {commonShape} ShapeObj
        * @returns  Object of coordinates of the snap point 
        */
       findNearestFocusPoint(ShapeObj,X, Y) {
@@ -964,7 +965,7 @@ Class Shapes {
     * Drawn shapes are resized by re-drawing them
     * 
     * @param Key - mouse lbutton
-    * @param ShapeObj - Existing Shape Object
+    * @param {commonShape} ShapeObj - Existing Shape Object
     */
    Static MoveSize(Key, ShapeObj) {
       Static mouseStart    := {X:0, Y:0} ; Location where first click is done (window)
@@ -1219,7 +1220,7 @@ Class Shapes {
    /**
     * Duplicate an object
     * @param key - 'lbutton' 
-    * @param GuiCtrlObj - Picture control object
+    * @param {commonShape} ShapeObj - Shape to copy
     * @returns {commonShape|Integer} the copy, 0 if the shape can't be copied
     */
    Static Duplicate(key, ShapeObj) {
@@ -1348,7 +1349,7 @@ Class Shapes {
 
    /**
     * Find sister shapes of the same type in the same GUI that are visible
-    * @param ShapeObj Target shape to find ones of the same type
+    * @param {commonShape} ShapeObj Target shape to find ones of the same type
     */
    Static SisterShapes(ShapeObj) {
       SisShapes := Array()
@@ -1388,11 +1389,11 @@ Class Shapes {
     * @description Creates a new picture/bitmap shape control on the snip from either a
     *   file path or an HBITMAP handle string. Brings the new control to the top of the
     *   z-order and marks the snip as dirty.
-    * @param {Object} SnipObj - The target snip GUI object to add the shape to.
+    * @param {GuiSnip} SnipObj - The target snip GUI object to add the shape to.
     * @param {String} SelectedFileOrBitmap - Full file path or "HBITMAP:*<handle>" string.
     * @param {Number} sX - X coordinate for placement (window-relative).
     * @param {Number} sY - Y coordinate for placement (window-relative).
-    * @returns {Object|Integer} The new shape control object, or 0 if the source was not found.
+    * @returns {BMShape|Integer} The new picture shape, or 0 if the source was not found.
     */
    Static CreatePicFromSource(SnipObj, SelectedFileOrBitmap, sX, sY) {
       If ((FE := FileExist(SelectedFileOrBitmap)) OR IsNumber(SelectedFileOrBitmap)) {
@@ -1505,7 +1506,7 @@ Class Shapes {
    /**
     * @description The numbered tags on a snip: tags whose text is a label of their own
     *   scheme (TagScheme: number, letters or Roman). Tags with other text are left out.
-    * @param {Object} SnipObj - The snip GUI object
+    * @param {GuiSnip} SnipObj - The snip GUI object
     * @returns {Array} [{shape, n}] sorted by number (ties: oldest first)
     */
    Static TagSequence(SnipObj) {
@@ -1551,7 +1552,7 @@ Class Shapes {
     *   current numbers (ties: oldest first). Each tag keeps its centre. One undo restores
     *   all of them. The snip's tag counter is set so the next tag drawn continues the
     *   sequence.
-    * @param {Object} SnipObj - The snip GUI object
+    * @param {GuiSnip} SnipObj - The snip GUI object
     * @returns {Integer} Number of tags changed
     */
    Static RenumberTags(SnipObj) {
@@ -1579,7 +1580,7 @@ Class Shapes {
     * @description Change the label scheme of every numbered tag on a snip (e.g. 1, 2, 3
     *   to A, B, C). Each tag keeps its number and centre; one undo restores them all.
     *   New tags on the snip continue in this scheme.
-    * @param {Object} SnipObj - The snip GUI object
+    * @param {GuiSnip} SnipObj - The snip GUI object
     * @param {String} scheme - One of TextShape.TagSchemes
     * @returns {Integer} Number of tags changed
     */
@@ -1603,7 +1604,7 @@ Class Shapes {
     *   sampled from the snip bitmap at the mouse location. The tag is centered on the
     *   mouse cursor after rendering. If the mouse button is still held, a callout
     *   tip follows the drag until it is released.
-    * @param {Object} SnipObj - The snip GUI object to draw the tag on.
+    * @param {GuiSnip} SnipObj - The snip GUI object to draw the tag on.
     * @param {Integer} fColor - Foreground color for the tag text (RGB integer).
     * @param {Number} Factor - Font size scaling factor. Defaults to 1.
     * @returns {Integer} Always returns 1.
@@ -1650,11 +1651,11 @@ Class Shapes {
     *   the snip at the given window-relative coordinates. If the coordinates fall outside
     *   the snip bounds, the text is placed at the snip center instead. CRLF line endings
     *   are normalized to LF before rendering.
-    * @param {Object} SnipObj - The snip GUI object to insert text into.
+    * @param {GuiSnip} SnipObj - The snip GUI object to insert text into.
     * @param {Number} wX - X insertion coordinate (window-relative).
     * @param {Number} wY - Y insertion coordinate (window-relative).
     * @param {String} Text - The text content to insert.
-    * @returns {Object|Integer} The new text shape object on success, or 0 on failure.
+    * @returns {TextShape|Integer} The new text shape on success, or 0 on failure.
     */
    Static InsertText(SnipObj, wX, wY, Text) {
       ; Keep the text on the GUI

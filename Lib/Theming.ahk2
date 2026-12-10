@@ -8,6 +8,7 @@
 #Requires AutoHotkey v2.0
 #include libMisc.ahk2
 #include clsGDIp.ahk2
+;@reference Theming.d.ahk
 /*
 https://www.autohotkey.com/boards/viewtopic.php?t=115952
 		global WindowProcNew := CallbackCreate(WindowProc)  ; Avoid fast-mode for subclassing.
@@ -303,9 +304,13 @@ Class SystemThemeAwareToolTipMenu {
  * Based on https://github.com/TheArkive/GuiCtlExt_ahk2/tree/master
  */
 Class PicButton extends Gui.Button {
-   ;@lint-disable class-non-dynamic-member-check
    ; Add new method for GUI to add this, then add to the GUI
    Static DarkMode := GetWindowsTheme()
+   ; Per-button properties, for the language server only: these initializers never run,
+   ; AddPicButton makes the control with AddButton and swaps its base, then sets them
+   options   := ""   ; LoadPicture options used by SetImg when none are passed
+   hImg      := 0    ; current image handle (HBITMAP or HICON)
+   Imagetype := 0    ; LoadPicture type of hImg: 0 bitmap, 1 icon, 2 cursor
    Static count := 0
    /**
     * Register AddPicButton on the Gui prototype at parse time
@@ -328,19 +333,23 @@ Class PicButton extends Gui.Button {
     * @param {String} [sPicFile=""] - Path to the image file to display on the button
     * @param {String} [sPicFileOpt=""] - Options forwarded to LoadPicture (e.g. "W32 H32")
     * @param {String} [txt=""] - Optional button label text shown alongside the image
-    * @returns {Object} The new PicButton control instance
+    * @returns {PicButton} The new PicButton control instance
     */
    Static AddPicButton(sOptions := "", sPicFile := "", sPicFileOpt := "", txt := "") {
       ; Static WM_CTLCOLORBTN       := 0x0135
-      ; AddPicButton is called from GUI, so this points to the GUI object
-      ctl := this.AddButton(sOptions, txt)   ; OK, this = GUI vs Button
+      ; AddPicButton is called from GUI, so this points to the GUI object (the @type
+      ; tells the language server, which sees a static method of PicButton)
+      /** @type {Gui} */
+      guiObj := this
+      ctl := guiObj.AddButton(sOptions, txt)
       ctl.base := PicButton.Prototype
       ctl.options := sPicFileOpt
+      ctl.hImg := 0                          ; initialize before SetImg stores the handle
+      ctl.Imagetype := 0
       If sPicFile
          ctl.SetImg(sPicFile, sPicFileOpt?) ; 4 gdi objects (2DC and 2 Bitmaps)
       ; Also set the light/dark theme
       PicButton.Theme(ctl.Hwnd)
-      ctl.hImg := 0
 
       Return ctl
    }
@@ -369,22 +378,22 @@ Class PicButton extends Gui.Button {
       Static IMAGE_BITMAP   := 0,    IMAGE_ICON := 1,    IMAGE_CURSOR := 2
       ; Static IS_WIN10       := (VerCompare(A_OSVersion, "10.0.22200") < 0)
       ; Minimize won't work with GDI+ option, but others
-      this.hImg := LoadPicture(sFile, sOptions, &Imagetype := 0) ; w/o _type will convert to bitmap
-      this.Imagetype := Imagetype
+      hNew := LoadPicture(sFile, sOptions, &newType := 0) ; w/o _type will convert to bitmap
       ; type := 0 → bitmap, 1 → Icon, 2→ cursor
-      If (this.hImg) {
-         ; Align the control style to the image type
-         ControlSetStyle((ControlGetStyle(this.hwnd) | (this.Imagetype ? BS_ICON : BS_BITMAP)), this.hwnd) ; cursor treated like icon
-         ; Force cursors to icons, since buttons don't support IMAGE_CURSOR
-         hOldImg := SendMessage(BM_SETIMAGE, this.Imagetype ? IMAGE_ICON : IMAGE_BITMAP, this.hImg, this.hwnd) ; 4 gdi opbjects
-         ; If resettign image, destroy the old one if it exists first
-         if (this.Imagetype)
-            GDI.DeleteImage(hOldImg, IMAGE_ICON)
-         else
-            GDI.DeleteImage(hOldImg, IMAGE_BITMAP)
-      } Else {
+      If !(hNew) {
          warning("Failed to load button image:" sFile)
+         Return   ; keep the current image
       }
+      oldType := this.Imagetype   ; type of the image being replaced, needed to free it correctly
+      ; Align the control style to the image type, clear both bits first so a type change doesn't leave both set
+      style := ControlGetStyle(this.hwnd) & ~(BS_ICON | BS_BITMAP)
+      ControlSetStyle(style | (newType ? BS_ICON : BS_BITMAP), this.hwnd) ; cursor treated like icon
+      ; Force cursors to icons, since buttons don't support IMAGE_CURSOR
+      hOldImg := SendMessage(BM_SETIMAGE, newType ? IMAGE_ICON : IMAGE_BITMAP, hNew, this.hwnd) ; 4 gdi opbjects
+      ; If resetting image, destroy the old one using its own type (DeleteImage ignores 0)
+      GDI.DeleteImage(hOldImg, oldType ? IMAGE_ICON : IMAGE_BITMAP)
+      this.hImg      := hNew
+      this.Imagetype := newType
       Return
    }
    ; where SetBackColor was inserted

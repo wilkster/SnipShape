@@ -92,6 +92,7 @@ Class ShapeBar extends DrawnBar {
    }
    /**
     * What the bar shows for a snip
+    * @param {GuiSnip} SnipObj
     * @returns {Object|Integer} {Group, Single, Shape, Count, Defs, Color, Sig}, 0 = nothing
     */
    Static _Content(SnipObj) {
@@ -196,6 +197,9 @@ Class ShapeBar extends DrawnBar {
          Return (IsNumber(fs) AND fs > 0) ? fs / 8 : 1
       }
    }
+   /**
+    * @param {GuiSnip} SnipObj
+    */
    Static _Place(SnipObj, content, X?, Y?) {
       ; An own mouse drag (slider, bar) is running: leave the bar where it is
       If this.Dragging
@@ -295,6 +299,9 @@ Class ShapeBar extends DrawnBar {
    /**
     * Place the shape icon, the color, one cell per property and the group buttons, in
     * rows no wider than maxW. Continuation rows start under the first cell.
+    * @param {Object} content - what the bar shows, from _Content: {Group, Single (the
+    *   selected commonShape or 0), Shape, Count, Defs, Color, Sig}
+    * @param {Integer} maxW - widest row, in pixels
     */
    Static _Layout(content, maxW) {
       pad  := this._Px(4), gap := this._Px(2)
@@ -321,33 +328,34 @@ Class ShapeBar extends DrawnBar {
       }
       ; Action buttons: small icons (bW cells), the occasional actions in the ... menu
       bW := this._Px(26)
-      If (shp := content.Single) {
-         If (shp.Source = "Text")
-            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Edit.ico", Tip: "Edit text (Double-Click)", Action: (*) => shp.EditDispText() })
+      /** @type {commonShape} */
+      If (SelObj := content.Single) {
+         If (SelObj.Source = "Text")
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Edit.ico", Tip: "Edit text (Double-Click)", Action: (*) => SelObj.EditDispText() })
          ; Pictures: rotate and flip
-         If (shp.Source = "File" OR shp.Source = "Clip") {
+         If (SelObj.Source = "File" OR SelObj.Source = "Clip") {
             ; Note, if png files are present they will be used and will scale better at 96 dpi
-            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "rotateRight.ico", Tip: "Rotate +90", Action: this._RotateFlip.Bind(this, shp, 90, 0) })
-            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "rotateLeft.ico", Tip: "Rotate -90", Action: this._RotateFlip.Bind(this, shp, -90, 0) })
-            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipHorz.ico", Tip: "Flip left/right", Action: this._RotateFlip.Bind(this, shp, 0, 2) })
-            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipVert.ico", Tip: "Flip top/bottom", Action: this._RotateFlip.Bind(this, shp, 0, 1) })
-            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off", On: (*) => shp.Shadow ? 1 : 0, Action: this._Shadow.Bind(this, shp) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "rotateRight.ico", Tip: "Rotate +90", Action: this._RotateFlip.Bind(this, SelObj, 90, 0) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "rotateLeft.ico", Tip: "Rotate -90", Action: this._RotateFlip.Bind(this, SelObj, -90, 0) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipHorz.ico", Tip: "Flip left/right", Action: this._RotateFlip.Bind(this, SelObj, 0, 2) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipVert.ico", Tip: "Flip top/bottom", Action: this._RotateFlip.Bind(this, SelObj, 0, 1) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off", On: (*) => SelObj.Shadow ? 1 : 0, Action: this._Shadow.Bind(this, SelObj) })
          }
-         more := this._MoreActions(shp)
-         If (this._IsRedactBox(shp) OR shp.Source = "File" OR shp.Source = "Clip" OR this._IsPen(shp)
-             OR this._IsTwoEndArrow(shp)) {
+         more := this._MoreActions(SelObj)
+         If (this._IsRedactBox(SelObj) OR SelObj.Source = "File" OR SelObj.Source = "Clip" OR this._IsPen(SelObj)
+             OR this._IsTwoEndArrow(SelObj)) {
             ; Redact boxes are often pushed under other shapes, and z-order is all their
             ; ... menu would hold; pictures, pens and arrows (two rows anyway) have room for
             ; reset, z-order (and transparent background): their items are buttons instead
             For a in more
                cells.Push({ Kind: "Button", Def: 0, W: bW, File: a.Icon, Tip: a.Text, Action: a.Action })
          } Else If (more.Length) {
-            cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, shp) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, SelObj) })
          }
-         If (shp.HasProp("CanSnapShape") AND shp.CanSnapShape)
-            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip, Action: this._SnapConvert.Bind(this, [shp]) })
-         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Duplicate.ico", Tip: "Duplicate selected shape (Ctrl-D)", Action: this._Duplicate.Bind(this, shp) })
-         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape (Ctrl-C)", Action: (*) => ShapeGroup.CopyShapes(shp.Gui, [shp]) })
+         If (SelObj.HasProp("CanSnapShape") AND SelObj.CanSnapShape)
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip, Action: this._SnapConvert.Bind(this, [SelObj]) })
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Duplicate.ico", Tip: "Duplicate selected shape (Ctrl-D)", Action: this._Duplicate.Bind(this, SelObj) })
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape (Ctrl-C)", Action: (*) => ShapeGroup.CopyShapes(SelObj.Gui, [SelObj]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shape (Del)", Action: (*) => ShapeSelect.Delete() })
       } Else If (content.Group) {
          ; Pictures among them: reset their size, drop shadow
@@ -733,31 +741,32 @@ Class ShapeBar extends DrawnBar {
     * The occasional actions of a selected shape, for the ... menu: reset (pictures, pen
     * strokes, text), z-order (as the shape menu: to the back when there are other shapes,
     * one step back when there are at least two others), transparent background (pictures)
+    * @param {commonShape} ShapeObj
     * @returns {Array} of {Text, Icon, Action}
     */
-   Static _MoreActions(shp) {
+   Static _MoreActions(ShapeObj) {
       list := []
-      Switch shp.Source {
-         Case "File", "Clip": list.Push({ Text: "Reset Picture Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, shp) })
-         Case "FreeHand":     list.Push({ Text: "Reset Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, shp) })
-         Case "Text":         list.Push({ Text: "Reset Font Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, shp) })
+      Switch ShapeObj.Source {
+         Case "File", "Clip": list.Push({ Text: "Reset Picture Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, ShapeObj) })
+         Case "FreeHand":     list.Push({ Text: "Reset Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, ShapeObj) })
+         Case "Text":         list.Push({ Text: "Reset Font Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, ShapeObj) })
       }
-      peers := PeerCount(shp)
+      peers := PeerCount(ShapeObj)
       If (peers > 1)
-         list.Push({ Text: "Send to Back", Icon: "MoveBottom.ico", Action: this._ZOrder.Bind(this, shp, true) })
+         list.Push({ Text: "Send to Back", Icon: "MoveBottom.ico", Action: this._ZOrder.Bind(this, ShapeObj, true) })
       If (peers > 2)
-         list.Push({ Text: HotKeys.Label("Send Backwards ({!LButton})"), Icon: "MoveBack.ico", Action: this._ZOrder.Bind(this, shp, false) })
-      If (shp.Source = "File" OR shp.Source = "Clip") {
+         list.Push({ Text: HotKeys.Label("Send Backwards ({!LButton})"), Icon: "MoveBack.ico", Action: this._ZOrder.Bind(this, ShapeObj, false) })
+      If (ShapeObj.Source = "File" OR ShapeObj.Source = "Clip") {
          ; +/-90 and the flips are buttons on the bar, free turns use the rotate handle
-         list.Push({ Text: "Transparent Background", Icon: "Transparent.ico", Action: this._Transparent.Bind(this, shp) })
+         list.Push({ Text: "Transparent Background", Icon: "Transparent.ico", Action: this._Transparent.Bind(this, ShapeObj) })
       }
       ; Numbered tags: close gaps in the snip's sequence (after deleting one), and the label
       ; scheme of all its tags (1 2 3 / A B C / a b c / I II III)
-      If (shp.Shape = Shapes.SHAPE_TAG) {
-         list.Push({ Text: "Renumber Tags", Icon: "Tag.cur", Action: this._TagChange.Bind(this, shp, "") })
+      If (ShapeObj.Shape = Shapes.SHAPE_TAG) {
+         list.Push({ Text: "Renumber Tags", Icon: "Tag.cur", Action: this._TagChange.Bind(this, ShapeObj, "") })
          sub := []
          For scheme in TextShape.TagSchemes
-            sub.Push({ Text: scheme, Checked: shp.TagScheme = scheme, Action: this._TagChange.Bind(this, shp, scheme) })
+            sub.Push({ Text: scheme, Checked: ShapeObj.TagScheme = scheme, Action: this._TagChange.Bind(this, ShapeObj, scheme) })
          list.Push({ Text: "Tag Scheme", Icon: "Tag.cur", Sub: sub })
       }
       Return list
@@ -765,11 +774,11 @@ Class ShapeBar extends DrawnBar {
    /**
     * Redact, Pixelate, Blur, Gaussian Blur, Magnifier and block highlight boxes: their ... menu actions
     * (z-order) go on the bar as buttons
-    * @param {commonShape} shp
+    * @param {commonShape} ShapeObj
     * @returns {Boolean}
     */
-   Static _IsRedactBox(shp) {
-      Switch shp.Shape {
+   Static _IsRedactBox(ShapeObj) {
+      Switch ShapeObj.Shape {
          Case Shapes.SHAPE_REDAC, Shapes.SHAPE_PIXELATE, Shapes.SHAPE_BLUR, Shapes.SHAPE_GAUS_BLUR, Shapes.SHAPE_MAGNIFY, Shapes.SHAPE_HILITE:
             Return true
       }
@@ -778,17 +787,17 @@ Class ShapeBar extends DrawnBar {
    /**
     * Pens, highlighters, whiteout and smudge (free-hand strokes other than the arc arrow):
     * a short bar, so their ... menu actions go on it as buttons
-    * @param {commonShape} shp
+    * @param {commonShape} ShapeObj
     * @returns {Boolean}
     */
-   Static _IsPen(shp) => (shp.Source = "FreeHand" AND shp.Shape != Shapes.SHAPE_ARCARROW)
+   Static _IsPen(ShapeObj) => (ShapeObj.Source = "FreeHand" AND ShapeObj.Shape != Shapes.SHAPE_ARCARROW)
    /**
     * Arrow and arc arrow (Start and End lists): their bar takes two rows, so their ...
     * menu actions go on it as buttons
-    * @param {commonShape} shp
+    * @param {commonShape} ShapeObj
     * @returns {Boolean}
     */
-   Static _IsTwoEndArrow(shp) => (shp.Shape = Shapes.SHAPE_OARROW OR shp.Shape = Shapes.SHAPE_ARCARROW)
+   Static _IsTwoEndArrow(ShapeObj) => (ShapeObj.Shape = Shapes.SHAPE_OARROW OR ShapeObj.Shape = Shapes.SHAPE_ARCARROW)
    ; Tooltip of the ... button: what is in its menu
    Static _MoreTip(list) {
       s := ""
@@ -800,12 +809,12 @@ Class ShapeBar extends DrawnBar {
     * The ... menu under its button (shown as the value lists are: the snip ignores the
     * menu's activation). Built when it opens, not at layout: the tag scheme check mark and
     * the z-order items follow changes made since the bar was laid out.
-    * @param {commonShape} shp - the selected shape
+    * @param {commonShape} ShapeObj - the selected shape
     */
-   Static ShowMore(shp, *) {
+   Static ShowMore(ShapeObj, *) {
       If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
          Return
-      If NOT (list := this._MoreActions(shp)).Length
+      If NOT (list := this._MoreActions(ShapeObj)).Length
          Return
       item := 0
       For cell in this.Items
@@ -1040,7 +1049,10 @@ Class ShapeBar extends DrawnBar {
          Return this._List()
       Return (d.Apply != "" AND (ShapeObj := this._LastDrawn())) ? [ShapeObj] : []
    }
-   ; Key of a property for a shape, "" if it doesn't have it
+   /**
+    * Key of a property for a shape, "" if it doesn't have it
+    * @param {commonShape} ShapeObj
+    */
    Static _KeyFor(d, ShapeObj) => this.Group ? d.Keys.Get(ShapeObj.Shape, "") : d.Key
    /**
     * Set a property: the default for new shapes and the shape just drawn, or every
@@ -1165,6 +1177,9 @@ Class ShapeBar extends DrawnBar {
       }
       this.Redraw()
    }
+   /**
+    * @param {commonShape} ShapeObj
+    */
    Static _SetShape(d, ShapeObj, value) {
       If NOT (key := this._KeyFor(d, ShapeObj))
          Return
@@ -1414,15 +1429,16 @@ Class ShapeBar extends DrawnBar {
    }
    /**
     * Rotate or flip a selected picture shape (BMShape.Rotate/Flip post their own undo)
+    * @param {commonShape} ShapeObj
     * @param {Integer} angle - +90/-90 (bar buttons), 0 for none
     * @param {Integer} flip - 1 top/bottom, 2 left/right, 0 for none
     */
-   Static _RotateFlip(shp, angle, flip, *) {
+   Static _RotateFlip(ShapeObj, angle, flip, *) {
       If (angle)
-         shp.Rotate(angle)
+         ShapeObj.Rotate(angle)
       If (flip)
-         shp.Flip(flip)
-      shp.Gui.Dirty++
+         ShapeObj.Flip(flip)
+      ShapeObj.Gui.Dirty++
       focusBorder.ShowSelected(true)   ; the border fits the new size (a rotate swaps W/H)
    }
    /**
@@ -1431,31 +1447,36 @@ Class ShapeBar extends DrawnBar {
     */
    /**
     * Renumber the snip's tags (scheme "") or give them all a label scheme (own undo)
+    * @param {commonShape} ShapeObj
     */
-   Static _TagChange(shp, scheme, *) {
+   Static _TagChange(ShapeObj, scheme, *) {
       If (scheme = "")
-         Shapes.RenumberTags(shp.Gui)
+         Shapes.RenumberTags(ShapeObj.Gui)
       Else
-         Shapes.SetTagScheme(shp.Gui, scheme)
+         Shapes.SetTagScheme(ShapeObj.Gui, scheme)
       ShapeSelect.SyncBorder()
       this.Redraw()
    }
-   Static _ZOrder(shp, toBottom, *) {
+   /**
+    * @param {commonShape} ShapeObj
+    */
+   Static _ZOrder(ShapeObj, toBottom, *) {
       If (toBottom)
-         shp.PushToBottom()
+         ShapeObj.PushToBottom()
       Else
-         shp.PushDown()
-      shp.Gui.Dirty++
+         ShapeObj.PushDown()
+      ShapeObj.Gui.Dirty++
       focusBorder.ShowSelected(true)
    }
    /**
     * Put a selected shape back to its own size: a picture's size, a pen stroke's size, a
     * text's font size (undo: RESIZE_SHAPE)
+    * @param {commonShape} ShapeObj
     */
-   Static _ResetSize(shp, *) {
-      shp.PostAction(UnDo.RESIZE_SHAPE)
-      shp.ResetSize()
-      shp.Gui.Dirty++
+   Static _ResetSize(ShapeObj, *) {
+      ShapeObj.PostAction(UnDo.RESIZE_SHAPE)
+      ShapeObj.ResetSize()
+      ShapeObj.Gui.Dirty++
       focusBorder.ShowSelected(true)
    }
    Static SnapConvertTip := "Snap to shape: strokes that look like a line, a rectangle or an ellipse become one"
@@ -1490,9 +1511,10 @@ Class ShapeBar extends DrawnBar {
    /**
     * Duplicate the selected shape (as Ctrl-D / the shape menu) and select the copy, so the
     * next click copies the copy
+    * @param {commonShape} ShapeObj
     */
-   Static _Duplicate(shp, *) {
-      If (CloneObj := Shapes.Duplicate("lbutton", shp)) {
+   Static _Duplicate(ShapeObj, *) {
+      If (CloneObj := Shapes.Duplicate("lbutton", ShapeObj)) {
          CloneObj.Gui.Dirty++
          ShapeSelect.Select(CloneObj)
          focusBorder.ShowSelected(true)
@@ -1501,20 +1523,22 @@ Class ShapeBar extends DrawnBar {
    /**
     * Turn a selected picture's drop shadow on or off (BMShape.ToggleShadow posts its own
     * BITMAP_CHANGE undo)
+    * @param {commonShape} ShapeObj
     */
-   Static _Shadow(shp, *) {
-      shp.ToggleShadow()
-      shp.Gui.Dirty++
+   Static _Shadow(ShapeObj, *) {
+      ShapeObj.ToggleShadow()
+      ShapeObj.Gui.Dirty++
       focusBorder.ShowSelected(true)   ; the border fits the new size
       this.Redraw()                    ; the button's pressed look
    }
    /**
     * Make a selected picture's background color transparent (BMShape.TransparentBackground
     * posts its own BITMAP_CHANGE undo)
+    * @param {commonShape} ShapeObj
     */
-   Static _Transparent(shp, *) {
-      shp.TransparentBackground(1) ; Could be a setting, will force the color picker
-      shp.Gui.Dirty++
+   Static _Transparent(ShapeObj, *) {
+      ShapeObj.TransparentBackground(1) ; Could be a setting, will force the color picker
+      ShapeObj.Gui.Dirty++
       focusBorder.ShowSelected(true)
    }
    ; Color dots: one, or up to three overlapping ones for different colors
