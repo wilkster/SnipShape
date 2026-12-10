@@ -732,12 +732,9 @@ Class Snips {
          */
          ; Windows 11: one update per composed frame, the mouse read just after the tick
          ; (GDI.WaitFrame). Older Windows: Sleep / Vertical Sync on Select as before.
-         clock := GDI.FrameClock
 
          Loop {
-            If (clock)
-               GDI.WaitFrame()
-            now := A_TickCount
+            GDI.WaitFrame()
             If (this.escCancel) {   ; set by the Escape hotkey (closeSelect)
                X := Y := W := H := 0
                ActiveState := 0
@@ -802,16 +799,6 @@ Class Snips {
                }
                ; Save last coordinates for next clear
                pXv := Xv, pYv := Yv, pW := W, pH := H
-               ; Sync with vertical refresh to prevent tearing (needed on slower computers)
-               If (NOT clock) {
-                  If (this.vertSync)
-                     selSurf.vSync()
-                  Else
-                     Sleep(-1)
-               }
-            } Else If (NOT clock) {
-               dur := A_TickCount - now ; 16 ms on niwot 16-32 on Okra
-               Sleep(Max(0, this.updateInterval - dur))
             }
          } Until !GetKeyState(Key, 'p')
          ; Remove slight alpha channel overlay before capture

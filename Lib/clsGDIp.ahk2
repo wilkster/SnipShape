@@ -30,10 +30,14 @@ Class GDI {
       Return DllCall("Gdi32\CreateCompatibleDC", "Ptr", hdc, "Ptr")
    }
    /**
-    * Flush all pending DWM rendering and wait for vertical sync
+    * Flush all pending DWM composted rendering and wait for vertical sync &
+    * windows messages 
+    * Generally put this at the end of all updates
     */
    Static vSync() {
-      DllCall("Dwmapi\DwmFlush", "Int")
+      r := DllCall("Dwmapi\DwmFlush", "Int")
+      sleep(-1)
+      Return r
    }
    /**
     * DCompositionWaitForCompositorClock (Windows 11), or 0 where Windows doesn't have it.
@@ -56,19 +60,19 @@ Class GDI {
     * compositor's clock to tick (one update per composed frame, follows monitors with
     * different or variable refresh rates), then handles waiting hotkeys and messages
     * (Sleep(-1): the wait itself doesn't). Without the clock: Sleep(fallbackMs), as before.
-    * @param {Integer} [fallbackMs=10] - Sleep used where there is no compositor clock
+    * Windows 10 fallback to DwmFlush which will also wait for the frame sync
     * @param {Integer} [timeout=33] - most ms to wait for a tick (the clock can idle when
     *   nothing on screen changes)
     * @returns {Integer} true if the compositor clock ticked
     */
-   Static WaitFrame(fallbackMs := 10, timeout := 33) {
-      If NOT (pWait := this.FrameClock) {
-         Sleep(fallbackMs)
-         Return false
-      }
-      res := DllCall(pWait, "UInt", 0, "Ptr", 0, "UInt", timeout, "UInt")
-      Sleep(-1)
-      Return res = 0   ; WAIT_OBJECT_0 + 0 handles = the clock ticked, 0x102 = timeout
+   Static WaitFrame(timeout := 33) {
+      If (pWait := this.FrameClock)
+         res := DllCall(pWait, "UInt", 0, "Ptr", 0, "UInt", timeout, "UInt")
+      Else
+         res := DllCall("Dwmapi\DwmFlush", "Int")
+      
+      sleep(-1)
+      Return res == 0   ; WAIT_OBJECT_0 + 0 handles = the clock ticked, 0x102 = timeout
    }
 
    ; CreateDIBSection
