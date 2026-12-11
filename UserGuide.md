@@ -220,7 +220,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Shift-Drag               | Select the shapes inside the dragged rectangle as a group (Ctrl+Shift-Drag in a drawing mode)                            |
 | Shift-Click on a shape   | Add the shape to the group, or take it out if it is already in                                                           |
 | Ctrl-Drag                | Drag a copy of the snip and shapes into another app (Explorer, Word, a browser upload box...), see [📤 Dragging a snip into another app](#-dragging-a-snip-into-another-app) |
-| Ctrl-O                   | OCR the text to lines of text                                                                                            |
+| Ctrl-R                   | OCR the text to lines of text                                                                                            |
 | Ctrl-T                   | OCR the text to an HTML table                                                                                            |
 | Ctrl-I                   | Invert the Snip Colors                                                                                                   |
 | Ctrl-B                   | Black and White the Snip Colors                                                                                          |
@@ -230,7 +230,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-Y                   | Redo the last undo action on the snip                                                                                    |
 | Ctrl-Down                | Minimize all Snips                                                                                                       |
 | Ctrl-Up                  | Restore the other snips                                                                                                  |
-| Ctrl-E                   | Open a saved snip or screenshot (shapes saved with it are editable again)                                               |
+| Ctrl-O                   | Open a saved snip or screenshot (shapes saved with it are editable again)                                               |
 | **Snip HotKey**          | **Scaling Action**                                                                                                       |
 | = / - (or Numpad + / -)  | Zoom in or out of Snip to enlarge/reduce its size                                                                        |
 | Ctrl-Scroll Wheel        | Zoom in or out of Snip to enlarge/reduce its size                                                                        |
@@ -682,7 +682,7 @@ color for new shapes, which is remembered.
 | Key | Action                                                                          |
 | --- | ------------------------------------------------------------------------------- |
 | C   | Cropping rectangle to make the current snip smaller by cropping it to selection |
-| O   | OCR the selected area                                                           |
+| O   | OCR the selected area (then pick Lines, Words or Table)                         |
 | K   | Slice out the selected area of the snip                                         |
 | Q   | Extend the snip using the background color under the cursor                     |
 
@@ -949,8 +949,10 @@ leaves the turned text toward it.
 - Double-click a text shape to edit its text
 - Alt-click a shape to push it down one level
 - OCR - Uses Descolada's OCR engine to read text from a snip
-  - Read lines of text, with line breaks as shown
-  - Read words of text, with line breaks only at paragraph breaks (good for pasting)
+  - Read lines of text, with line breaks as shown. Indents and the gaps between columns are kept as
+    spaces, so text laid out in columns stays lined up (best in a fixed-width font).
+  - Read words of text, with line breaks only at paragraph breaks (good for pasting). A word
+    hyphenated at the end of a line is joined back up.
   - Read table text into a table: rows are found from the text lines, cells from gaps wider than a
     word space, and columns from the rows that have the most cells. A missing cell is left empty, and
     a heading that stretches across several columns spans them. The clipboard gets both an HTML table
@@ -959,7 +961,13 @@ leaves the turned text toward it.
     When the table has grid lines (even light grey ones) or shaded rows, those decide where rows start
     and also separate columns that sit close together. Without them, a line joins the row above when
     it is closer than rows usually are and only fills cells under ones already filled.
-  - Press O (or button-bar icon) to select a region of a snip to put the OCR on the clipboard
+  - Cells that come out empty are read a second time on their own, since OCR of a whole table often
+    misses short values such as a single digit or "Q2". Cells with nothing in them are skipped.
+  - Press O (or button-bar icon) to select a region of a snip to put the OCR on the clipboard. When
+    the box is drawn, a menu asks for Lines, Words or Table. Shapes drawn on the snip are not read.
+  - OCR of a snip reads its picture as shown, so zoom in first when the text is small or rough: a
+    scanned table that OCR could barely read at 100% read perfectly at 200%. Zoomed out, the full
+    size picture is read instead.
 
 ### Selecting a group of shapes
 

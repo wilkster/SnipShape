@@ -1629,37 +1629,53 @@ Class GuiSnip extends Gui {
    ;                S N I P   E X P O R T S
    ;============================================================================
    /**
-    * OCR the image to one of the drawn shapes/pictures
-    * @param {commonShape} ShapeCropObj Is the crop rectangle just drawn
-    * @returns Nothing 
-    * OCR.FromRect(X, Y, W, H, lang?, scale:=1) will work on the snip itself
+    * The picture OCR reads: the one shown, as small text reads far better enlarged (a scanned
+    * table: 3 of 64 numbers right at 100%, all 64 at 200%), or the master picture when
+    * zoomed out. Shapes are not in either. With a window rectangle, a copy of just that part.
+    * @param {Object} [winRect] - {l, t, w, h} in window coordinates (an OCR box)
+    * @returns {Object} {hBitmap, owned}: owned = a copy the caller deletes; 0 if the box is
+    *                   off the picture
+    */
+   OCRPicture(winRect := 0) {
+      shown := this._zoom >= 1
+      pic := shown ? this.myHandle : this._base
+      If NOT winRect
+         Return {hBitmap: pic, owned: false}
+      If (shown) {
+         this.GetPicPos(&pX1, &pY1, &pW, &pH)   ; the shown picture, window coordinates
+         x1 := Constrain(0, pW, Round(winRect.l - pX1)), x2 := Constrain(0, pW, Round(winRect.l + winRect.w - pX1))
+         y1 := Constrain(0, pH, Round(winRect.t - pY1)), y2 := Constrain(0, pH, Round(winRect.t + winRect.h - pY1))
+         r := {X: x1, Y: y1, W: x2 - x1, H: y2 - y1}
+      } Else
+         r := this.RectToBase(winRect.l, winRect.t, winRect.l + winRect.w, winRect.t + winRect.h)
+      If (r.W < 8 OR r.H < 8)
+         Return 0
+      Return {hBitmap: BitMap.CropHBITMAP(pic, r.X, r.Y, r.W, r.H, 1), owned: true}
+   }
+   /**
+    * OCR the part of the picture under the OCR box just drawn: a menu at the mouse picks
+    * Lines, Words or Table. The part is read from the picture as shown (OCRPicture; shapes
+    * and windows on top are not read) through Snips.OCRSnipToClipboard.
+    * @param {commonShape} ShapeCropObj - the OCR box just drawn (window coordinates)
     */
    OCRShape(ShapeCropObj) {
-      ; The OCR engine is freed after the run (see Snips.OCRSnipToClipboard)
-      Try
-         this._OCRShape(ShapeCropObj)
-      Finally
-         OCR.Release()
-   }
-   _OCRShape(ShapeCropObj) {
-      ; Need the screen coordinates of the shape and the GUI
-      this.GetPos(&gX1, &gY1, &gW, &gH)
-      sC := ShapeCropObj.shapeCoord
-      If (sC.W < 25 OR sC.H < 25)
+      If NOT this._base
          Return
-      ; Do the OCR from the window rectangle
-      Result  := OCR.FromRect(gx1 + sC.X1, gy1 + sC.Y1, sC.W, sC.H)
-      Cluster := OCR.Cluster(Result.Words)
-      For rowWords in Cluster {
-         LineText .= rowWords.Text . "`n"
-      } Else
-         LineText := ""
-      try {
-         A_Clipboard := LineText
-         qTrayTip("Clipped " Cluster.Length " lines and " StrLen(A_Clipboard) " Characters", 4)
-      } catch as e {
-         qTrayTip("Error Clipping " Cluster.Length " lines and " StrLen(A_Clipboard) " Characters", 4)
-      }
+      C := ShapeCropObj.shapeCoord
+      this.GetPicPos(&pX1, &pY1, &pW, &pH)   ; picture, window coordinates
+      box := IntersectRect(C.X1, C.Y1, C.X2, C.Y2, pX1, pY1, pX1 + pW, pY1 + pH)
+      If (NOT box OR box.w < 25 OR box.h < 25)
+         Return
+      ; Kept until the next one: an item's callback may run after Show returns. It holds
+      ; the window handle, not the snip (no reference cycle)
+      Static ocrMenu := 0
+      hWnd := this.hWnd
+      ocrMenu := Menu()
+      ocrMenu.AddEntry("Lines", (*) => Snips.OCRSnipToClipboard(hWnd, 15, box), "OCR.ico")
+      ocrMenu.AddEntry("Words", (*) => Snips.OCRSnipToClipboard(hWnd, 12, box), "OCR.ico")
+      ocrMenu.AddEntry("Table", (*) => Snips.OCRSnipToClipboard(hWnd, 14, box), "OCR.ico")
+      ocrMenu.Default := "Lines"
+      ocrMenu.Show()
    }
    /**
     * Put the snip's picture with its shapes, and its export edge, on the clipboard

@@ -1230,23 +1230,31 @@ Class Snips {
     *   12 = All words unwrapped into a flat array
     *   13 = Cluster-based improved line detection
     *   14 = Tabular data output as an HTML table
-    *   15 = Line-wrapped with left-padding derived from word X position
+    *   15 = Lines laid out with spaces as on screen (indents, and gaps between columns)
+    * @param {Object} [winRect] - with a snip: only this part of it, {l, t, w, h} in window
+    *                             coordinates (the OCR box drawn on the snip, GuiSnip.OCRShape)
     */
-   Static OCRSnipToClipboard(hWndOrArea, how := 13) {
+   Static OCRSnipToClipboard(hWndOrArea, how := 13, winRect := 0) {
       ; The OCR engine is made for this run and freed after it (OCR.Release): nothing is
       ; held between runs. The results are freed when _OCRToClipboard returns.
       ; A table from a screen area needs the picture too (ruling lines, OCRTableGrid): it is
       ; captured for this run only and freed with the engine.
+      ; A snip is read from its picture as shown (GuiSnip.OCRPicture); the part under an OCR
+      ; box is a copy for this run only, freed the same way.
       screenBmp := (how = 14 AND IsObject(hWndOrArea)) ? BitMap.HBitmapFromScreen(hWndOrArea) : 0
+      snipPic := (NOT IsObject(hWndOrArea) AND this.IsValid(hWndOrArea))
+               ? this.GetGuiObj(hWndOrArea).OCRPicture(winRect) : 0
       Try
-         Return this._OCRToClipboard(hWndOrArea, how, screenBmp)
+         Return this._OCRToClipboard(hWndOrArea, how, screenBmp, snipPic)
       Finally {
          OCR.Release()
          If (screenBmp)
             GDI.DeleteObject(screenBmp)
+         If (snipPic AND snipPic.owned)
+            GDI.DeleteObject(snipPic.hBitmap)
       }
    }
-   Static _OCRToClipboard(hWndOrArea, how, screenBmp := 0) {
+   Static _OCRToClipboard(hWndOrArea, how, screenBmp := 0, snipPic := 0) {
       ; picture: what the words were read from, in the words' coordinates (for case 14)
       If (screenBmp) {
          picture := screenBmp, pictureAlpha := false   ; a screen capture's alpha is unused
@@ -1254,8 +1262,8 @@ Class Snips {
       } Else If (IsObject(hWndOrArea)) {
          picture := 0, pictureAlpha := false
          Result := OCR.FromRect(hWndOrArea.X, hWndOrArea.Y, hWndOrArea.W, hWndOrArea.H)
-      } else If this.IsValid(hWndOrArea) {
-         hBitmap := this.GetGuiObj(hWndOrArea).BaseBitmap   ; full resolution, whatever the zoom
+      } else If (snipPic) {
+         hBitmap := snipPic.hBitmap   ; as shown (the part under an OCR box, or all of it)
          picture := hBitmap, pictureAlpha := true          ; premultiplied
          ; Dynamic scale factor? {lang:"en-us", grayscale:1}
          Result := OCR.FromBitmap(hBitmap, , { scale: 1, grayscale: 1, invertcolors: 0 })
@@ -1273,24 +1281,15 @@ Class Snips {
                LineText .= Line.Text . "`n"
             } Else
                LineText := ""
-            A_Clipboard := LineText
-            qTrayTip("Clipped " StrLen(A_Clipboard) " Characters", 4)
+            try {
+               A_Clipboard := LineText
+               qTrayTip("Clipped " StrLen(A_Clipboard) " Characters", 4)
+            } catch as e {
+               qTrayTip("Error Clipping " Result.Lines.Length " Lines")
+            }
 
          Case 12:   ; Unwrapped Words
-            ; Idea is separate wrapping paragraphs
-            AvgCharHeight :=0
-            for Word in Result.Words {
-               AvgCharHeight += Word.H
-            }
-            AvgCharHeight /= Result.words.Length
-            Text := ""
-            lastY := Result.Words[1].Y
-            for Word in Result.Words {
-               ; Guess that 2x avg char height is a new paragraph
-               Text .= ((word.Y > (lastY + 2.2 * AvgCharHeight)) ? "`n" : " ") . Word.Text
-               if Word.Y > lastY
-                  lastY := Word.Y
-            }
+            Text := this._OCRWordsText(Result.Words)
             try {
                A_Clipboard := Trim(Text)
                qTrayTip("Clipped " Result.Words.Length " Words",4)
@@ -1300,9 +1299,10 @@ Class Snips {
 
 
          Case 13:   ; Cluster improves line detection
+            ; Cluster: {x,y,w,h,Text,Words} per line, in the order of the words that start them,
+            ; not top to bottom (OCR reads a table column by column): sort them
             Cluster := OCR.Cluster(Result.Words)
-            ;cluster  Array of objects with {x,y,w,h,Text,Words} properties
-            ; 
+            OCR.SortArray(Cluster, , "y")
             For rowOfWords in Cluster {
                LineText .= rowOfWords.Text . "`n"
             } Else
@@ -1318,12 +1318,14 @@ Class Snips {
             grid := this.OCRTableGrid(Result.Words, picture, pictureAlpha)
             html := "<table border=1>", tsv := ""
             For r, cells in grid.Cells {
-               html .= "<tr>"
+               html .= "<tr valign=top>"
                For c, cellText in cells {
-                  ; A cell's wrapped lines: a line break in HTML, a space in the text
+                  ; A cell's wrapped lines: a line break in HTML, a space in the text. Excel
+                  ; makes a plain <br> a new sheet row (merging the cells beside it); the
+                  ; mso style keeps the break in the cell, and other programs ignore it.
                   If (n := grid.Span[r][c])   ; 0 = covered by a cell to its left
                      html .= (n > 1 ? "<td colspan=" n ">" : "<td>")
-                           . StrReplace(HtmlEscape(cellText), "`n", "<br>") "</td>"
+                           . StrReplace(HtmlEscape(cellText), "`n", '<br style="mso-data-placement:same-cell">') "</td>"
                   tsv .= (c > 1 ? "`t" : "") StrReplace(cellText, "`n", " ")
                }
                html .= "</tr>"
@@ -1334,26 +1336,14 @@ Class Snips {
                qTrayTip("Clipped " grid.Cells.Length " rows and " grid.Cols " columns", 4)
             Else
                qTrayTip("Error Clipping the table")
-         Case 15:   ; Cluster improves line detection
-            ; Front pad the string best we can
-            AvgCharWidth := 0
-            For Word in Result.Words {
-               AvgCharWidth  += (Word.W / StrLen(Word.text))
-            }
-            AvgCharWidth  /= Result.words.Length
-            Cluster := OCR.Cluster(Result.Words)
-
-            For rowOfWords in Cluster {
-               pad := round(rowOfWords.X/AvgCharWidth)
-               LineText .= padStr(pad) . rowOfWords.Text . "`n"
-            } Else
-               LineText := ""
+         Case 15:   ; Lines laid out as on screen
+            LineText := this._OCRLayoutText(Result.Words, &nLines)
 
             try {
                A_Clipboard := LineText
-               qTrayTip("Clipped " Cluster.Length " Lines",4)
+               qTrayTip("Clipped " nLines " Lines",4)
             } catch as e {
-               qTrayTip("Error Clipping " Cluster.Length " Lines")
+               qTrayTip("Error Clipping " nLines " Lines")
             }
 
          Default:
@@ -1362,6 +1352,75 @@ Class Snips {
       Return
       
       HtmlEscape(s) => StrReplace(StrReplace(StrReplace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+   }
+   /**
+    * OCR words as running text (OCR "Words"): the lines of a paragraph joined with spaces, a
+    * word hyphenated at a line end joined up, a new line where the gap is 2 lines or more.
+    * @param {Array} words - OCR words in reading order
+    * @returns {String}
+    */
+   Static _OCRWordsText(words) {
+      If NOT words.Length
+         Return ""
+      AvgCharHeight := 0
+      For Word in words
+         AvgCharHeight += Word.H
+      AvgCharHeight /= words.Length
+      Text := ""
+      lastY := words[1].Y
+      for Word in words {
+         If (Word.Y > lastY + 2.2 * AvgCharHeight)       ; guess: a gap of 2 lines is a new paragraph
+            Text .= "`n" Word.Text
+         Else If (Word.Y > lastY + 0.6 * AvgCharHeight   ; the next line: a word hyphenated at
+                  AND Text ~= "\p{L}-$" AND Word.Text ~= "^\p{Ll}")   ; the line end joins up
+            Text := SubStr(Text, 1, -1) Word.Text
+         Else
+            Text .= " " Word.Text
+         if Word.Y > lastY
+            lastY := Word.Y
+      }
+      Return Trim(Text)
+   }
+   /**
+    * OCR words as lines laid out with spaces as on screen (OCR "Lines")
+    * @param {Array} words - OCR words
+    * @param {VarRef} nLines - receives the number of lines
+    * @returns {String} the lines, each ending in `n
+    */
+   Static _OCRLayoutText(words, &nLines := 0) {
+      LineText := "", nLines := 0
+      If NOT words.Length
+         Return ""
+      ; Lay the text out with spaces as on screen: a line's indent from the leftmost line,
+      ; and words after a gap wider than a word space, start at the column (in average
+      ; characters) where they sit, so text in columns stays lined up. Average character:
+      ; all the words' width over all their characters, so "." or "I" don't skew it.
+      totalW := 0, totalChars := 0
+      For Word in words
+         totalW += Word.W, totalChars += StrLen(Word.Text)
+      AvgCharWidth := Max(totalW / Max(totalChars, 1), 1)
+      Cluster := OCR.Cluster(words)
+      OCR.SortArray(Cluster, , "y")   ; top to bottom (Cluster keeps the words' order)
+      minX := Cluster[1].X
+      For rowOfWords in Cluster
+         minX := Min(minX, rowOfWords.X)
+
+      For rowOfWords in Cluster {
+         line := "", prevRight := 0
+         For Word in rowOfWords.Words {   ; left to right (Cluster sorts them)
+            col := Round((Word.X - minX) / AvgCharWidth)
+            If (line = "")
+               line := padStr(col) Word.Text
+            Else If (Word.X - prevRight >= 2 * AvgCharWidth)   ; a gap, not a word space
+               line .= padStr(Max(col - StrLen(line), 1)) Word.Text
+            Else
+               line .= " " Word.Text
+            prevRight := Word.X + Word.W
+         }
+         LineText .= line "`n"
+      }
+      nLines := Cluster.Length
+      Return LineText
       padStr(num) {
          p := ""
          loop num
@@ -1501,7 +1560,7 @@ Class Snips {
       nCols := bands.Length
       ; 4. Grid lines. Gaps between rows: top of one less the bottom of the one above (gapY[r]
       ;    is the gap above row r). nLines: lines between rows; nStarts/nLined: rows that fill
-      ;    every column, and of those the ones with a line above
+      ;    most columns, and of those the ones with a line above
       gapY := [0], lineAbove := [false], nLines := 0, nStarts := 0, nLined := 0
       startGaps := [], allGaps := []   ; gaps above rows that start a row, and above every row
       Loop rows.Length - 1 {
@@ -1509,7 +1568,9 @@ Class Snips {
          gapY.Push(gap := rows[r].y - rows[r - 1].y - rows[r - 1].h), allGaps.Push(gap)
          lineAbove.Push(pix ? this._OCRHasLine(pix, x0, rows[r - 1].y + rows[r - 1].h, x1, rows[r].y, true) : false)
          nLines += lineAbove[r]
-         If (segRows[r].Length >= nCols)   ; a row that starts a row (not a continuation)
+         ; A row that starts a row (not a continuation): most columns filled, not all, as one
+         ; column too many (a heading OCR split in two) would leave no row filling every one
+         If (segRows[r].Length >= Max(2, Ceil(nCols * 0.6)))
             nStarts++, nLined += lineAbove[r], startGaps.Push(gap)
       }
       ; Vertical grid lines between columns, down most of the table (a title above it is allowed)
@@ -1583,6 +1644,9 @@ Class Snips {
          }
          cellRows.Push(cells), spanRows.Push(span)
       }
+      ; OCR of the whole picture drops lone short words ("1", "40", "Q2"): read empty cells again
+      If (pix)
+         this._OCRReadEmptyCells(hBitmap, pix, rows, segRows, bands, vertLine, cellRows, spanRows)
       ; 6. Join rows that continue the row above
       ; How far apart rows usually are: from the rows that start a row, as wrapped lines
       ; (closer) may be most of the gaps
@@ -1634,6 +1698,205 @@ Class Snips {
       grid.Cols := nCols
       Return grid
    }
+   /**
+    * Reads each empty cell again: OCR of a whole table drops lone short words ("1", "40",
+    * "Q2"). The cell's box runs up to the words beside it, inside grid lines, half way to
+    * the rows above and below; a box with no ink is left empty. Windows OCR reads no lone
+    * character however large, so the cell's ink is drawn after a word OCR already read in
+    * the same row ("Stapler 3"), enlarged so text is about 40 px high on a white margin, and
+    * what is read after that word goes in the cell.
+    * @param {Ptr} hBitmap - the table's picture, a 32 bpp DIB section
+    * @param {Object} pix - from _OCRPixels
+    * @param {Array} rows - the text rows {x, y, w, h}
+    * @param {Array} segRows - each row's cells {x, r, Text, Words}
+    * @param {Array} bands - the columns {x, r}
+    * @param {Array} vertLine - x of the grid line after each column, 0 if none
+    * @param {Array} cellRows - each row's cell text, filled in here
+    * @param {Array} spanRows - each row's spans (0: covered by a cell to the left)
+    */
+   Static _OCRReadEmptyCells(hBitmap, pix, rows, segRows, bands, vertLine, cellRows, spanRows) {
+      Static maxCells := 150, textH := 40, margin := 16
+      todo := []
+      For r, cells in cellRows
+         For k, cellText in cells
+            If (cellText = "" AND spanRows[r][k])
+               todo.Push([r, k])
+      If (NOT todo.Length OR todo.Length > maxCells)   ; nothing to do, or a very sparse sheet: too slow
+         Return
+      pSrc := 0, nCols := bands.Length
+      Try {
+         For rk in todo {
+            r := rk[1], k := rk[2], row := rows[r]
+            ; Left and right: half way to the next column, inside a grid line, clear of words
+            left := (k = 1) ? bands[1].x - row.h : (bands[k - 1].r + bands[k].x) / 2
+            right := (k = nCols) ? bands[k].r + row.h : (bands[k].r + bands[k + 1].x) / 2
+            If (k > 1 AND vertLine[k - 1])
+               left := vertLine[k - 1] + 3
+            If (k < nCols AND vertLine[k])
+               right := vertLine[k] - 2
+            mid := (bands[k].x + bands[k].r) / 2
+            anchor := ""
+            For seg in segRows[r] {
+               If (seg.r <= mid)
+                  left := Max(left, seg.r + 2)
+               Else If (seg.x >= mid)
+                  right := Min(right, seg.x - 2)
+               For word in seg.Words   ; the longest word read in this row
+                  If (NOT anchor OR StrLen(word.Text) > StrLen(anchor.Text))
+                     anchor := word
+            }
+            ; Top and bottom: half way to the rows above and below, less a grid line
+            top := row.y - row.h * 0.5, bottom := row.y + row.h * 1.5
+            If (r > 1)
+               top := Max(top, (rows[r - 1].y + rows[r - 1].h + row.y) / 2 + 2)
+            If (r < rows.Length)
+               bottom := Min(bottom, (row.y + row.h + rows[r + 1].y) / 2 - 1)
+            If NOT (anchor AND this._OCRInkBox(pix, &left, &top, &right, &bottom, row.h))
+               Continue   ; nothing there
+            ; The anchor word over the same pixel rows (same baseline), a space, then the ink
+            top := Max(Min(top, row.y) - 2, 0), bottom := Min(Max(bottom, row.y + row.h) + 2, pix.h)
+            aX := Max(anchor.x - 2, 0), aW := Min(anchor.w + 4, pix.w - aX)
+            left := Max(left - 2, 0), right := Min(right + 2, pix.w)
+            scale := Min(Max(textH / Max(row.h, 1), 1), 4)
+            dAW := Round(aW * scale), dGap := Round(row.h * 0.6 * scale)
+            dW := Round((right - left) * scale), dH := Round((bottom - top) * scale)
+            If NOT pSrc
+               pSrc := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap, NOT pix.topDown, pix.useAlpha ? 0xE200B : 0x22009)
+            If NOT pSrc
+               Return
+            pDst := GDIp.CreateBitmap(dAW + dGap + dW + 2 * margin, dH + 2 * margin)
+            G := GDIp.GraphicsFromImage(pDst)
+            GDIp.SetInterpolationMode(G, 7)   ; high quality bicubic
+            GDIp.SetPixelOffsetMode(G, 2)
+            GDIp.GraphicsClear(G, 0xFFFFFFFF)
+            GDIp.DrawImage(G, pSrc, margin, margin, dAW, dH, aX, top, aW, bottom - top)
+            GDIp.DrawImage(G, pSrc, margin + dAW + dGap, margin, dW, dH, left, top, right - left, bottom - top)
+            GDIp.DeleteGraphics(G)
+            hB := GDIp.CreateHBITMAPFromBitmap(pDst)
+            GDIp.DisposeImage(pDst)
+            Try result := OCR.FromBitmap(hB, , {scale: 1, grayscale: 1, invertcolors: 0})
+            Catch
+               result := 0
+            GDI.DeleteObject(hB)
+            If NOT result
+               Continue
+            ; Keep what starts after the anchor (or follows it in one word: "Stapler3")
+            cut := margin + dAW + dGap / 2, found := ""
+            For word in result.Words {
+               text := ""
+               If (word.x >= cut)
+                  text := word.Text
+               Else If (word.x + word.w > cut + dGap AND InStr(word.Text, anchor.Text) = 1)
+                  text := SubStr(word.Text, StrLen(anchor.Text) + 1)
+               If (text != "")
+                  found .= (found = "" ? "" : " ") text
+            }
+            If RegExMatch(found, "[\p{L}\p{N}]")   ; not a stray mark or a bit of a line
+               cellRows[r][k] := found
+         }
+      } Finally {
+         If (pSrc)
+            GDIp.DisposeImage(pSrc)
+      }
+   }
+   /**
+    * Shrinks a box of the picture to the ink in it: pixels far from the box's usual color.
+    * Pixel rows and columns that are mostly ink (grid lines, a shaded edge) don't count, nor
+    * columns with more ink than text of the row is tall (a grid line part of the way down).
+    * @param {Object} pix - from _OCRPixels
+    * @param {VarRef} left, top, right, bottom - the box (right and bottom outside it), set to the ink's
+    * @param {Number} textH - the row's text height
+    * @returns {Integer} true if there is ink (a few pixels at least)
+    */
+   Static _OCRInkBox(pix, &left, &top, &right, &bottom, textH) {
+      Static diff := 80, minInk := 4
+      l := Max(Floor(left), 0), t := Max(Floor(top), 0)
+      w := Min(Ceil(right), pix.w) - l, h := Min(Ceil(bottom), pix.h) - t
+      If (w < 2 OR h < 2)
+         Return false
+      ptr := pix.ptr, stride := pix.stride, alpha := pix.useAlpha
+      Lum(px) => alpha ? Min(((px >> 8) & 0xFF) + 255 - (px >> 24), 255) : (px >> 8) & 0xFF   ; green
+      RowBase(y) => (pix.topDown ? y : pix.h - 1 - y) * stride + l * 4
+      ; The usual color: the median of every third pixel each way
+      hist := [], nAll := 0
+      Loop 256
+         hist.Push(0)
+      y := t
+      While (y < t + h) {
+         base := RowBase(y), x := 0
+         While (x < w)
+            hist[Lum(NumGet(ptr, base + x * 4, "UInt")) + 1]++, nAll++, x += 3
+         y += 3
+      }
+      usual := 0, count := 0
+      For n in hist
+         If ((count += n) * 2 >= nAll) {
+            usual := A_Index - 1
+            Break
+         }
+      ; Ink per pixel row and column
+      rowInk := [], colInk := []
+      Loop h
+         rowInk.Push(0)
+      Loop w
+         colInk.Push(0)
+      lo := usual - diff, hi := usual + diff
+      Loop h {   ; the hot loop: inline, and green alone for an opaque picture
+         yi := A_Index, base := RowBase(t + yi - 1)
+         If (alpha) {   ; premultiplied: green over white
+            Loop w {
+               px := NumGet(ptr, base, "UInt"), base += 4
+               g := ((px >> 8) & 0xFF) + 255 - (px >> 24)
+               If (g < lo OR g > hi)
+                  rowInk[yi]++, colInk[A_Index]++
+            }
+         } Else {
+            base += 1
+            Loop w {
+               g := NumGet(ptr, base, "UChar"), base += 4
+               If (g < lo OR g > hi)
+                  rowInk[yi]++, colInk[A_Index]++
+            }
+         }
+      }
+      ; Pixel rows and columns that are mostly ink are lines: take their ink off the others
+      lineRows := 0, lineCols := 0, colMax := Min(0.8 * h, 1.4 * textH)
+      For n in rowInk
+         lineRows += (n >= 0.8 * w)
+      For n in colInk
+         lineCols += (n >= colMax)
+      cols := [], rws := [], nInk := 0
+      For n in colInk
+         cols.Push(n < colMax ? Max(n - lineRows, 0) : 0), nInk += cols[cols.Length]
+      For n in rowInk
+         rws.Push(n < 0.8 * w ? Max(n - lineCols, 0) : 0)
+      If (nInk < minInk OR NOT Span(cols, &x0, &x1) OR NOT Span(rws, &y0, &y1))
+         Return false
+      left := l + x0 - 1, right := l + x1, top := t + y0 - 1, bottom := t + y1
+      Return true
+      ; The first and last index with ink, less specks at the ends (under 3 pixels set apart
+      ; by blank space: where grid lines meet the box's corners)
+      Span(arr, &a, &b) {
+         a := 1, b := arr.Length
+         Loop 2 {   ; from the start, then from the end
+            fwd := A_Index = 1
+            Loop {
+               While (a <= b AND NOT arr[fwd ? a : b])
+                  fwd ? a++ : b--
+               If (a > b)
+                  Return false
+               i := fwd ? a : b, sum := 0
+               While (i >= a AND i <= b AND arr[i])
+                  sum += arr[i], i += fwd ? 1 : -1
+               If (sum >= 3 OR i < a OR i > b)   ; a real mark, or nothing beyond it
+                  Break
+               fwd ? (a := i) : (b := i)        ; skip the speck
+            }
+         }
+         Return true
+      }
+   }
+
    /**
     * Splits a row's cells that OCR words close together joined across columns (tight bold
     * headings with no borders: "May Jun"). A cell is split only if each of its words
