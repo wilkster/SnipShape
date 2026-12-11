@@ -1432,9 +1432,9 @@ Class Snips {
             pad := row.h * 0.4
             If (seg AND (word.x - seg.r) / rowH[r] <= T
                 AND NOT (pix AND this._OCRHasLine(pix, seg.r, row.y - pad, word.x, row.y + row.h + pad, false)))
-               seg.Text .= " " word.Text, seg.r := Max(seg.r, word.x + word.w)
+               seg.Text .= " " word.Text, seg.r := Max(seg.r, word.x + word.w), seg.Words.Push(word)
             Else
-               segs.Push(seg := {x: word.x, r: word.x + word.w, Text: word.Text})
+               segs.Push(seg := {x: word.x, r: word.x + word.w, Text: word.Text, Words: [word]})
          }
          segRows.Push(segs)
       }
@@ -1476,9 +1476,24 @@ Class Snips {
                inCore := false
             If (runStart AND (n = 0 OR i = cover.Length)) {   ; the run ends
                If (bands.Length = runBands)
-                  bands.Push({x: left + runStart - 1, r: left + (n = 0 ? i - 1 : i)})
+                  bands.Push({x: left + runStart - 1, r: left + (n = 0 ? i - 1 : i), lone: true})
                runStart := 0
             }
+         }
+         ; A lone run that (almost) touches the columns on both sides fills the gap between
+         ; them: a heading centered over the two (right-aligned numbers, no borders), not a column.
+         hs := []
+         For h in rowH
+            hs.Push(h)
+         OCR.SortArray(hs)
+         near := hs[(hs.Length + 1) // 2] * 0.5
+         i := bands.Length - 1
+         While (i >= 2) {
+            b := bands[i]
+            If (b.HasOwnProp("lone") AND NOT bands[i - 1].HasOwnProp("lone") AND NOT bands[i + 1].HasOwnProp("lone")
+                AND b.x - bands[i - 1].r < near AND bands[i + 1].x - b.r < near)
+               bands.RemoveAt(i)
+            i--
          }
       }
       If NOT bands.Length
@@ -1529,8 +1544,10 @@ Class Snips {
                                               , vertLine[k - 1] + 3, rows[r].y + rows[r].h + pad, false))
             group.Push(open ? group[k - 1] : k)
          }
+         If NOT grid.Ruled
+            segs := this._OCRSplitSegs(segs, bands)
          For seg in segs {
-            c := 0, most := -1e9, first := 0, last := 0
+            c := 0, most := -1e9, first := 0, last := 0, inFirst := 0, inLast := 0
             For k, band in bands {
                ov := Min(seg.r, band.r) - Max(seg.x, band.x)   ; negative: the distance apart
                If (ov > most)
@@ -1540,7 +1557,16 @@ Class Snips {
                      first := k
                   last := k
                }
+               If (ov > 1) {   ; reaches into this column
+                  If NOT inFirst
+                     inFirst := k
+                  inLast := k
+               }
             }
+            ; Reaching into two columns crosses the gap between them: a heading over both
+            ; (a centered one over narrow right-aligned columns covers little of each)
+            If (inLast > inFirst)
+               first := inFirst, last := inLast
             If (group[c] != c OR (c < nCols AND group[c + 1] = c)) {   ; a cell between grid lines
                first := group[c], last := first
                While (last < nCols AND group[last + 1] = first)
@@ -1608,6 +1634,44 @@ Class Snips {
       grid.Cols := nCols
       Return grid
    }
+   /**
+    * Splits a row's cells that OCR words close together joined across columns (tight bold
+    * headings with no borders: "May Jun"). A cell is split only if each of its words
+    * reaches into one column alone and the words are in 2 or more columns; a word that
+    * crosses a gap (a heading over two columns) keeps the cell whole.
+    * @param {Array} segs - the row's cells {x, r, Text, Words}
+    * @param {Array} bands - the columns {x, r}
+    * @returns {Array} the cells, split where needed
+    */
+   Static _OCRSplitSegs(segs, bands) {
+      out := []
+      For seg in segs {
+         cols := [], split := seg.Words.Length >= 2
+         For word in seg.Words {
+            k := 0
+            For i, band in bands
+               If (Min(word.x + word.w, band.r) - Max(word.x, band.x) > 1)
+                  k := k ? -1 : i   ; -1: in two columns
+            If (k <= 0) {
+               split := false
+               Break
+            }
+            cols.Push(k)
+         }
+         If (NOT split OR cols[1] = cols[cols.Length]) {
+            out.Push(seg)
+            Continue
+         }
+         piece := ""
+         For i, word in seg.Words
+            If (piece AND cols[i] = cols[i - 1])
+               piece.Text .= " " word.Text, piece.r := Max(piece.r, word.x + word.w), piece.Words.Push(word)
+            Else
+               out.Push(piece := {x: word.x, r: word.x + word.w, Text: word.Text, Words: [word]})
+      }
+      Return out
+   }
+
    /**
     * Pixel access to a 32 bpp DIB section for _OCRHasLine
     * @param {Ptr} hBitmap
