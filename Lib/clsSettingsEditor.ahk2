@@ -34,6 +34,7 @@ Class SettingsEditor {
    Static restartPending := false  ; a ⟳ setting was applied
    Static catList  := 0     ; category list box
    Static helpText := 0     ; help line
+   Static helpBottom := 0   ; bottom of the help line's room (above the buttons)
    Static noteText := 0     ; ⟳ note
 
    ; Layout (DPI scaled by the Gui)
@@ -173,6 +174,8 @@ Class SettingsEditor {
       this._Style(c, "Rectangle roundness", "Body Shape", "Rectangle Roundness", 2, "Roundness", "0 square .. 10 fully round ends")
       this._Style(c, "Connector start", "Connector Shape", "Connector Start", "Circle", "ConnectStart")
       this._Style(c, "Connector end", "Connector Shape", "Connector End", "Circle", "ConnectEnd")
+      this._Add(c, "Use Bezier curve", "Common Shape", "Use Bezier Curve", 0, "check",
+         {Live: [S, "BendBezier"], Help: "Bent lines and arrows: a parabola through the bend point (on) or a cardinal curve (off). A bent shape already drawn changes when it is next redrawn."})
       this._Add(c, "Scale line width with shape", "User Shapes", "ScaleFreehand", 0, "check",
          {Live: [Settings, "Scale_Freehand"], Help: "Also scale the line width when a line based shape is resized (new shapes)"})
       this._Add(c, "Picture shape (sticky) placement size %", "Sticky Shape", "Scale", 100, "choice",
@@ -412,10 +415,12 @@ Class SettingsEditor {
          this._AddRow(g, e, lx, cx, y)
       }
 
-      ; Help line and buttons
+      ; Help line and buttons. The help moves up under each category's last row
+      ; (_ShowCat) and fills down to the buttons; three lines below the tallest page.
       fy := 10 + pageH + 8
-      this.helpText := g.AddText(Format("x{} y{} w{} h40", lx, fy, pageW), "")
-      by := fy + 48
+      this.helpText := g.AddText(Format("x{} y{} w{} h54", lx, fy, pageW), "")
+      by := fy + 60
+      this.helpBottom := by - 6
       bx := lx + pageW - 4 * 90 - 3 * 8
       this.noteText := g.AddText(Format("x10 y{} w{} h26 +0x200", by, bx - 20), "⟳ = takes effect after a restart")
       btn := g.AddButton(Format("x{} y{} w90 h26", bx, by), "&Restart")
@@ -510,6 +515,12 @@ Class SettingsEditor {
       this.curCat := cat
       this.helpFor := 0
       this.helpText.Text := ""
+      ; Help right under this category's last row, down to the buttons
+      n := 0
+      For e in this.items
+         n += (e.Cat = cat)
+      hy := 10 + n * this.RowH + 8
+      this.helpText.Move(, hy, , this.helpBottom - hy)
    }
    ; Help line for the setting under the mouse
    Static _MouseMove(wParam, lParam, msg, hwnd) {

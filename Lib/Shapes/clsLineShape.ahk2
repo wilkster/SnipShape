@@ -17,9 +17,8 @@
  * Handles drawing and management of linear shapes including arrows, lines, brackets, and connectors.
  */
 Class LineShape extends commonShape {
-   ; Tension of the cardinal curve through a bent line's start, control point and end
-   ; (0 = two straight segments, 0.5 = GDI+ default). Used by the drawn curve, its outline
-   ; and the tapered arrow's hand-built Beziers, so they always match.
+   ; Tension of the cardinal curve of bent lines when "Use Bezier curve" is off
+   ; (0 = two straight segments, 0.5 = GDI+ default); see _BendSegs
    Static CurveTension := 0.6
 
    /**
@@ -152,7 +151,7 @@ Class LineShape extends commonShape {
     */
    Draw(G, X1, Y1, X2, Y2) {
       ; Lines/arrows bent with the "Bend" control point are drawn as a curve through
-      ; start, control point and end; 0 = straight (the original drawing below)
+      ; start, control point and end (_BendSegs); 0 = straight (the original drawing below)
       bend := this._BendPoints(X1, Y1, X2, Y2)
       Switch this.shape {
          Case Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
@@ -171,7 +170,7 @@ Class LineShape extends commonShape {
             If (this.pOutline) {
                oPath := GDIp.Path(G)
                If (bend)
-                  oPath.AddPathCurve2(bend, LineShape.CurveTension)
+                  this._AddBendPath(oPath, bend)
                Else
                   oPath.AddPathLine(dX1, dY1, dX2, dY2)
                oPath.WidenPath(this.pPrime)
@@ -512,26 +511,99 @@ Class LineShape extends commonShape {
    }
 
    /**
+    * Hidden control point of a bent line's curve: the quadratic Bezier (a parabola) from
+    * P0 to P2 that passes through the Bend handle M, so the handle stays on the curve.
+    * M is reached at curve parameter s, set by chord lengths (|P0 M| / (|P0 M| + |M P2|)),
+    * which keeps the curve free of loops when the handle is off-centre.
+    * @param {Array} P0 - [x, y] start
+    * @param {Array} M  - [x, y] the Bend handle
+    * @param {Array} P2 - [x, y] end
+    * @returns {Array} [x, y] of the quadratic's control point
+    */
+   _BendControl(P0, M, P2) {
+      d0 := Sqrt((M[1] - P0[1]) ** 2 + (M[2] - P0[2]) ** 2)
+      d1 := Sqrt((P2[1] - M[1]) ** 2 + (P2[2] - M[2]) ** 2)
+      s  := (d0 + d1 > 0) ? Constrain(0.1, 0.9, d0 / (d0 + d1)) : 0.5
+      a  := (1 - s) ** 2, b := 2 * s * (1 - s), c := s * s   ; B(s) = a P0 + b Q + c P2 = M
+      Return [(M[1] - a * P0[1] - c * P2[1]) / b, (M[2] - a * P0[2] - c * P2[2]) / b]
+   }
+
+   /**
+    * A bent line's curve as one cubic Bezier segment (the parabola of _BendControl,
+    * raised to cubic: controls 2/3 of the way from each end to the quadratic's control).
+    * @param {Array} pts - [[start], [Bend handle], [end]] from _BendPoints
+    * @returns {Array} [[start], [control 1], [control 2], [end]]
+    */
+   _BendBezier(pts) {
+      P0 := pts[1], P2 := pts[3]
+      Q := this._BendControl(P0, pts[2], P2)
+      Return [P0, [P0[1] + (Q[1] - P0[1]) * 2 / 3, P0[2] + (Q[2] - P0[2]) * 2 / 3]
+                , [P2[1] + (Q[1] - P2[1]) * 2 / 3, P2[2] + (Q[2] - P2[2]) * 2 / 3], P2]
+   }
+
+   /**
+    * A bent line's curve as cubic Bezier segments, by the "Use Bezier curve" setting
+    * (Shapes.BendBezier): one segment (_BendBezier), or the cardinal curve through start,
+    * Bend handle and end at LineShape.CurveTension: two segments, the same ones GDI+
+    * draws for AddPathCurve2 (controls tension/3 along the neighbouring chords).
+    * Everything that draws or measures the curve uses this, so they always match.
+    * @param {Array} pts - [[start], [Bend handle], [end]] from _BendPoints
+    * @returns {Array} of [[start], [control 1], [control 2], [end]]
+    */
+   _BendSegs(pts) {
+      If (Shapes.BendBezier)
+         Return [this._BendBezier(pts)]
+      k := LineShape.CurveTension / 3
+      P0 := pts[1], P1 := pts[2], P2 := pts[3]
+      Return [[P0, [P0[1] + k * (P1[1] - P0[1]), P0[2] + k * (P1[2] - P0[2])]
+                 , [P1[1] - k * (P2[1] - P0[1]), P1[2] - k * (P2[2] - P0[2])], P1]
+            , [P1, [P1[1] + k * (P2[1] - P0[1]), P1[2] + k * (P2[2] - P0[2])]
+                 , [P2[1] + k * (P1[1] - P2[1]), P2[2] + k * (P1[2] - P2[2])], P2]]
+   }
+
+   /**
+    * Add a bent line's curve (_BendSegs) to a path
+    * @param {GDIp.Path} oPath
+    * @param {Array} pts - [[start], [Bend handle], [end]]
+    */
+   _AddBendPath(oPath, pts) {
+      For sg in this._BendSegs(pts)
+         oPath.AddPathBezier(sg)
+   }
+
+   /**
+    * Bounding box of a bent line's curve (sampled), to make room for it
+    * @param {Array} pts - [[start], [Bend handle], [end]]
+    * @returns {Object} {L, T, R, B}
+    */
+   _BendBox(pts) {
+      L := R := pts[1][1], T := B := pts[1][2]
+      For sg in this._BendSegs(pts) {
+         Loop 16 {
+            tt := A_Index / 16, u := 1 - tt
+            x := u * u * u * sg[1][1] + 3 * u * u * tt * sg[2][1] + 3 * u * tt * tt * sg[3][1] + tt * tt * tt * sg[4][1]
+            y := u * u * u * sg[1][2] + 3 * u * u * tt * sg[2][2] + 3 * u * tt * tt * sg[3][2] + tt * tt * tt * sg[4][2]
+            L := Min(L, x), R := Max(R, x), T := Min(T, y), B := Max(B, y)
+         }
+      }
+      Return { L: L, T: T, R: R, B: B }
+   }
+
+   /**
     * Outline of a bent tapered arrow: the straight version's shape laid along the
-    * cardinal curve through start, control point and end. The shaft widens from 0 at
-    * the start to T where it meets the head; the head (base width W, length H, shaft
-    * joins I in front of the base) points from the curve point H before the end to the end.
-    * The curve is the same one GDI+ draws for AddPathCurve2 at LineShape.CurveTension (cubic
-    * Beziers with control points tension/3 along the neighbouring chords).
+    * bent line's curve (_BendSegs, the same one _DrawCurve draws). The shaft widens
+    * from 0 at the start to T where it meets the head; the head (base width W, length H,
+    * shaft joins I in front of the base) points from the curve point H before the end
+    * to the end.
     * @param {Array} pts - [[start], [control point], [end]]
     * @returns {Array|Integer} polygon points, or 0 if the curve is too short for a head
     */
    _TaperCurvePolygon(pts, T, W, H, I) {
-      k := LineShape.CurveTension / 3
-      P0 := pts[1], P1 := pts[2], P2 := pts[3]
+      P0 := pts[1], P2 := pts[3]
       ; (AHK names are case-insensitive: no t/n/i locals, they would be T/N/I)
-      ; Two cubic segments: P0 -> P1 -> P2
-      segs := [[P0, [P0[1] + k * (P1[1] - P0[1]), P0[2] + k * (P1[2] - P0[2])]
-                  , [P1[1] - k * (P2[1] - P0[1]), P1[2] - k * (P2[2] - P0[2])], P1]
-             , [P1, [P1[1] + k * (P2[1] - P0[1]), P1[2] + k * (P2[2] - P0[2])]
-                  , [P2[1] + k * (P1[1] - P2[1]), P2[2] + k * (P1[2] - P2[2])], P2]]
+      segs := this._BendSegs(pts)
       ; Sample the curve with cumulative arc length
-      segN := 32
+      segN := 64 // segs.Length
       sx := [P0[1]], sy := [P0[2]], sl := [0]
       For sg in segs {
          Loop segN {
@@ -596,15 +668,17 @@ Class LineShape extends commonShape {
     */
    _OpenHeadTrim(&X1, &Y1, &X2, &Y2, bend) {
       d := this.shapeThickness * commonShape.OpenHeadReach
+      ; A curve's end tangents point at the Bezier controls next to its ends
+      segs := bend ? this._BendSegs(bend) : 0
       If ((this.ArrowEnd ?? "") = "Open Arrow") {
-         ; direction at the end: from the bend point (the curve's end tangent) or the start
-         fx := bend ? bend[2][1] : X1, fy := bend ? bend[2][2] : Y1
+         ; direction at the end: from the curve's last control (its end tangent) or the start
+         fx := bend ? segs[segs.Length][3][1] : X1, fy := bend ? segs[segs.Length][3][2] : Y1
          len := Sqrt((X2 - fx) ** 2 + (Y2 - fy) ** 2)
          If (len > d * 2)
             X2 -= (X2 - fx) / len * d, Y2 -= (Y2 - fy) / len * d
       }
       If ((this.ArrowStart ?? "") = "Open Arrow" AND this.Shape != Shapes.SHAPE_ODARROW) {
-         fx := bend ? bend[2][1] : X2, fy := bend ? bend[2][2] : Y2
+         fx := bend ? segs[1][2][1] : X2, fy := bend ? segs[1][2][2] : Y2
          len := Sqrt((X1 - fx) ** 2 + (Y1 - fy) ** 2)
          If (len > d * 2)
             X1 -= (X1 - fx) / len * d, Y1 -= (Y1 - fy) / len * d
@@ -614,12 +688,12 @@ Class LineShape extends commonShape {
    }
 
    /**
-    * Draw an open cardinal curve (tension LineShape.CurveTension) through the points.
+    * Draw a bent line's curve (_BendSegs) through start, Bend handle and end.
     * Pen caps (arrowheads) follow the curve's direction at its ends.
     */
    _DrawCurve(G, pen, pts) {
       P := GDIp.Path(G)
-      P.AddPathCurve2(pts, LineShape.CurveTension)
+      this._AddBendPath(P, pts)
       P.DrawPath(pen)
    }
 
@@ -703,7 +777,13 @@ Class LineShape extends commonShape {
          ; (AHK names are case-insensitive: don't call these M and m)
          bp     := this.BendPoint(C.X1, C.Y1, C.X2, C.Y2)
          margin := this.shapeThickness * 2 + Shapes.shapePad
-         this._EnsurePadFor(bp.X, bp.Y, margin + Abs(this.BendD) * 0.15)   ; a cardinal curve can bulge slightly past it
+         this._EnsurePadFor(bp.X, bp.Y, margin)
+         ; The curve can bulge past the handle (an off-centre one): make room for all of it
+         If (bend := this._BendPoints(C.X1, C.Y1, C.X2, C.Y2)) {
+            box := this._BendBox(bend)
+            this._EnsurePadFor(box.L, box.T, margin)
+            this._EnsurePadFor(box.R, box.B, margin)
+         }
          cap := this.shapeThickness * 6 + Shapes.shapePad
          this._EnsurePadFor(C.X1, C.Y1, cap)
          this._EnsurePadFor(C.X2, C.Y2, cap)

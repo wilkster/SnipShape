@@ -803,7 +803,7 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 
 | Shape                                   | Control point                    | Dragging it                                                                                     |
 | --------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Line, Arrow, Tapered Arrow             | Middle of the line               | Bends the line into a smooth curve through that point. Drag it back near the straight line, or double-click the line, to straighten it again. Arrowheads follow the curve. |
+| Line, Arrow, Tapered Arrow             | Middle of the line               | Bends the line into a smooth curve through that point. Drag it back near the straight line, or double-click the line, to straighten it again. Arrowheads follow the curve. **Use Bezier curve** (Shapes page of the [Settings window](#️-settings-window)) picks the curve's shape: a single even arc (on) or a fuller curve (off, the default). |
 | Bracket                                 | Tip of the center triangle       | Along the bracket moves the triangle; away from or towards the bracket makes it deeper or shallower. |
 | Connector                               | Middle of the center segment     | Slides the middle segment left/right (or up/down), between the two ends.                        |
 | Text shapes                             | Callout tip                      | See [💬 Callouts](#-callouts).                                                                       |
