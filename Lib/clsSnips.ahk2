@@ -1235,16 +1235,28 @@ Class Snips {
    Static OCRSnipToClipboard(hWndOrArea, how := 13) {
       ; The OCR engine is made for this run and freed after it (OCR.Release): nothing is
       ; held between runs. The results are freed when _OCRToClipboard returns.
+      ; A table from a screen area needs the picture too (ruling lines, OCRTableGrid): it is
+      ; captured for this run only and freed with the engine.
+      screenBmp := (how = 14 AND IsObject(hWndOrArea)) ? BitMap.HBitmapFromScreen(hWndOrArea) : 0
       Try
-         Return this._OCRToClipboard(hWndOrArea, how)
-      Finally
+         Return this._OCRToClipboard(hWndOrArea, how, screenBmp)
+      Finally {
          OCR.Release()
+         If (screenBmp)
+            GDI.DeleteObject(screenBmp)
+      }
    }
-   Static _OCRToClipboard(hWndOrArea, how) {
-      If (IsObject(hWndOrArea)) {
+   Static _OCRToClipboard(hWndOrArea, how, screenBmp := 0) {
+      ; picture: what the words were read from, in the words' coordinates (for case 14)
+      If (screenBmp) {
+         picture := screenBmp, pictureAlpha := false   ; a screen capture's alpha is unused
+         Result := OCR.FromBitmap(screenBmp)
+      } Else If (IsObject(hWndOrArea)) {
+         picture := 0, pictureAlpha := false
          Result := OCR.FromRect(hWndOrArea.X, hWndOrArea.Y, hWndOrArea.W, hWndOrArea.H)
       } else If this.IsValid(hWndOrArea) {
          hBitmap := this.GetGuiObj(hWndOrArea).BaseBitmap   ; full resolution, whatever the zoom
+         picture := hBitmap, pictureAlpha := true          ; premultiplied
          ; Dynamic scale factor? {lang:"en-us", grayscale:1}
          Result := OCR.FromBitmap(hBitmap, , { scale: 1, grayscale: 1, invertcolors: 0 })
       } Else {
@@ -1302,123 +1314,26 @@ Class Snips {
                qTrayTip("Error Clipping " Cluster.Length " Lines")
             }
             
-         Case 14:   ; Cluster for tables
-            /*
-            cluster  Array of objects with {x,y,w,h,Text,Words} properties
-            Line detection is pretty good here, Idea is to find left/center/right
-            column boundaries and try to detect words aligned on those boundaries 
-            and put them in the appropriate col. Also, if large gaps exist in the 
-            line we can assume a new column.
-
-            We don't handle missing cells, so alignment can get off in those cases
-            Also, multiple words center aligned in a table may be grouped incorrectly
-            Since they don't fall on a boundary
-            Also no way to group multiple lines into cells
-
-            Create an HTML table as well for general pasting
-
-            If there is a good way to detect the column boundaries, we could create an C sized
-            array for each row any populate it based on detected columns. Just keep track of
-            what col we are in and fill in the array. After done can then send to a function to
-            enclose each array element in a <TR><TD>..</TD>..</TR> text
-
-            Current approach is to cluster word groups and return columns of data that we
-            bucket into HTML cells. Missing items will push subsequete column entries up one
-            */
-
-            ; Find average char length and col buckets for each word
-            AvgCharWidth  := 0
-            AvgCharHeight := 0
-            For Word in Result.Words {
-               AvgCharWidth  += (Word.W / StrLen(Word.text))
-               AvgCharHeight += Word.H
-            }
-            AvgCharWidth  /= Result.words.Length
-            AvgCharHeight /= Result.words.Length
-            ; These parameters are hand tuned
-            spaceGap := Round(AvgCharWidth * 1)   ; A little bigger than a single space 0.9
-
-
-            ; Cluster by rows to get row spacing and other info
-            Rows := OCR.Cluster(Result.Words)
-            ; Make sure sorted by row
-            OCR.SortArray(Rows,,"y")
-            lastY  := 1e6, AvgRowSpacing := 0, N := 0
-            topY   := Rows[1].Y ; Top of first entry for offsets
-            RowMax := Rows.Length ; may be understated when we cluster by X & Y
-            ; Compute the average line spacing by clustering on rows only
-            For RowEntry in Rows {
-               If (RowEntry.Y > lastY) {
-                  AvgRowSpacing += RowEntry.Y - lastY
-                  N++
+         Case 14:   ; Table: an HTML table plus tab separated text (see OCRTableGrid)
+            grid := this.OCRTableGrid(Result.Words, picture, pictureAlpha)
+            html := "<table border=1>", tsv := ""
+            For r, cells in grid.Cells {
+               html .= "<tr>"
+               For c, cellText in cells {
+                  ; A cell's wrapped lines: a line break in HTML, a space in the text
+                  If (n := grid.Span[r][c])   ; 0 = covered by a cell to its left
+                     html .= (n > 1 ? "<td colspan=" n ">" : "<td>")
+                           . StrReplace(HtmlEscape(cellText), "`n", "<br>") "</td>"
+                  tsv .= (c > 1 ? "`t" : "") StrReplace(cellText, "`n", " ")
                }
-               lastY := RowEntry.Y
+               html .= "</tr>"
+               tsv  .= "`r`n"
             }
-            If (N == 0) {
-               qTrayTip("Could not find any table text",4)
-               Return
-            }
-            AvgRowSpacing /= N
-
-
-
-            ; Now cluster by columns then rows within the column
-            ; Loop over each col and put into appropriate cell
-            Cluster := OCR.Cluster(Result.words, spaceGap) ; Sorted by Y coordinate by not sub by X
-            Cols   := Array()
-            rowNum := 0
-            ColMax := 0
-            lastRn := 1e6
-            For ColEntry in Cluster {
-               ; The X/Y location from the cluster is correct. I just need to bucket them better.
-               thisRn := Round((ColEntry.Y - topY) / AvgRowSpacing)
-               if (thisRn < lastRn) {
-                  ; new Col, restart row numbers
-                  ColMax++
-                  RowMax := Max(RowMax, rowNum)
-                  rowNum := 0
-                  if (IsSet(ColArray))
-                     Cols.Push(ColArray)
-                  ColArray := Array()
-               } Else {
-                  rowNum++
-               }
-               ; Fill in any prior missing/blank col entries
-               While (thisRn > ColArray.Length) {
-                  ColArray.push("")
-                  rowNum++
-               }
-               ColArray.push(ColEntry.Text)
-               lastRn := thisRn
-            }
-            ; Push last column
-            if (IsSet(ColArray))
-               Cols.Push(ColArray)
-
-            ; Populate the HTML table row first (vs col first how we OCRd the data)
-            html := "<!DOCTYPE html><html><head></head><body><Table border=1>"
-            Entries := 0
-            Loop RowMax {
-               html .= "<TR>"
-               R := A_Index
-               Loop ColMax {
-                  C := A_Index
-                  Try {
-                     val := Cols[C][R]
-                  } Catch as E {
-                     ; val := "↑ Missing ↑"
-                     val := ""
-                  } Finally {
-                     html .= "<TD>" val "</TD>"
-                     Entries++
-                  }
-               }
-               html .= "</TR>"
-            }
-            html .= "</Table></body></html>"
-
-            Clipboard.HTMLToClipboard(html)
-            qTrayTip("Clipped " Entries " Cells for " RowMax " rows and " ColMax " columns", 4)
+            html .= "</table>"
+            If Clipboard.SetHTMLAndText(html, tsv)
+               qTrayTip("Clipped " grid.Cells.Length " rows and " grid.Cols " columns", 4)
+            Else
+               qTrayTip("Error Clipping the table")
          Case 15:   ; Cluster improves line detection
             ; Front pad the string best we can
             AvgCharWidth := 0
@@ -1446,14 +1361,292 @@ Class Snips {
       Result := ""
       Return
       
-      TD(WC) => WC ? "</TD><TD>" : ""
-      APP(&html, text) =>  html .= "</TD><TD>" . text
+      HtmlEscape(s) => StrReplace(StrReplace(StrReplace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
       padStr(num) {
          p := ""
          loop num
             p .= " "
          return p
       }
+   }
+   /**
+    * Arrange OCR words into a table grid (OCR to table, case 14 of _OCRToClipboard):
+    *  1. Rows: words whose middles line up on Y (OCR.Cluster), top to bottom.
+    *  2. Cells: a row's words split where the gap is wider than a word space
+    *     (_OCRGapThreshold, in units of the row's word height).
+    *  3. Columns: the most common cell count (of rows with 2 or more cells) is the column
+    *     count; those rows set each column's left and right (the median of their cells),
+    *     so title and note lines don't.
+    *  4. Each cell goes in the column it overlaps most (the nearest if none); a cell that
+    *     covers most of several columns spans them. A missing cell stays empty.
+    *  5. Rows that continue the row above (text wrapped in a cell) join it, the lines kept
+    *     apart by "`n". With the picture: a table is "ruled" when most rows that start a
+    *     row have a line (or a change of background) above them, and then a row with none
+    *     above it joins the row above. Otherwise a row joins when it is closer to the row
+    *     above than rows usually are, has fewer cells, and each of them is under a filled one.
+    * The picture is also checked between words too close to split: a line there splits them.
+    * Lines are found only where they can be (between rows, between words), so this stays
+    * fast in plain AHK.
+    * @param {Array} words - OCR words (x, y, w, h, Text)
+    * @param {Ptr} [hBitmap=0] - 32 bpp DIB section the words were read from, in the words'
+    *   coordinates; 0 for none (no line checks)
+    * @param {Integer} [useAlpha=true] - the picture's alpha is real (premultiplied): see
+    *   through pixels count as white. False for a screen capture, whose alpha is unused.
+    * @returns {Object} {Cells, Span, Cols, Ruled}: Cells[r][c] is the text; Span[r][c] the
+    *   cell's colspan (1 usually, more for a cell spread over columns, 0 for one it covers);
+    *   Ruled whether lines between rows were found and used
+    */
+   Static OCRTableGrid(words, hBitmap := 0, useAlpha := true) {
+      grid := {Cells: [], Span: [], Cols: 0, Ruled: false}
+      If NOT words.Length
+         Return grid
+      pix := hBitmap ? this._OCRPixels(hBitmap, useAlpha) : 0
+      ; 1. Rows, each with its words left to right
+      rows := OCR.Cluster(words)
+      OCR.SortArray(rows, , "y")
+      ; 2. Gaps between neighbor words in units of the row's median word height
+      gaps := [], rowH := []
+      For row in rows {
+         hs := []
+         For word in row.Words
+            hs.Push(word.h)
+         OCR.SortArray(hs)
+         rowH.Push(h := Max(hs[(hs.Length + 1) // 2], 1))
+         prev := ""
+         For word in row.Words {
+            If (prev)
+               gaps.Push((word.x - prev.x - prev.w) / h)
+            prev := word
+         }
+      }
+      T := this._OCRGapThreshold(gaps)
+      segRows := []   ; each row's cells: {x, r (right), Text}
+      For r, row in rows {
+         segs := [], seg := ""
+         For word in row.Words {
+            ; A vertical line between two close words (tight ruled columns) splits them
+            If (seg AND (word.x - seg.r) / rowH[r] <= T
+                AND NOT (pix AND this._OCRHasLine(pix, seg.r, row.y, word.x, row.y + row.h, false)))
+               seg.Text .= " " word.Text, seg.r := Max(seg.r, word.x + word.w)
+            Else
+               segs.Push(seg := {x: word.x, r: word.x + word.w, Text: word.Text})
+         }
+         segRows.Push(segs)
+      }
+      ; 3. Column count: the most common cell count of 2 or more seen in 2 or more rows
+      ;    (Map enumerates in key order, so a tie goes to the larger count), else the most
+      ;    common count of all
+      counts := Map()
+      For segs in segRows
+         counts[segs.Length] := counts.Get(segs.Length, 0) + 1
+      nCols := 0, best := 0
+      For n, freq in counts
+         If (n >= 2 AND freq >= 2 AND freq >= best)
+            nCols := n, best := freq
+      If NOT nCols
+         For n, freq in counts
+            If (freq >= best)
+               nCols := n, best := freq
+      ; Each column's left and right: the median of the k-th cells of the rows with
+      ; nCols cells, so one odd row doesn't widen a column
+      bands := []
+      Loop nCols {
+         k := A_Index, lefts := [], rights := []
+         For segs in segRows
+            If (segs.Length = nCols)
+               lefts.Push(segs[k].x), rights.Push(segs[k].r)
+         OCR.SortArray(lefts), OCR.SortArray(rights)
+         mid := (lefts.Length + 1) // 2
+         bands.Push({x: lefts[mid], r: Max(rights[mid], lefts[mid] + 1)})
+      }
+      ; 4. Fill the grid
+      cellRows := [], spanRows := []
+      For segs in segRows {
+         cells := [], span := []
+         Loop nCols
+            cells.Push(""), span.Push(1)
+         For seg in segs {
+            c := 0, most := -1e9, first := 0, last := 0
+            For k, band in bands {
+               ov := Min(seg.r, band.r) - Max(seg.x, band.x)   ; negative: the distance apart
+               If (ov > most)
+                  c := k, most := ov
+               If (ov >= 0.6 * (band.r - band.x)) {   ; covers most of this column
+                  If NOT first
+                     first := k
+                  last := k
+               }
+            }
+            If (last > first)
+               c := first
+            cells[c] := (cells[c] = "") ? seg.Text : cells[c] " " seg.Text
+            If (last > first AND span[c] = 1) {
+               span[c] := last - first + 1
+               Loop last - first
+                  span[c + A_Index] := 0
+            }
+         }
+         cellRows.Push(cells), spanRows.Push(span)
+      }
+      ; 5. Join rows that continue the row above. Gaps between rows: top of one less the
+      ;    bottom of the one above (gapY[r] is the gap above row r)
+      gapY := [0], lineAbove := [false], nStarts := 0, nLined := 0
+      startGaps := [], allGaps := []   ; gaps above rows that start a row, and above every row
+      x0 := 1e9, x1 := -1e9   ; the table's left and right
+      For word in words
+         x0 := Min(x0, word.x), x1 := Max(x1, word.x + word.w)
+      Loop rows.Length - 1 {
+         r := A_Index + 1
+         gapY.Push(gap := rows[r].y - rows[r - 1].y - rows[r - 1].h), allGaps.Push(gap)
+         lineAbove.Push(pix ? this._OCRHasLine(pix, x0, rows[r - 1].y + rows[r - 1].h, x1, rows[r].y, true) : false)
+         If (segRows[r].Length >= nCols)   ; a row that starts a row (not a continuation)
+            nStarts++, nLined += lineAbove[r], startGaps.Push(gap)
+      }
+      grid.Ruled := (nLined >= 2 AND nLined >= 0.6 * nStarts)
+      ; How far apart rows usually are: from the rows that start a row, as wrapped lines
+      ; (closer) may be most of the gaps
+      usualGaps := startGaps.Length ? startGaps : allGaps
+      OCR.SortArray(usualGaps)
+      medGap := usualGaps.Length ? usualGaps[(usualGaps.Length + 1) // 2] : 0
+      above := 0   ; the grid row the next text row may join
+      For r, cells in cellRows {
+         join := false
+         If (r > 1) {
+            If (grid.Ruled)
+               join := NOT lineAbove[r]
+            Else If (NOT lineAbove[r] AND medGap > 0 AND gapY[r] < 0.7 * medGap) {
+               nFilled := 0, under := true
+               For c, cellText in cells
+                  If (cellText != "")
+                     nFilled++, under := under AND grid.Cells[above][c] != ""
+               join := under AND nFilled < nCols
+            }
+         }
+         If (join) {
+            aboveCells := grid.Cells[above]
+            For c, cellText in cells
+               If (cellText != "")
+                  aboveCells[c] := (aboveCells[c] = "") ? cellText : aboveCells[c] "`n" cellText
+         } Else
+            grid.Cells.Push(cells), grid.Span.Push(spanRows[r]), above := grid.Cells.Length
+      }
+      ; A span is dropped if a cell it covers also got text, or it starts in a covered cell
+      For r, cells in grid.Cells {
+         span := grid.Span[r]
+         For c, n in span {
+            If (n > 1) {
+               Loop n - 1
+                  If (cells[c + A_Index] != "") {
+                     Loop n
+                        span[c + A_Index - 1] := 1
+                     Break
+                  }
+            } Else If (n = 0 AND cells[c] != "") {
+               owner := c
+               While (span[owner] = 0)
+                  owner--
+               Loop span[owner]
+                  span[owner + A_Index - 1] := 1
+            }
+         }
+      }
+      grid.Cols := nCols
+      Return grid
+   }
+   /**
+    * Pixel access to a 32 bpp DIB section for _OCRHasLine
+    * @param {Ptr} hBitmap
+    * @param {Integer} useAlpha - see OCRTableGrid
+    * @returns {Object|Integer} {ptr, stride, w, h, topDown, useAlpha}, 0 if not a 32 bpp DIB
+    */
+   Static _OCRPixels(hBitmap, useAlpha) {
+      info := BitMap.GetDIBSectionInfo(hBitmap)
+      If (NOT info.ptr OR info.stride < info.w * 4)
+         Return 0
+      Return {ptr: info.ptr, stride: info.stride, w: info.w, h: info.h, topDown: info.dh < 0, useAlpha: useAlpha}
+   }
+   /**
+    * Whether a box of the picture holds a line running its length: a pixel row (horizontal)
+    * or column of the box that mostly differs from the box's usual color. A change of
+    * background (shaded rows) counts too, as it also separates rows. Up to 60 samples along
+    * each pixel row or column, every one across.
+    * @param {Object} pix - from _OCRPixels
+    * @param {Number} left, top, right, bottom - the box (right and bottom outside it)
+    * @param {Integer} horizontal - true: look for a horizontal line, false: vertical
+    * @returns {Integer}
+    */
+   Static _OCRHasLine(pix, left, top, right, bottom, horizontal) {
+      Static diff := 20     ; luminance difference from the usual color (light grid lines too)
+           , most := 0.8    ; part of a pixel row or column that must differ
+      left := Max(Round(left), 0), top := Max(Round(top), 0)
+      right := Min(Round(right), pix.w), bottom := Min(Round(bottom), pix.h)
+      If (right <= left OR bottom <= top)
+         Return false
+      along  := horizontal ? right - left : bottom - top
+      across := horizontal ? bottom - top : right - left
+      step := Max(1, along // 60)
+      ; Luminance (0-255) of every sample, by pixel row or column; the usual color is the median
+      lums := [], hist := [], nAll := 0
+      Loop 256
+         hist.Push(0)
+      Loop across {
+         b := A_Index - 1, line := [], i := 0
+         While (i < along) {
+            x := horizontal ? left + i : left + b
+            y := horizontal ? top + b : top + i
+            px := NumGet(pix.ptr, (pix.topDown ? y : pix.h - 1 - y) * pix.stride + x * 4, "UInt")
+            lum := (((px >> 16) & 0xFF) * 299 + ((px >> 8) & 0xFF) * 587 + (px & 0xFF) * 114) // 1000
+            If (pix.useAlpha)   ; premultiplied: over white
+               lum := Min(lum + 255 - (px >> 24), 255)
+            line.Push(lum), hist[lum + 1]++, nAll++
+            i += step
+         }
+         lums.Push(line)
+      }
+      usual := 0, count := 0
+      For n in hist
+         If ((count += n) * 2 >= nAll) {
+            usual := A_Index - 1
+            Break
+         }
+      For line in lums {
+         n := 0
+         For lum in line
+            If (Abs(lum - usual) > diff)
+               n++
+         If (n >= most * line.Length)
+            Return true
+      }
+      Return false
+   }
+   /**
+    * The gap (in word heights) above which neighbor words are in different table cells:
+    * Otsu's split of the gaps into word spaces and column gaps, done on their logs so one
+    * very wide gap doesn't set it. Kept within lo..hi so a table with only one kind of gap
+    * (every cell one word, or no columns at all) is still split sensibly.
+    * @param {Array} gaps - gaps between neighbor words / word height (sorted here)
+    * @returns {Float}
+    */
+   Static _OCRGapThreshold(gaps) {
+      Static lo := 0.45, hi := 1.2
+      If (gaps.Length < 2)
+         Return (lo + hi) / 2
+      logs := []
+      For g in gaps
+         logs.Push(Ln(Max(g, 0.05)))   ; overlapping words give a gap of 0 or less
+      OCR.SortArray(logs)
+      n := logs.Length, total := 0
+      For v in logs
+         total += v
+      sum0 := 0, best := -1, T := (lo + hi) / 2
+      Loop n - 1 {
+         sum0 += logs[A_Index]
+         n0 := A_Index, n1 := n - n0
+         between := n0 * n1 * ((total - sum0) / n1 - sum0 / n0) ** 2
+         If (between > best)
+            best := between, T := Exp((logs[A_Index] + logs[A_Index + 1]) / 2)
+      }
+      Return Min(Max(T, lo), hi)
    }
    /**
     * Generate a timestamped snip title string using a scissors emoji prefix

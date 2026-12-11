@@ -951,7 +951,14 @@ leaves the turned text toward it.
 - OCR - Uses Descolada's OCR engine to read text from a snip
   - Read lines of text, with line breaks as shown
   - Read words of text, with line breaks only at paragraph breaks (good for pasting)
-  - Read table text attempting to create an HTML table that represents each cell (with limitations)
+  - Read table text into a table: rows are found from the text lines, cells from gaps wider than a
+    word space, and columns from the rows that have the most cells. A missing cell is left empty, and
+    a heading that stretches across several columns spans them. The clipboard gets both an HTML table
+    (Word, Excel, OneNote) and tab-separated text (Notepad, spreadsheets).
+  - Text that wraps inside a cell stays in that cell (a line break in the HTML, a space in the text).
+    When the table has grid lines (even light grey ones) or shaded rows, those decide where rows start
+    and also separate columns that sit close together. Without them, a line joins the row above when
+    it is closer than rows usually are and only fills cells under ones already filled.
   - Press O (or button-bar icon) to select a region of a snip to put the OCR on the clipboard
 
 ### Selecting a group of shapes

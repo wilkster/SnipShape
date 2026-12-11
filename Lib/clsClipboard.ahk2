@@ -56,6 +56,7 @@ Class Clipboard {
       Clipboard.png := this.RegisterClipboardFormat("PNG")
       ; Copied shapes (FileObject.ShapesToText JSON, UTF-8): pasted back as shapes
       Clipboard.shapes := this.RegisterClipboardFormat("SnipShape.Shapes")
+      Clipboard.htmlFormat := this.RegisterClipboardFormat("HTML Format")   ; CF_HTML
    }
    /**
     * Checks whether the clipboard holds shapes copied in SnipShape
@@ -81,19 +82,20 @@ Class Clipboard {
       Return txt
    }
    /**
-    * Put text in a moveable global block as null-terminated UTF-8 (for SetClipboardData)
+    * Put text in a moveable global block as null-terminated text (for SetClipboardData)
     * @param {String} str
+    * @param {String} [encoding="UTF-8"] "UTF-16" for CF_UNICODETEXT
     * @returns {Ptr} HGLOBAL (the clipboard owns it once set), 0 on failure
     */
-   Static _TextToGlobal(str) {
-      bytes := StrPut(str, "UTF-8")   ; includes the null
+   Static _TextToGlobal(str, encoding := "UTF-8") {
+      bytes := StrPut(str, encoding)   ; includes the null
       If NOT (hGlobal := this.GlobalAlloc(GMEM_MOVEABLE := 2, bytes))
          Return 0
       If NOT (p := this.GlobalLock(hGlobal)) {
          this.GlobalFree(hGlobal)
          Return 0
       }
-      StrPut(str, p, bytes, "UTF-8")
+      StrPut(str, p, bytes, encoding)
       this.GlobalUnlock(hGlobal)
       Return hGlobal
    }
@@ -767,6 +769,42 @@ Class Clipboard {
       htmlFile.write(html)
       htmlFile.body.createTextRange().execCommand("Copy")
       htmlFile := unset
+   }
+   /**
+    * Put an HTML fragment (CF_HTML, "HTML Format") and a plain text version on the clipboard
+    * together. Written directly, so mshtml is not loaded (see HTMLToClipboard): apps that
+    * paste HTML (Word, Excel, OneNote, browsers) get the markup, the rest get the text.
+    * @param {String} fragment - HTML for the body, e.g. "<table>...</table>"
+    * @param {String} text - plain text version (CF_UNICODETEXT)
+    * @returns {Integer} true if the HTML was set
+    */
+   Static SetHTMLAndText(fragment, text) {
+      ; CF_HTML is UTF-8 with a header of byte offsets into itself; the fixed width
+      ; numbers keep the header's length the same whatever the offsets are
+      Static header := "Version:0.9`r`nStartHTML:{1:010d}`r`nEndHTML:{2:010d}`r`n"
+                     . "StartFragment:{3:010d}`r`nEndFragment:{4:010d}`r`n"
+      pre  := "<html><body>`r`n<!--StartFragment-->"
+      post := "<!--EndFragment-->`r`n</body></html>"
+      startHtml := StrPut(Format(header, 0, 0, 0, 0), "UTF-8") - 1   ; less the null
+      startFrag := startHtml + StrPut(pre, "UTF-8") - 1
+      endFrag   := startFrag + StrPut(fragment, "UTF-8") - 1
+      endHtml   := endFrag + StrPut(post, "UTF-8") - 1
+      cfHtml    := Format(header, startHtml, endHtml, startFrag, endFrag) pre fragment post
+      ; Need an owner window, a NULL owner makes SetClipboardData fail after EmptyClipboard
+      If NOT this.OpenClipboard(A_ScriptHwnd)
+         Return false
+      ok := false
+      If this.EmptyClipboard() {
+         ; On success the clipboard owns the block, free it only on failure
+         If (hHtml := this._TextToGlobal(cfHtml))
+            If NOT (ok := this.SetClipboardData(this.htmlFormat, hHtml))
+               this.GlobalFree(hHtml)
+         If (hText := this._TextToGlobal(text, "UTF-16"))
+            If NOT this.SetClipboardData(CF_UNICODETEXT := 13, hText)
+               this.GlobalFree(hText)
+      }
+      this.CloseClipboard()
+      Return ok ? true : false
    }
 
    /**
