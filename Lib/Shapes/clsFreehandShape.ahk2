@@ -18,6 +18,11 @@
  * @property {Buffer} Points - Array of free hand X/Y points in a buffer
  */
 Class FreeHandShape extends commonShape {
+   ; Smoothing levels whose finished open strokes are refined (clsPoints.RefinePoints:
+   ; respaced by the level's minGap, drawn as a B-spline). Applies to pens, highlighters
+   ; and arc arrows alike. Levels: "Extreme", "Very High", "High", "Medium", "Low",
+   ; "Minimal", "None". Experimental, not a setting yet (was "Extreme" only).
+   Static RefineLevels := ["Extreme", "Very High", "High"]
 
    /**
     * Initializes the FreeHandShape instance with default values and settings
@@ -124,8 +129,11 @@ Class FreeHandShape extends commonShape {
       this.MyPoints.pOutline     := this.pOutline
       this.MyPoints.OkToClose    := this.OkToClose
       this.MyPoints.shapeOpacity := this.shapeOpacity
-      ; Extreme smoothing also refines the finished points: respaced, drawn as a B-spline
-      this.MyPoints.refine       := ((this.smoothFactor ?? "") = "Extreme")
+      ; Smoothing levels in RefineLevels also refine the finished points: respaced, drawn as a B-spline
+      lvl := this.smoothFactor ?? "", refine := false
+      For r in FreeHandShape.RefineLevels
+         refine := refine OR (r = lvl)
+      this.MyPoints.refine       := refine
       this.lastColor             := this.Color
       this.lastFactor            := this.Factor
    }
