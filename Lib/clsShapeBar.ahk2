@@ -381,6 +381,10 @@ Class ShapeBar extends DrawnBar {
             , On: (*) => Shapes.PenSnapShape, Action: this._SnapToggle.Bind(this) })
       }
       this.Items := [{ Kind: "Icon", Def: 0, X: pad, Y: pad, W: icoW, H: rowH }]
+      ; Selected shape(s) of one type with a drawing tool: clicking the icon draws another
+      If (this._IconMode(content))
+         this.Items[1].Tip := "Draw " Trim(StrSplit(Shapes.ShapeName[content.Shape], " - ")[1])
+            . " (drag: move the bar)"
       left := pad + icoW + gap
       X := left, Y := pad, right := left
       ; The buttons stay together: width of the block they need from the first one on
@@ -526,7 +530,7 @@ Class ShapeBar extends DrawnBar {
    }
    Static _ClickItem(item, x, y) {
       Switch item ? item.Kind : "Icon" {
-         Case "Icon":   this._DragBar()
+         Case "Icon":   this._IconPress(item)
          Case "Slider": this._DragSlider(item, x, y)
          ; leave the button message first, as the button bar does
          Case "List":   SetTimer(this.ShowValues.Bind(this, item), -10)
@@ -535,6 +539,38 @@ Class ShapeBar extends DrawnBar {
          Case "Check":  SetTimer(this._ToggleCheck.Bind(this, item), -10)
          Case "Button": SetTimer(item.Action, -10)
       }
+   }
+   /**
+    * Press on the shape icon or the background: drag the bar. A click on the icon that
+    * doesn't move it, while the bar shows selected shapes of one type that has a drawing
+    * tool, starts that draw mode again.
+    * @param {Object|Integer} item - the Icon cell, 0 for the background
+    */
+   Static _IconPress(item) {
+      MouseGetScreenPos(&sX, &sY)
+      this._DragBar()
+      MouseGetScreenPos(&mX, &mY)
+      If (item AND Abs(mX - sX) <= 3 AND Abs(mY - sY) <= 3 AND (mode := this._IconMode()))
+         SetTimer(this._DrawAgain.Bind(this, mode, this.snipHwnd), -10)
+   }
+   /**
+    * Draw mode the shape icon starts: selected shapes (one, or a group of one type) whose
+    * type has a drawing tool
+    * @param {Object} [content] - from _Content; default: what the bar shows now
+    * @returns {Integer} shape type number, 0 = none
+    */
+   Static _IconMode(content?) {
+      group := IsSet(content) ? content.Group : this.Group
+      shape := IsSet(content) ? content.Shape : this.Shape
+      Return (group AND Shapes.CanDraw(shape)) ? shape : 0
+   }
+   ; Leave the selection and draw that type again (the snip may have closed meanwhile)
+   Static _DrawAgain(mode, hwnd) {
+      If NOT (hwnd AND Snips.IsValid(hwnd))
+         Return
+      If (ShapeGroup.Active AND ShapeGroup.SnipObj AND ShapeGroup.SnipObj.hWnd = hwnd)
+         ShapeGroup.Clear()
+      Snips.SetDrawMode(mode, hwnd)
    }
    ; Right click: list of values, also for sliders
    Static RightClick() {
@@ -1271,7 +1307,8 @@ Class ShapeBar extends DrawnBar {
       For idx, item in this.Items {
          ins := this._Px(5)
          isOn := (item.Kind = "Button" AND (on := item.On ?? 0) AND on())
-         If (isOn OR (idx = this._hover AND item.Kind != "Icon"))
+         ; The icon highlights only when a click on it draws (it has a tip then)
+         If (isOn OR (idx = this._hover AND (item.Kind != "Icon" OR item.HasOwnProp("Tip"))))
             GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, this._Px(4))
          If (isOn)   ; a toggle that is on: pressed look, the hover fill and an accent outline
             GDIp.DrawRoundedRectangle(G, pOn, item.X, item.Y, item.W - 1, item.H - 1, this._Px(4))

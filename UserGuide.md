@@ -412,6 +412,8 @@ the bar has the copy and delete buttons, you are changing selected shapes.
   *Mixed* means the shapes have different values. Shapes with nothing in common show only copy, delete and, if any of
   them has one, the color.
 - If a group is selected while a drawing tool is on, the bar changes the group.
+- With a shape selected (or a group of one kind of shape), click the shape icon at the left of the bar to pick that
+  drawing tool again and draw another. Dragging the icon still moves the bar.
 - Defaults are remembered when SnipShape is closed.
 
 Some defaults are shared by several kinds of shape:
