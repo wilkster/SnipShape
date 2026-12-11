@@ -1374,16 +1374,19 @@ Class Snips {
     *  1. Rows: words whose middles line up on Y (OCR.Cluster), top to bottom.
     *  2. Cells: a row's words split where the gap is wider than a word space
     *     (_OCRGapThreshold, in units of the row's word height).
-    *  3. Columns: the most common cell count (of rows with 2 or more cells) is the column
-    *     count; those rows set each column's left and right (the median of their cells),
-    *     so title and note lines don't.
-    *  4. Each cell goes in the column it overlaps most (the nearest if none); a cell that
-    *     covers most of several columns spans them. A missing cell stays empty.
-    *  5. Rows that continue the row above (text wrapped in a cell) join it, the lines kept
-    *     apart by "`n". With the picture: a table is "ruled" when most rows that start a
-    *     row have a line (or a change of background) above them, and then a row with none
-    *     above it joins the row above. Otherwise a row joins when it is closer to the row
-    *     above than rows usually are, has fewer cells, and each of them is under a filled one.
+    *  3. Columns: the x ranges covered by the cells of rows with 2 or more cells, split at
+    *     the gaps (almost) none of them crosses. Title and note lines (one cell) don't count,
+    *     and empty cells don't matter.
+    *  4. Grid lines (with the picture): the table is "ruled" when there are lines (or changes
+    *     of background) between rows and grid lines between most columns (or lines above
+    *     most rows that fill every column).
+    *  5. Each cell goes in the column it overlaps most (the nearest if none); a cell that
+    *     covers most of several columns spans them, as does one in a ruled table with no grid
+    *     line between those columns in its row. A missing cell stays empty.
+    *  6. Rows that continue the row above (text wrapped in a cell) join it, the lines kept
+    *     apart by "`n". Ruled: a row with no line above it joins the row above. Otherwise a
+    *     row joins when it is closer to the row above than rows usually are, has fewer cells,
+    *     and each of them is under a filled one.
     * The picture is also checked between words too close to split: a line there splits them.
     * Lines are found only where they can be (between rows, between words), so this stays
     * fast in plain AHK.
@@ -1424,47 +1427,108 @@ Class Snips {
       For r, row in rows {
          segs := [], seg := ""
          For word in row.Words {
-            ; A vertical line between two close words (tight ruled columns) splits them
+            ; A vertical line between two close words (tight ruled columns) splits them. It
+            ; must reach above and below the words: the stem of a letter OCR missed doesn't.
+            pad := row.h * 0.4
             If (seg AND (word.x - seg.r) / rowH[r] <= T
-                AND NOT (pix AND this._OCRHasLine(pix, seg.r, row.y, word.x, row.y + row.h, false)))
+                AND NOT (pix AND this._OCRHasLine(pix, seg.r, row.y - pad, word.x, row.y + row.h + pad, false)))
                seg.Text .= " " word.Text, seg.r := Max(seg.r, word.x + word.w)
             Else
                segs.Push(seg := {x: word.x, r: word.x + word.w, Text: word.Text})
          }
          segRows.Push(segs)
       }
-      ; 3. Column count: the most common cell count of 2 or more seen in 2 or more rows
-      ;    (Map enumerates in key order, so a tie goes to the larger count), else the most
-      ;    common count of all
-      counts := Map()
+      x0 := 1e9, x1 := -1e9   ; the table's left and right
+      For word in words
+         x0 := Min(x0, word.x), x1 := Max(x1, word.x + word.w)
+      ; 3. Columns: the x ranges the cells of rows with 2 or more cells cover, split where
+      ;    (almost) none of those rows has a cell: the gaps between columns. Rows with one
+      ;    cell (titles, notes, wrapped lines) don't count, and a few cells that cross a gap
+      ;    (a heading over two columns) are allowed. Works with many empty cells.
+      multi := []
       For segs in segRows
-         counts[segs.Length] := counts.Get(segs.Length, 0) + 1
-      nCols := 0, best := 0
-      For n, freq in counts
-         If (n >= 2 AND freq >= 2 AND freq >= best)
-            nCols := n, best := freq
-      If NOT nCols
-         For n, freq in counts
-            If (freq >= best)
-               nCols := n, best := freq
-      ; Each column's left and right: the median of the k-th cells of the rows with
-      ; nCols cells, so one odd row doesn't widen a column
+         If (segs.Length >= 2)
+            multi.Push(segs)
       bands := []
-      Loop nCols {
-         k := A_Index, lefts := [], rights := []
-         For segs in segRows
-            If (segs.Length = nCols)
-               lefts.Push(segs[k].x), rights.Push(segs[k].r)
-         OCR.SortArray(lefts), OCR.SortArray(rights)
-         mid := (lefts.Length + 1) // 2
-         bands.Push({x: lefts[mid], r: Max(rights[mid], lefts[mid] + 1)})
+      If (multi.Length) {
+         left := Round(x0), cover := []   ; cover[i]: rows with a cell over x = left + i - 1
+         Loop Round(x1) - left + 1
+            cover.Push(0)
+         For segs in multi
+            For seg in segs
+               Loop Round(seg.r) - Round(seg.x)
+                  cover[Round(seg.x) - left + A_Index]++
+         allowed := (multi.Length >= 4) ? Max(1, multi.Length * 0.1) : 0
+         ; Runs of x that any of these rows covers: in a run, the parts more than `allowed`
+         ; rows cover are the columns (the few cells crossing between them are headings).
+         ; A run no part of which is covered more than that is a column itself (one OCR
+         ; read only the header of, say).
+         inCore := false, runStart := 0, runBands := 0
+         For i, n in cover {
+            If (n > 0 AND NOT runStart)
+               runStart := i, runBands := bands.Length
+            If (n > allowed) {
+               If (inCore)
+                  bands[bands.Length].r := left + i
+               Else
+                  bands.Push({x: left + i - 1, r: left + i}), inCore := true
+            } Else
+               inCore := false
+            If (runStart AND (n = 0 OR i = cover.Length)) {   ; the run ends
+               If (bands.Length = runBands)
+                  bands.Push({x: left + runStart - 1, r: left + (n = 0 ? i - 1 : i)})
+               runStart := 0
+            }
+         }
       }
-      ; 4. Fill the grid
+      If NOT bands.Length
+         bands.Push({x: x0, r: x1})   ; one column
+      nCols := bands.Length
+      ; 4. Grid lines. Gaps between rows: top of one less the bottom of the one above (gapY[r]
+      ;    is the gap above row r). nLines: lines between rows; nStarts/nLined: rows that fill
+      ;    every column, and of those the ones with a line above
+      gapY := [0], lineAbove := [false], nLines := 0, nStarts := 0, nLined := 0
+      startGaps := [], allGaps := []   ; gaps above rows that start a row, and above every row
+      Loop rows.Length - 1 {
+         r := A_Index + 1
+         gapY.Push(gap := rows[r].y - rows[r - 1].y - rows[r - 1].h), allGaps.Push(gap)
+         lineAbove.Push(pix ? this._OCRHasLine(pix, x0, rows[r - 1].y + rows[r - 1].h, x1, rows[r].y, true) : false)
+         nLines += lineAbove[r]
+         If (segRows[r].Length >= nCols)   ; a row that starts a row (not a continuation)
+            nStarts++, nLined += lineAbove[r], startGaps.Push(gap)
+      }
+      ; Vertical grid lines between columns, down most of the table (a title above it is allowed)
+      ; vertLine[k]: the x of a grid line between columns k and k+1 (in the gap between
+      ; them), 0 if none
+      nVert := 0, vertLine := []
+      top := rows[1].y, bottom := rows[rows.Length].y + rows[rows.Length].h
+      Loop nCols - 1 {
+         k := A_Index, lineX := 0
+         has := (pix AND nLines >= 2 AND bands[k].r < bands[k + 1].x   ; not ruled without row lines
+                 AND this._OCRHasLine(pix, bands[k].r, top, bands[k + 1].x, bottom, false, 0.6, &lineX)) ? 1 : 0
+         vertLine.Push(has ? Max(lineX, 1) : 0), nVert += has
+      }
+      ; Ruled: lines between rows, and either grid lines between most columns or a line above
+      ; most of the rows that fill every column (a sparse table has few of those)
+      grid.Ruled := ((nLines >= 2 AND nVert >= 1 AND nVert * 2 >= nCols - 1)
+                  OR (nLined >= 2 AND nLined >= 0.6 * nStarts))
+      ; 5. Fill the grid
       cellRows := [], spanRows := []
-      For segs in segRows {
+      For r, segs in segRows {
          cells := [], span := []
          Loop nCols
             cells.Push(""), span.Push(1)
+         ; In a ruled table, a row with no grid line between two columns that have one
+         ; elsewhere has a cell over both (a heading over two columns): group[k] is the first
+         ; column of the cell column k is in. Only a few pixels round the line are looked at.
+         group := [], pad := rows[r].h * 0.4
+         Loop nCols {
+            k := A_Index
+            open := (k > 1 AND grid.Ruled AND vertLine[k - 1]
+                     AND NOT this._OCRHasLine(pix, vertLine[k - 1] - 2, rows[r].y - pad
+                                              , vertLine[k - 1] + 3, rows[r].y + rows[r].h + pad, false))
+            group.Push(open ? group[k - 1] : k)
+         }
          For seg in segs {
             c := 0, most := -1e9, first := 0, last := 0
             For k, band in bands {
@@ -1477,7 +1541,12 @@ Class Snips {
                   last := k
                }
             }
-            If (last > first)
+            If (group[c] != c OR (c < nCols AND group[c + 1] = c)) {   ; a cell between grid lines
+               first := group[c], last := first
+               While (last < nCols AND group[last + 1] = first)
+                  last++
+               c := first
+            } Else If (last > first)
                c := first
             cells[c] := (cells[c] = "") ? seg.Text : cells[c] " " seg.Text
             If (last > first AND span[c] = 1) {
@@ -1488,21 +1557,7 @@ Class Snips {
          }
          cellRows.Push(cells), spanRows.Push(span)
       }
-      ; 5. Join rows that continue the row above. Gaps between rows: top of one less the
-      ;    bottom of the one above (gapY[r] is the gap above row r)
-      gapY := [0], lineAbove := [false], nStarts := 0, nLined := 0
-      startGaps := [], allGaps := []   ; gaps above rows that start a row, and above every row
-      x0 := 1e9, x1 := -1e9   ; the table's left and right
-      For word in words
-         x0 := Min(x0, word.x), x1 := Max(x1, word.x + word.w)
-      Loop rows.Length - 1 {
-         r := A_Index + 1
-         gapY.Push(gap := rows[r].y - rows[r - 1].y - rows[r - 1].h), allGaps.Push(gap)
-         lineAbove.Push(pix ? this._OCRHasLine(pix, x0, rows[r - 1].y + rows[r - 1].h, x1, rows[r].y, true) : false)
-         If (segRows[r].Length >= nCols)   ; a row that starts a row (not a continuation)
-            nStarts++, nLined += lineAbove[r], startGaps.Push(gap)
-      }
-      grid.Ruled := (nLined >= 2 AND nLined >= 0.6 * nStarts)
+      ; 6. Join rows that continue the row above
       ; How far apart rows usually are: from the rows that start a row, as wrapped lines
       ; (closer) may be most of the gaps
       usualGaps := startGaps.Length ? startGaps : allGaps
@@ -1573,11 +1628,12 @@ Class Snips {
     * @param {Object} pix - from _OCRPixels
     * @param {Number} left, top, right, bottom - the box (right and bottom outside it)
     * @param {Integer} horizontal - true: look for a horizontal line, false: vertical
+    * @param {Float} [most=0.8] - part of a pixel row or column that must differ
+    * @param {VarRef} [at] - receives the line's y (horizontal) or x (vertical) when found
     * @returns {Integer}
     */
-   Static _OCRHasLine(pix, left, top, right, bottom, horizontal) {
+   Static _OCRHasLine(pix, left, top, right, bottom, horizontal, most := 0.8, &at := 0) {
       Static diff := 20     ; luminance difference from the usual color (light grid lines too)
-           , most := 0.8    ; part of a pixel row or column that must differ
       left := Max(Round(left), 0), top := Max(Round(top), 0)
       right := Min(Round(right), pix.w), bottom := Min(Round(bottom), pix.h)
       If (right <= left OR bottom <= top)
@@ -1609,13 +1665,15 @@ Class Snips {
             usual := A_Index - 1
             Break
          }
-      For line in lums {
+      For b, line in lums {
          n := 0
          For lum in line
             If (Abs(lum - usual) > diff)
                n++
-         If (n >= most * line.Length)
+         If (n >= most * line.Length) {
+            at := (horizontal ? top : left) + b - 1
             Return true
+         }
       }
       Return false
    }
