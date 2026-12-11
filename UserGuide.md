@@ -956,13 +956,16 @@ leaves the turned text toward it.
   - Read table text into a table: rows are found from the text lines, cells from gaps wider than a
     word space, and columns from the rows that have the most cells. A missing cell is left empty, and
     a heading that stretches across several columns spans them. The clipboard gets both an HTML table
-    (Word, Excel, OneNote) and tab-separated text (Notepad, spreadsheets).
+    (Word, Excel, OneNote) and tab-separated text (Notepad, spreadsheets). Numbers are right aligned
+    in the HTML table, so one OCR misread (a stray space, or "o" for "0") stands out.
   - Text that wraps inside a cell stays in that cell (a line break in the HTML, a space in the text).
     When the table has grid lines (even light grey ones) or shaded rows, those decide where rows start
     and also separate columns that sit close together. Without them, a line joins the row above when
     it is closer than rows usually are and only fills cells under ones already filled.
   - Cells that come out empty are read a second time on their own, since OCR of a whole table often
     misses short values such as a single digit or "Q2". Cells with nothing in them are skipped.
+  - A tilted table (a photo or scan) is turned straight and read again before the table is built,
+    when its rows of text slope half a degree or more. Tested up to 12 degrees.
   - Press O (or button-bar icon) to select a region of a snip to put the OCR on the clipboard. When
     the box is drawn, a menu asks for Lines, Words or Table. Shapes drawn on the snip are not read.
   - OCR of a snip reads its picture as shown, so zoom in first when the text is small or rough: a

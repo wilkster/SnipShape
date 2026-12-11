@@ -1262,6 +1262,18 @@ Range(Start, Stop, Step := 1) => (&n) => (n := Start, Start += Step, Step > 0 ? 
  */
 Constrain(l, r, a) => (a > r ? r : (a < l ? l : a))
 /**
+ * A setting of the user's locale (Control Panel, Region), e.g. LocaleInfo(0x0F) for the
+ * thousands separator ("," in the US) or LocaleInfo(0x0E) for the decimal point
+ * @param {Integer} LCType - LOCALE_* value (LOCALE_SDECIMAL 0x0E, LOCALE_STHOUSAND 0x0F, ...)
+ * @returns {String} "" if it can't be read
+ */
+LocaleInfo(LCType) {
+   buf := Buffer(170, 0)   ; LOCALE_NAME_MAX_LENGTH (85) characters
+   If NOT DllCall("GetLocaleInfoEx", "Ptr", 0, "UInt", LCType, "Ptr", buf, "Int", buf.Size // 2, "Int")
+      Return ""
+   Return StrGet(buf, "UTF-16")
+}
+/**
  * Return true if a value falls strictly between two bounds (exclusive)
  * @param l Lower bound (exclusive)
  * @param r Upper bound (exclusive)

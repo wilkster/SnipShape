@@ -47,7 +47,7 @@ mark up the snip.
 - Snip a window or a control by pointing at it, the active window, the window under the mouse, or the whole monitor.
   Windows 11 rounded corners are kept.
 - Snip the last area again, or capture after a 3, 5 or 10 second delay for menus and tooltips.
-- Capture straight to the clipboard, or OCR the selected area to text or a table (HTML and tab-separated text).
+- Capture straight to the clipboard, or OCR the selected area to text or a table (HTML and tab-separated text; tilted photos and scans are straightened first).
 - Open pictures from the clipboard, a file dialog, or Explorer's right-click menu as snips.
 
 See [Snipping Overview](UserGuide.md#-snipping-overview).

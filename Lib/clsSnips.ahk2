@@ -1315,16 +1315,18 @@ Class Snips {
             }
             
          Case 14:   ; Table: an HTML table plus tab separated text (see OCRTableGrid)
-            grid := this.OCRTableGrid(Result.Words, picture, pictureAlpha)
+            grid := this.OCRTableGridStraight(Result, picture, pictureAlpha)
             html := "<table border=1>", tsv := ""
+            thousands := LocaleInfo(0x0F), decimal := LocaleInfo(0x0E)   ; LOCALE_STHOUSAND, LOCALE_SDECIMAL
             For r, cells in grid.Cells {
                html .= "<tr valign=top>"
                For c, cellText in cells {
                   ; A cell's wrapped lines: a line break in HTML, a space in the text. Excel
                   ; makes a plain <br> a new sheet row (merging the cells beside it); the
                   ; mso style keeps the break in the cell, and other programs ignore it.
+                  ; A number is right aligned, so an OCR slip in one ("1 1.7433") stands out.
                   If (n := grid.Span[r][c])   ; 0 = covered by a cell to its left
-                     html .= (n > 1 ? "<td colspan=" n ">" : "<td>")
+                     html .= "<td" (n > 1 ? " colspan=" n : "") (IsNumberText(cellText) ? " align=right" : "") ">"
                            . StrReplace(HtmlEscape(cellText), "`n", '<br style="mso-data-placement:same-cell">') "</td>"
                   tsv .= (c > 1 ? "`t" : "") StrReplace(cellText, "`n", " ")
                }
@@ -1352,6 +1354,19 @@ Class Snips {
       Return
       
       HtmlEscape(s) => StrReplace(StrReplace(StrReplace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+      ; Whether a cell reads as a number: the locale's thousands separator and spaces left out
+      ; (a space OCR put in one still counts), its decimal point, a sign or (negative), a
+      ; currency sign, a %
+      IsNumberText(s) {
+         If (s = "" OR InStr(s, "`n"))
+            Return false
+         If (thousands != "")
+            s := StrReplace(s, thousands)
+         s := RegExReplace(s, "\s")
+         If (decimal != "" AND decimal != ".")
+            s := StrReplace(s, decimal, ".")
+         Return s ~= "^[-+\x{2212}(]?[$\x{20AC}\x{00A3}\x{00A5}]?(\d+(\.\d*)?|\.\d+)%?\)?$"
+      }
    }
    /**
     * OCR words as running text (OCR "Words"): the lines of a paragraph joined with spaces, a
@@ -1466,9 +1481,10 @@ Class Snips {
       ; 1. Rows, each with its words left to right
       rows := OCR.Cluster(words)
       OCR.SortArray(rows, , "y")
-      ; 2. Gaps between neighbor words in units of the row's median word height
+      ; 2. Gaps between neighbor words in units of the row's median word height, with where
+      ;    they are (x0..x1, row) to see which line up down the rows
       gaps := [], rowH := []
-      For row in rows {
+      For ri, row in rows {
          hs := []
          For word in row.Words
             hs.Push(word.h)
@@ -1477,7 +1493,7 @@ Class Snips {
          prev := ""
          For word in row.Words {
             If (prev)
-               gaps.Push((word.x - prev.x - prev.w) / h)
+               gaps.Push({v: (word.x - prev.x - prev.w) / h, x0: prev.x + prev.w, x1: word.x, r: ri})
             prev := word
          }
       }
@@ -1554,10 +1570,62 @@ Class Snips {
                bands.RemoveAt(i)
             i--
          }
+         ; A column narrower than a third of the text height is where two headings in
+         ; different rows overlap ("RDEF" under the end of "SNAPS"), not a column: the
+         ; narrowest column of real text is a digit wide
+         i := bands.Length
+         While (i >= 1 AND bands.Length > 1) {
+            If (bands[i].r - bands[i].x < near * 0.66)
+               bands.RemoveAt(i)
+            i--
+         }
+      }
+      ; Columns that overlap down the rows (a slightly skewed scan, OCR boxes ~15 px off)
+      ; leave no gap to split at. When most of these rows have the same number of cells and
+      ; that is more columns than found, the columns are those cells by position: from the
+      ; leftmost left to the rightmost right of each row's first cell, second cell and so
+      ; on; where neighbors then overlap, they meet half way between their medians.
+      If (multi.Length) {
+         counts := Map(), mode := 0
+         For segs in multi
+            counts[segs.Length] := counts.Get(segs.Length, 0) + 1
+         For n, cnt in counts
+            If (NOT mode OR cnt > counts[mode])
+               mode := n
+         If (mode > bands.Length AND counts[mode] >= 0.5 * multi.Length) {
+            bands := [], medians := []
+            Loop mode {
+               k := A_Index, lefts := [], rights := []
+               For segs in multi
+                  If (segs.Length = mode)
+                     lefts.Push(segs[k].x), rights.Push(segs[k].r)
+               OCR.SortArray(lefts), OCR.SortArray(rights)
+               mid := (lefts.Length + 1) // 2
+               bands.Push({x: lefts[1], r: rights[rights.Length]}), medians.Push({x: lefts[mid], r: rights[mid]})
+            }
+            Loop mode - 1 {
+               k := A_Index
+               If (bands[k].r >= bands[k + 1].x)
+                  bands[k].r := bands[k + 1].x := (medians[k].r + medians[k + 1].x) / 2
+            }
+         }
       }
       If NOT bands.Length
          bands.Push({x: x0, r: x1})   ; one column
       nCols := bands.Length
+      ; A row of one short word outside every column is a speck OCR read ("1" at the
+      ; picture's edge), not text: dropped, or it would join the rows on either side
+      r := rows.Length
+      While (r >= 1) {
+         If (segRows[r].Length = 1 AND StrLen(segRows[r][1].Text) <= 2) {
+            seg := segRows[r][1], inside := false
+            For band in bands
+               inside := inside OR (Min(seg.r, band.r) > Max(seg.x, band.x))
+            If NOT inside
+               rows.RemoveAt(r), segRows.RemoveAt(r), rowH.RemoveAt(r)
+         }
+         r--
+      }
       ; 4. Grid lines. Gaps between rows: top of one less the bottom of the one above (gapY[r]
       ;    is the gap above row r). nLines: lines between rows; nStarts/nLined: rows that fill
       ;    most columns, and of those the ones with a line above
@@ -1605,8 +1673,7 @@ Class Snips {
                                               , vertLine[k - 1] + 3, rows[r].y + rows[r].h + pad, false))
             group.Push(open ? group[k - 1] : k)
          }
-         If NOT grid.Ruled
-            segs := this._OCRSplitSegs(segs, bands)
+         segs := this._OCRSplitSegs(segs, bands)
          For seg in segs {
             c := 0, most := -1e9, first := 0, last := 0, inFirst := 0, inLast := 0
             For k, band in bands {
@@ -1618,22 +1685,33 @@ Class Snips {
                      first := k
                   last := k
                }
-               If (ov > 1) {   ; reaches into this column
+               If (ov > Max(1, 0.05 * (seg.r - seg.x))) {   ; reaches into this column (not just touching it)
                   If NOT inFirst
                      inFirst := k
                   inLast := k
                }
             }
             ; Reaching into two columns crosses the gap between them: a heading over both
-            ; (a centered one over narrow right-aligned columns covers little of each)
-            If (inLast > inFirst)
+            ; (a centered one over narrow right-aligned columns covers little of each). Not a
+            ; cell mostly in one column that only edges into the next (columns that touch).
+            If (inLast > inFirst AND most < 0.7 * (seg.r - seg.x))
                first := inFirst, last := inLast
+            ; A cell in a run of columns with no grid line between them in this row spans the
+            ; run if it crosses where a line would be (a heading centered over two columns) or
+            ; starts in its first column (a group label across the row). One inside a column
+            ; of the run ("2014" over its numbers, the line only down the data rows) doesn't.
+            spanRun := false
             If (group[c] != c OR (c < nCols AND group[c + 1] = c)) {   ; a cell between grid lines
-               first := group[c], last := first
-               While (last < nCols AND group[last + 1] = first)
-                  last++
-               c := first
-            } Else If (last > first)
+               runFirst := group[c], runLast := runFirst
+               While (runLast < nCols AND group[runLast + 1] = runFirst)
+                  runLast++
+               spanRun := (c = runFirst)
+               Loop runLast - runFirst
+                  spanRun := spanRun OR (seg.x < vertLine[runFirst + A_Index - 1] AND seg.r > vertLine[runFirst + A_Index - 1])
+            }
+            If (spanRun)
+               first := runFirst, last := runLast, c := first
+            Else If (last > first)
                c := first
             cells[c] := (cells[c] = "") ? seg.Text : cells[c] " " seg.Text
             If (last > first AND span[c] = 1) {
@@ -1657,8 +1735,8 @@ Class Snips {
       For r, cells in cellRows {
          join := false
          If (r > 1) {
-            If (grid.Ruled)
-               join := NOT lineAbove[r]
+            If (grid.Ruled)   ; no line above, and closer than rows are (not a title or note)
+               join := NOT lineAbove[r] AND (medGap <= 0 OR gapY[r] < 0.7 * medGap)
             Else If (NOT lineAbove[r] AND medGap > 0 AND gapY[r] < 0.7 * medGap) {
                nFilled := 0, under := true
                For c, cellText in cells
@@ -1715,7 +1793,7 @@ Class Snips {
     * @param {Array} spanRows - each row's spans (0: covered by a cell to the left)
     */
    Static _OCRReadEmptyCells(hBitmap, pix, rows, segRows, bands, vertLine, cellRows, spanRows) {
-      Static maxCells := 150, textH := 40, margin := 16
+      Static maxCells := 150, textH := 40, margin := 16, retryH := [26, 14]
       todo := []
       For r, cells in cellRows
          For k, cellText in cells
@@ -1735,8 +1813,9 @@ Class Snips {
             If (k < nCols AND vertLine[k])
                right := vertLine[k] - 2
             mid := (bands[k].x + bands[k].r) / 2
-            anchor := ""
+            anchor := "", across := false
             For seg in segRows[r] {
+               across := across OR (seg.x < mid AND seg.r > mid)   ; read already, put in another cell
                If (seg.r <= mid)
                   left := Max(left, seg.r + 2)
                Else If (seg.x >= mid)
@@ -1745,6 +1824,8 @@ Class Snips {
                   If (NOT anchor OR StrLen(word.Text) > StrLen(anchor.Text))
                      anchor := word
             }
+            If (across)
+               Continue
             ; Top and bottom: half way to the rows above and below, less a grid line
             top := row.y - row.h * 0.5, bottom := row.y + row.h * 1.5
             If (r > 1)
@@ -1757,42 +1838,51 @@ Class Snips {
             top := Max(Min(top, row.y) - 2, 0), bottom := Min(Max(bottom, row.y + row.h) + 2, pix.h)
             aX := Max(anchor.x - 2, 0), aW := Min(anchor.w + 4, pix.w - aX)
             left := Max(left - 2, 0), right := Min(right + 2, pix.w)
-            scale := Min(Max(textH / Max(row.h, 1), 1), 4)
-            dAW := Round(aW * scale), dGap := Round(row.h * 0.6 * scale)
-            dW := Round((right - left) * scale), dH := Round((bottom - top) * scale)
             If NOT pSrc
                pSrc := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap, NOT pix.topDown, pix.useAlpha ? 0xE200B : 0x22009)
             If NOT pSrc
                Return
-            pDst := GDIp.CreateBitmap(dAW + dGap + dW + 2 * margin, dH + 2 * margin)
-            G := GDIp.GraphicsFromImage(pDst)
-            GDIp.SetInterpolationMode(G, 7)   ; high quality bicubic
-            GDIp.SetPixelOffsetMode(G, 2)
-            GDIp.GraphicsClear(G, 0xFFFFFFFF)
-            GDIp.DrawImage(G, pSrc, margin, margin, dAW, dH, aX, top, aW, bottom - top)
-            GDIp.DrawImage(G, pSrc, margin + dAW + dGap, margin, dW, dH, left, top, right - left, bottom - top)
-            GDIp.DeleteGraphics(G)
-            hB := GDIp.CreateHBITMAPFromBitmap(pDst)
-            GDIp.DisposeImage(pDst)
-            Try result := OCR.FromBitmap(hB, , {scale: 1, grayscale: 1, invertcolors: 0})
-            Catch
-               result := 0
-            GDI.DeleteObject(hB)
-            If NOT result
-               Continue
-            ; Keep what starts after the anchor (or follows it in one word: "Stapler3")
-            cut := margin + dAW + dGap / 2, found := ""
-            For word in result.Words {
-               text := ""
-               If (word.x >= cut)
-                  text := word.Text
-               Else If (word.x + word.w > cut + dGap AND InStr(word.Text, anchor.Text) = 1)
-                  text := SubStr(word.Text, StrLen(anchor.Text) + 1)
-               If (text != "")
-                  found .= (found = "" ? "" : " ") text
+            ; Read with the anchor first, text at least 40 px high. If that finds nothing, the
+            ; ink alone with text 26 then 14 px high: OCR misses some large bold words ("#85")
+            ; that it reads smaller, at some sizes and not others (a lone character never)
+            Loop 1 + retryH.Length {
+               withAnchor := (A_Index = 1)
+               scale := withAnchor ? Min(Max(textH / Max(row.h, 1), 1), 4) : Min(Max(retryH[A_Index - 1] / Max(row.h, 1), 0.25), 4)
+               dW := Round((right - left) * scale), dH := Round((bottom - top) * scale)
+               dAW := withAnchor ? Round(aW * scale) : 0, dGap := withAnchor ? Round(row.h * 0.6 * scale) : 0
+               pDst := GDIp.CreateBitmap(dAW + dGap + dW + 2 * margin, dH + 2 * margin)
+               G := GDIp.GraphicsFromImage(pDst)
+               GDIp.SetInterpolationMode(G, 7)   ; high quality bicubic
+               GDIp.SetPixelOffsetMode(G, 2)
+               GDIp.GraphicsClear(G, 0xFFFFFFFF)
+               If (withAnchor)
+                  GDIp.DrawImage(G, pSrc, margin, margin, dAW, dH, aX, top, aW, bottom - top)
+               GDIp.DrawImage(G, pSrc, margin + dAW + dGap, margin, dW, dH, left, top, right - left, bottom - top)
+               GDIp.DeleteGraphics(G)
+               hB := GDIp.CreateHBITMAPFromBitmap(pDst)
+               GDIp.DisposeImage(pDst)
+               Try result := OCR.FromBitmap(hB, , {scale: 1, grayscale: 1, invertcolors: 0})
+               Catch
+                  result := 0
+               GDI.DeleteObject(hB)
+               If NOT result
+                  Continue
+               ; Keep what starts after the anchor (or follows it in one word: "Stapler3")
+               cut := withAnchor ? margin + dAW + dGap / 2 : 0, found := ""
+               For word in result.Words {
+                  text := ""
+                  If (word.x >= cut)
+                     text := word.Text
+                  Else If (word.x + word.w > cut + dGap AND InStr(word.Text, anchor.Text) = 1)
+                     text := SubStr(word.Text, StrLen(anchor.Text) + 1)
+                  If (text != "")
+                     found .= (found = "" ? "" : " ") text
+               }
+               If RegExMatch(found, "[\p{L}\p{N}]") {   ; not a stray mark or a bit of a line
+                  cellRows[r][k] := found
+                  Break
+               }
             }
-            If RegExMatch(found, "[\p{L}\p{N}]")   ; not a stray mark or a bit of a line
-               cellRows[r][k] := found
          }
       } Finally {
          If (pSrc)
@@ -1941,6 +2031,93 @@ Class Snips {
     * @param {Integer} useAlpha - see OCRTableGrid
     * @returns {Object|Integer} {ptr, stride, w, h, topDown, useAlpha}, 0 if not a 32 bpp DIB
     */
+   /**
+    * OCRTableGrid for a picture that may be tilted (a photo or scan). OCR straightens the
+    * words of text tilted ~1.5 degrees or more (Result.TextAngle, within about a degree),
+    * but the grid's line checks and re-reads look at the picture's pixels. The tilt left in
+    * the words (_OCRWordsTilt) corrects the angle, and catches small tilts OCR leaves
+    * alone. Tilted 0.5 degrees or more, the picture is turned straight and read again.
+    * @param {Object} Result - OCR result for the picture
+    * @param {Ptr} picture - 32 bpp DIB section the words were read from, 0 for none
+    * @param {Integer} useAlpha - see OCRTableGrid
+    * @returns {Object} see OCRTableGrid
+    */
+   Static OCRTableGridStraight(Result, picture, useAlpha) {
+      straight := 0
+      Try {
+         tilt := picture ? Result.TextAngle + this._OCRWordsTilt(Result.Words) : 0
+         If (Abs(tilt) >= 0.5 AND (straight := this._OCRStraighten(picture, useAlpha, tilt))) {
+            Try again := OCR.FromBitmap(straight, , {scale: 1, grayscale: 1, invertcolors: 0})
+            Catch
+               again := 0
+            If (again AND again.Words.Length)
+               Result := again, picture := straight, useAlpha := true
+         }
+         Return this.OCRTableGrid(Result.Words, picture, useAlpha)
+      } Finally {
+         If (straight)
+            GDI.DeleteObject(straight)
+      }
+   }
+   /**
+    * The tilt left in OCR words: for each text row of 3 or more words, the slope of the
+    * words' middles (least squares), in degrees clockwise; the median over the rows, so a
+    * title or note doesn't count much. 0 if no row has 3 words.
+    * @param {Array} words - OCR words
+    * @returns {Float}
+    */
+   Static _OCRWordsTilt(words) {
+      slopes := []
+      For row in OCR.Cluster(words) {
+         If (row.Words.Length < 3)
+            Continue
+         n := 0, sx := 0, sy := 0, sxx := 0, sxy := 0
+         For word in row.Words {
+            x := word.x + word.w / 2, y := word.y + word.h / 2
+            n++, sx += x, sy += y, sxx += x * x, sxy += x * y
+         }
+         If ((d := n * sxx - sx * sx) > 0)
+            slopes.Push(ATan((n * sxy - sx * sy) / d) * 57.2957795)
+      }
+      If NOT slopes.Length
+         Return 0
+      OCR.SortArray(slopes)
+      Return slopes[(slopes.Length + 1) // 2]
+   }
+   /**
+    * A tilted picture turned straight, for OCR to table: OCR straightens the words of
+    * tilted text (Result.TextAngle) but the grid's line checks and re-reads look at the
+    * picture's pixels. The corners turned in are white.
+    * @param {Ptr} hBitmap - 32 bpp DIB section
+    * @param {Integer} useAlpha - the picture's alpha is real (premultiplied); false for a
+    *   screen capture, whose alpha is unused
+    * @param {Float} angle - clockwise angle of the text, in degrees (Result.TextAngle)
+    * @returns {Ptr} a new opaque 32 bpp DIB section (the caller deletes it), 0 on failure
+    */
+   Static _OCRStraighten(hBitmap, useAlpha, angle) {
+      pix := this._OCRPixels(hBitmap, useAlpha)
+      If NOT pix
+         Return 0
+      pSrc := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap, NOT pix.topDown, useAlpha ? 0xE200B : 0x22009)
+      If NOT pSrc
+         Return 0
+      rad := Abs(angle) * 3.14159265358979 / 180, w := pix.w, h := pix.h
+      nw := Ceil(w * Cos(rad) + h * Sin(rad)), nh := Ceil(w * Sin(rad) + h * Cos(rad))
+      pDst := GDIp.CreateBitmap(nw, nh)
+      G := GDIp.GraphicsFromImage(pDst)
+      GDIp.SetInterpolationMode(G, 7)   ; high quality bicubic
+      GDIp.SetPixelOffsetMode(G, 2)
+      GDIp.GraphicsClear(G, 0xFFFFFFFF)
+      GDIp.TranslateWorldTransform(G, nw / 2, nh / 2)
+      GDIp.RotateWorldTransform(G, -angle)
+      GDIp.TranslateWorldTransform(G, -w / 2, -h / 2)
+      GDIp.DrawImage(G, pSrc, 0, 0, w, h)
+      GDIp.DeleteGraphics(G)
+      GDIp.DisposeImage(pSrc)
+      hStraight := GDIp.CreateHBITMAPFromBitmap(pDst)
+      GDIp.DisposeImage(pDst)
+      Return hStraight
+   }
    Static _OCRPixels(hBitmap, useAlpha) {
       info := BitMap.GetDIBSectionInfo(hBitmap)
       If (NOT info.ptr OR info.stride < info.w * 4)
@@ -2009,29 +2186,75 @@ Class Snips {
     * Otsu's split of the gaps into word spaces and column gaps, done on their logs so one
     * very wide gap doesn't set it. Kept within lo..hi so a table with only one kind of gap
     * (every cell one word, or no columns at all) is still split sensibly.
-    * @param {Array} gaps - gaps between neighbor words / word height (sorted here)
+    * @param {Array} gaps - {v: gap / word height, x0, x1, r: row} for neighbor words (sorted here)
     * @returns {Float}
     */
    Static _OCRGapThreshold(gaps) {
-      Static lo := 0.45, hi := 1.2
+      Static lo := 0.45, hi := 1.2, apart := Ln(1.7), jump := Ln(1.5), wordMax := Ln(0.6)
       If (gaps.Length < 2)
          Return (lo + hi) / 2
+      OCR.SortArray(gaps, , "v")
       logs := []
       For g in gaps
-         logs.Push(Ln(Max(g, 0.05)))   ; overlapping words give a gap of 0 or less
-      OCR.SortArray(logs)
-      n := logs.Length, total := 0
-      For v in logs
-         total += v
-      sum0 := 0, best := -1, T := (lo + hi) / 2
-      Loop n - 1 {
-         sum0 += logs[A_Index]
-         n0 := A_Index, n1 := n - n0
-         between := n0 * n1 * ((total - sum0) / n1 - sum0 / n0) ** 2
-         If (between > best)
-            best := between, T := Exp((logs[A_Index] + logs[A_Index + 1]) / 2)
-      }
+         logs.Push(Ln(Max(g.v, 0.05)))   ; overlapping words give a gap of 0 or less
+      ; Word spaces, tight column gaps and wide ones can be three or more groups (cells of
+      ; one word close together, a few words with spaces: "United States"): while the
+      ; smaller part splits again into groups far apart with nothing between them (word
+      ; spaces alone spread evenly) and the upper group lines up down the rows like column
+      ; gaps do (a monospace listing's word spaces, as wide, don't), the split moves down
+      k := Split(1, logs.Length)
+      While (k >= 2 AND (k2 := Split(1, k, &w0, &w1)) AND w1 - w0 >= apart AND logs[k2 + 1] - logs[k2] >= jump
+             AND LinedUp(k2 + 1, k))
+         k := k2
+      ; From the bottom: word spaces (up to wordMax) and then a clear jump. When all the gaps
+      ; from the jump up to the split line up like column gaps, the split is at the jump
+      ; (gap sizes between those columns too even for the splits above to step down).
+      j := 0
+      Loop k - 1
+         If (logs[A_Index] <= wordMax AND logs[A_Index + 1] - logs[A_Index] >= jump)
+            j := A_Index
+      If (j AND LinedUp(j + 1, k))
+         k := j
+      ; No word spaces at all (every cell one word): even the smallest gaps are wider than
+      ; a word space and nearly all of them line up down the rows. Then every gap splits.
+      If (k AND logs[1] >= wordMax AND LinedUp(1, k, 0.8))
+         Return lo
+      T := k ? Exp((logs[k] + logs[k + 1]) / 2) : (lo + hi) / 2
       Return Min(Max(T, lo), hi)
+      ; Whether most gaps (part `most`) of gaps[a..b] have gaps of the group in half the
+      ; group's other rows at the same x (overlapping by half the narrower one: not just touching)
+      LinedUp(a, b, most := 0.6) {
+         rowSet := Map()
+         Loop b - a + 1
+            rowSet[gaps[a + A_Index - 1].r] := 1
+         need := Max(1, (rowSet.Count - 1) * 0.5), nLined := 0
+         Loop b - a + 1 {
+            g := gaps[a + A_Index - 1], others := Map()
+            Loop b - a + 1 {
+               o := gaps[a + A_Index - 1]
+               If (o.r != g.r AND Min(o.x1, g.x1) - Max(o.x0, g.x0) >= 0.5 * Min(o.x1 - o.x0, g.x1 - g.x0))
+                  others[o.r] := 1
+            }
+            nLined += (others.Count >= need)
+         }
+         Return nLined >= most * (b - a + 1)
+      }
+      ; Otsu's split of logs[a..b]: the last index of the lower group (0 if none), and the
+      ; means of the two groups
+      Split(a, b, &mean0 := 0, &mean1 := 0) {
+         total := 0
+         Loop b - a + 1
+            total += logs[a + A_Index - 1]
+         sum0 := 0, best := -1, at := 0, n := b - a + 1
+         Loop n - 1 {
+            sum0 += logs[a + A_Index - 1]
+            n0 := A_Index, n1 := n - n0
+            between := n0 * n1 * ((total - sum0) / n1 - sum0 / n0) ** 2
+            If (between > best)
+               best := between, at := a + A_Index - 1, mean0 := sum0 / n0, mean1 := (total - sum0) / n1
+         }
+         Return at
+      }
    }
    /**
     * Generate a timestamped snip title string using a scissors emoji prefix

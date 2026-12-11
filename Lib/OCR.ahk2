@@ -327,8 +327,17 @@ class OCR {
     }
 
     ; Gets the clockwise rotation of the recognized text, in degrees, around the center of the image.
+    ; TFW: get_TextAngle gives an IReference<double> (null when no angle was found), not a
+    ; double: reading it as a double returned the pointer's bits (3.2e-316). 0 when null.
     TextAngle {
-        get => (ComCall(7, this, "double*", &value:=0), value)
+        get {
+            ComCall(7, this, "ptr*", &ref := 0)
+            If NOT ref
+                Return 0
+            ComCall(6, ref, "double*", &value := 0)   ; IReference<double>::get_Value
+            ObjRelease(ref)
+            Return value
+        }
     }
 
     ; Returns all Line objects for the result.
