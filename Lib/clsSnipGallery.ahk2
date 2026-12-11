@@ -1,0 +1,836 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description SnipGallery: pick saved snips to open from a grid of thumbnails
+ * @file clsSnipGallery.ahk2
+ *
+ *   result := SnipGallery.Pick()   ; {Files: [paths], Browse: true/false}
+ *
+ * Open Saved Snips (Ctrl-E, the snip and tray menus) shows this instead of the file dialog:
+ * the pictures in the snip folder (SETTINGS.SavePath_Image), its subfolders first, then the
+ * pictures newest first. Drawn with GDI+ on one layered window (DrawnBar), no controls.
+ * Pick blocks until the user is done, as the dialog did.
+ *   - click a picture: open it (and any others picked); Ctrl+click: pick several, then
+ *     Open or Enter; Ctrl+A picks every picture shown (again: none)
+ *   - click a folder: show it; Up, or Backspace with no filter: back to its parent
+ *   - wheel, arrow keys, Page Up/Down, Home/End: move through the pictures
+ *   - type to filter by name (Backspace deletes, Esc clears it); Enter opens the first match
+ *   - right-click a picture: Open, Rename (also F2), Show in Explorer, Copy Path, Move to
+ *     Recycle Bin. Rename renames its .json sidecar too, and open snips of it follow.
+ *   - Browse...: the file dialog, for pictures anywhere else
+ *   - Esc, or clicking another window, closes it
+ * Memory: thumbnails are made with GDI+ (already loaded: no shell thumbnail code comes into
+ * the process), one at a time while it waits, the page shown first and then the next one.
+ * Only pictures near the page shown are kept. Everything, the window too, is freed when it
+ * closes, so nothing stays between uses. (Measured 2026-12-10: the file dialog left about
+ * 12 MB more private memory after its first use; shell thumbnails about 1.6 MB.)
+ ***********************************************************************/
+#include clsDrawnBar.ahk2
+#include libMisc.ahk2
+#include clsGDIp.ahk2
+#include Settings.ahk2
+#include clsClipboard.ahk2
+Class SnipGallery extends DrawnBar {
+   Static gui       := 0
+   Static hWnd      := 0
+   Static Title     := "SnipShape Gallery"   ; its keys are hotkeys for this window title
+   ; Settings ([Gallery]; Settings window, Gallery page; written by SaveSettings). Read by each
+   ; Pick, so a change shows the next time it opens.
+   Static Enabled   := IniReadValue("Gallery", "Open Saved Snips in Gallery", false)   ; off: the file dialog
+   Static Cols      := IniReadValue("Gallery", "Columns", 5)   ; fewer if the monitor is too small
+   Static Rows      := IniReadValue("Gallery", "Rows", 3)
+   Static ThumbW    := IniReadValue("Gallery", "Thumbnail Width", 176)   ; thumbnail box at 96 DPI
+   Static ThumbH    => Round(this.ThumbW * 120 / 176)              ; its height, same shape
+   Static _root     := ""      ; the snip folder (Up stops there)
+   Static _dir      := ""      ; folder shown
+   Static _all      := []      ; entries in _dir: {Path, File, Name, Folder, Time, Size}
+   Static _list     := []      ; entries that match the filter
+   Static _filter   := ""
+   Static _first    := 1       ; _list index of the first tile shown
+   Static _focus    := 0       ; _list index of the keyboard cursor (Enter opens it)
+   Static _showFocus := false  ; draw the keyboard cursor (after a key)
+   Static _sel      := Map()   ; pictures picked: path -> true
+   Static _thumbs   := Map()   ; path -> pBitmap (0: can't be read)
+   Static _done     := true    ; Pick waits for this
+   Static _result   := 0
+   Static _pressed  := 0
+   Static _menuOpen := false   ; the right-click menu has the focus: don't close
+   Static _dialogOpen := false ; the rename box has the focus: don't close
+   Static _keysMade := false
+
+   Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
+
+   /**
+    * Show the gallery and wait until pictures are picked or it is closed
+    * @returns {Object} {Files: [paths to open], Browse: true if Browse... was chosen}
+    */
+   Static Pick() {
+      result := { Files: [], Browse: false }
+      If (this.IsShown)
+         Return result
+      this._result := result
+      this._Build()
+      this._sel := Map(), this._done := false, this._pressed := 0, this._hover := 0
+      this._root := RTrim(SETTINGS.SavePath_Image, "\")
+      this._Geometry()
+      this._Open(DirExist(this._root) ? this._root : A_MyDocuments)
+      mon := activeMonArea()
+      this._Render(mon.X + (mon.W - this.BarW) // 2, mon.Y + (mon.H - this.BarH) // 2, true, true)
+      WinActivate(this.hWnd)
+      ; Clicks and keys run in their own threads and set _done; meanwhile make thumbnails
+      Try {
+         While NOT this._done
+            If NOT this._LoadNext()
+               Sleep(15)
+      } Finally
+         this._Close()
+      Return result
+   }
+
+   ;----------------------------------------------------------------------
+   ; Window, folder, layout
+   ;----------------------------------------------------------------------
+   Static _Build() {
+      If this.gui
+         Return
+      ; It takes the focus (keys), and losing it closes it
+      this._InitBar(false)
+      this.gui.Title := this.Title
+      DropShadow(this.gui.hwnd)
+      this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
+      If (this._keysMade)
+         Return
+      ; Keys while it is the active window (made once; the window is made each time, so
+      ; they go by its title)
+      this._keysMade := true
+      HotIfWinActive(this.Title " ahk_class AutoHotkeyGUI")
+      For key in ["Escape", "Enter", "NumpadEnter", "Backspace", "Left", "Right", "Up", "Down"
+         , "PgUp", "PgDn", "Home", "End", "WheelUp", "WheelDown", "^a", "^Space", "F2"]
+         Hotkey(key, this._Key.Bind(this, key))
+      For ch in StrSplit("abcdefghijklmnopqrstuvwxyz") {
+         Hotkey(ch, this._Type.Bind(this, ch))
+         Hotkey("+" ch, this._Type.Bind(this, ch))
+      }
+      For ch in StrSplit("0123456789-.")
+         Hotkey(ch, this._Type.Bind(this, ch))
+      Loop 10
+         Hotkey("Numpad" (A_Index - 1), this._Type.Bind(this, String(A_Index - 1)))
+      Hotkey("Space", this._Type.Bind(this, " "))
+      Hotkey("+;", this._Type.Bind(this, ":"))
+      Hotkey("+9", this._Type.Bind(this, "("))
+      Hotkey("+0", this._Type.Bind(this, ")"))
+      HotIfWinActive()
+   }
+   ; Sizes for this Pick: the grid fits the monitor the mouse is on
+   Static _Geometry() {
+      this.Scale := activeDPIFactor()
+      mon := activeMonArea()
+      this.M      := this._Px(10)
+      this.Gap    := this._Px(6)
+      this.TPad   := this._Px(5)
+      this.TW     := this._Px(Integer(this.ThumbW))
+      this.TH     := this._Px(this.ThumbH)
+      this.LabelH := this._Px(18)
+      this.TileW  := this.TW + 2 * this.TPad
+      this.TileH  := this.TH + this.LabelH + 2 * this.TPad
+      this.HeadH  := this._Px(36)
+      this.FootH  := this._Px(34)
+      this.BtnH   := this._Px(26)
+      fitC := Floor((mon.W * 0.9 - 2 * this.M + this.Gap) / (this.TileW + this.Gap))
+      fitR := Floor((mon.H * 0.85 - 2 * this.M - this.HeadH - this.FootH + this.Gap) / (this.TileH + this.Gap))
+      this.NCols  := Max(2, Min(Integer(this.Cols), fitC))
+      this.NRows  := Max(1, Min(Integer(this.Rows), fitR))
+      this.GridY  := this.M + this.HeadH
+      this.GridW  := this.NCols * this.TileW + (this.NCols - 1) * this.Gap
+      this.GridH  := this.NRows * this.TileH + (this.NRows - 1) * this.Gap
+      this.BarW   := 2 * this.M + this.GridW + this._Px(8)   ; room for the scroll mark
+      this.BarH   := this.GridY + this.GridH + this.FootH + this.M
+   }
+   Static _Page => this.NCols * this.NRows
+   /**
+    * Show a folder: its subfolders by name, then its pictures newest first
+    * @param {String} dir - full path, no trailing backslash
+    */
+   Static _Open(dir) {
+      this._FreeThumbs()
+      this._dir := dir, this._filter := "", this._showFocus := false
+      folders := "", files := ""
+      Loop Files dir "\*.*", "DF" {
+         If (InStr(A_LoopFileAttrib, "H") OR InStr(A_LoopFileAttrib, "S"))
+            Continue
+         If InStr(A_LoopFileAttrib, "D")
+            folders .= A_LoopFileName "`t" A_LoopFileFullPath "`n"
+         Else If (A_LoopFileName ~= Clipboard.ImageFileRegEx)
+            files .= A_LoopFileTimeModified "`t" A_LoopFileFullPath "`t" A_LoopFileSize "`n"
+      }
+      this._all := []
+      For line in StrSplit(Sort(RTrim(folders, "`n")), "`n") {
+         If (line = "")
+            Continue
+         f := StrSplit(line, "`t")
+         this._all.Push({ Path: f[2], File: f[1], Name: f[1], Folder: true, Time: "", Size: 0 })
+      }
+      For line in StrSplit(Sort(RTrim(files, "`n"), "R"), "`n") {
+         If (line = "")
+            Continue
+         f := StrSplit(line, "`t")
+         SplitPath(f[2], &fileName, , , &noExt)
+         this._all.Push({ Path: f[2], File: fileName, Name: this._DisplayName(noExt), Folder: false
+            , Time: f[1], Size: f[3] })
+      }
+      this._ApplyFilter()
+   }
+   /**
+    * A picture's name as shown: SnipShape's own names lose the scissors and get a plain colon
+    * back ("✂️ 2026-12-09 19˸12˸28 (2492x1119)" -> "2026-12-09 19:12:28 (2492x1119)")
+    */
+   Static _DisplayName(name) {
+      name := RegExReplace(name, "^\x{2702}\x{FE0F}?\s*")
+      Return StrReplace(name, Chr(0x2F8), ":")   ; ˸ modifier letter raised colon
+   }
+   /**
+    * The entries that match the filter
+    * @param {Integer} [keepPos=false] - stay where it is (an entry was removed), else go to the top
+    */
+   Static _ApplyFilter(keepPos := false) {
+      this._list := []
+      For e in this._all
+         If (this._filter = "" OR InStr(e.Name, this._filter))
+            this._list.Push(e)
+      n := this._list.Length
+      If (keepPos) {
+         this._focus := Min(this._focus, n)
+         this._first := Max(1, Min(this._first, this._MaxFirst()))
+      } Else {
+         this._first := 1
+         this._focus := n ? 1 : 0
+      }
+      this._Layout()
+   }
+   ; The last first tile: the last row ends the page
+   Static _MaxFirst() => Max(0, Ceil(this._list.Length / this.NCols) - this.NRows) * this.NCols + 1
+   /**
+    * The cells: header buttons and filter box, a tile per entry on the page, Open
+    */
+   Static _Layout() {
+      this.Items := []
+      m := this.M, bh := this.BtnH
+      If (this._dir != this._root)
+         this.Items.Push({ Kind: "Up", X: m, Y: m, W: this._Px(58), H: bh, Text: "↑  Up", Tip: "The folder above (Backspace)" })
+      bw := this._Px(86)
+      browse := { Kind: "Browse", X: this.BarW - m - bw, Y: m, W: bw, H: bh, Text: "Browse…", Tip: "Open pictures from any folder (file dialog)" }
+      fw := this._Px(210)
+      this.Items.Push({ Kind: "Filter", X: browse.X - this._Px(10) - fw, Y: m, W: fw, H: bh, Tip: "Type to show only the pictures whose name has the text" })
+      this.Items.Push(browse)
+      Loop this._Page {
+         idx := this._first + A_Index - 1
+         If (idx > this._list.Length)
+            Break
+         e := this._list[idx]
+         col := Mod(A_Index - 1, this.NCols), row := (A_Index - 1) // this.NCols
+         this.Items.Push({ Kind: "Tile", Entry: idx
+            , X: m + col * (this.TileW + this.Gap), Y: this.GridY + row * (this.TileH + this.Gap)
+            , W: this.TileW, H: this.TileH, Tip: this._TileTip(e) })
+      }
+      If (cnt := this._sel.Count) {
+         ow := this._Px(96)
+         this.Items.Push({ Kind: "Open", X: this.BarW - m - ow, Y: this.BarH - m - bh, W: ow, H: bh
+            , Text: "Open " cnt, Tip: "Open the pictures picked (Enter)" })
+      }
+      this._Evict()
+      ; The cells moved: the one under the mouse now
+      this._hover := this.gui ? this._MouseItem(&x, &y) : 0
+   }
+   Static _TileTip(e) {
+      If (e.Folder)
+         Return "Folder " e.File
+      size := (e.Size >= 1048576) ? Round(e.Size / 1048576, 1) " MB" : Ceil(e.Size / 1024) " KB"
+      Return e.File "`n" FormatTime(e.Time, "yyyy-MM-dd HH:mm") "   " size
+   }
+
+   ;----------------------------------------------------------------------
+   ; Thumbnails
+   ;----------------------------------------------------------------------
+   /**
+    * Make the next missing thumbnail: the page shown first, then the next page
+    * @returns {Integer} true if one was made
+    */
+   Static _LoadNext() {
+      Critical   ; a click or key doesn't change the list halfway through
+      page := this._Page
+      Loop 2 * page {
+         idx := this._first + A_Index - 1
+         If (idx > this._list.Length)
+            Break
+         e := this._list[idx]
+         If (e.Folder OR this._thumbs.Has(e.Path))
+            Continue
+         this._thumbs[e.Path] := this._MakeThumb(e.Path)
+         If (A_Index <= page)
+            this.Redraw()
+         Critical("Off")
+         Return true
+      }
+      Critical("Off")
+      Return false
+   }
+   /**
+    * A picture file scaled down to fit the thumbnail box (never up)
+    * @returns {Ptr} pBitmap (ours to dispose), 0 if it can't be read
+    */
+   Static _MakeThumb(path) {
+      ; Icons and cursors: the image nearest the box size (GDI+ would take the first, often 16 px)
+      If (path ~= "i)\.(ico|cur)$") {
+         size := Min(this.TW, this.TH), pThumb := 0
+         If (hIcon := LoadPicture(path, "w" size " h" size, &imgType)) {
+            If (imgType != 0)   ; an icon or cursor
+               pThumb := GDIp.CreateBitmapFromHICON(hIcon)
+            If (imgType = 0)
+               GDI.DeleteObject(hIcon)
+            Else
+               GDI.DestroyIcon(hIcon)
+         }
+         Return pThumb
+      }
+      If NOT (pFile := GDIp.CreateBitmapFromFile(path))
+         Return 0
+      pThumb := 0
+      GDIp.GetImageDimensions(pFile, &iw, &ih)
+      If (iw > 0 AND ih > 0) {
+         s := Min(this.TW / iw, this.TH / ih, 1)
+         pThumb := GDIp.GetImageThumbnail(pFile, Max(1, Round(iw * s)), Max(1, Round(ih * s)))
+      }
+      GDIp.DisposeImage(pFile)   ; the file isn't kept open
+      Return pThumb
+   }
+   ; Free the thumbnails more than a page away from the one shown
+   Static _Evict() {
+      page := this._Page, keep := Map()
+      Loop 3 * page {
+         idx := this._first - page + A_Index - 1
+         If (idx >= 1 AND idx <= this._list.Length)
+            keep[this._list[idx].Path] := true
+      }
+      drop := []
+      For path, pB in this._thumbs
+         If NOT keep.Has(path)
+            drop.Push(path)
+      For path in drop
+         this._FreeThumb(path)
+   }
+   Static _FreeThumb(path) {
+      If NOT this._thumbs.Has(path)
+         Return
+      If (pB := this._thumbs[path])
+         GDIp.DisposeImage(pB)
+      this._thumbs.Delete(path)
+   }
+   Static _FreeThumbs() {
+      For path, pB in this._thumbs
+         If (pB)
+            GDIp.DisposeImage(pB)
+      this._thumbs := Map()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Drawing
+   ;----------------------------------------------------------------------
+   /**
+    * @returns {DIBSurface}
+    */
+   Static Draw() {
+      C    := this.Colors
+      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
+      G    := Surf.G
+      Surf.GraphicsClear(0)
+      GDIp.SetSmoothingMode(G, 4)
+      GDIp.SetInterpolationMode(G, 7)
+      GDIpText.SetTextRenderingHint(G, 3)
+      this._DrawBack(G, this._Px(8))
+      family := GDIpText.FontFamilyCreate("Segoe UI")
+      fTitle := GDIpText.FontCreate(family, this._Px(14), 1, 2)   ; bold, pixels
+      fText  := GDIpText.FontCreate(family, this._Px(12), 0, 2)
+      fName  := GDIpText.FontCreate(family, this._Px(11), 0, 2)
+      fmtL := this._Format(0), fmtC := this._Format(1), fmtR := this._Format(2)
+      brushes := GDIp.Brushes()
+      bValue  := brushes.Add(C.Value)
+      bDim    := brushes.Add(C.Title)
+      bHover  := brushes.Add(C.Hover)
+      bTrack  := brushes.Add(C.Track)
+      r4 := this._Px(4), m := this.M, n := this._list.Length
+
+      ; Header: where it is, the filter box, the buttons
+      titleX := m
+      For item in this.Items
+         If (item.Kind = "Up")
+            titleX := item.X + item.W + this._Px(10)
+      filterBox := 0
+      For item in this.Items
+         If (item.Kind = "Filter")
+            filterBox := item
+      title := "Saved Snips"
+      If (this._dir != this._root)
+         title .= "  ›  " StrReplace(SubStr(this._dir, StrLen(this._root) + 2), "\", "  ›  ")
+      GDIp.CreateRectF(&rc, titleX, m, filterBox.X - this._Px(10) - titleX, this.BtnH)
+      GDIpText.DrawString(G, title, fTitle, fmtL, bValue, &rc)
+      fb := filterBox, typing := (this._filter != "")
+      pen := GDIp.CreatePen(typing ? C.Accent : C.Edge, typing ? this._Px(2) : 1)
+      GDIp.DrawRoundedRectangle(G, pen, fb.X, fb.Y, fb.W, fb.H, r4)
+      GDIp.DeletePen(pen)
+      GDIp.CreateRectF(&rc, fb.X + this._Px(8), fb.Y, fb.W - this._Px(16), fb.H)
+      GDIpText.DrawString(G, typing ? this._filter "|" : "Type to filter", fText, fmtL, typing ? bValue : bDim, &rc)
+      For idx, item in this.Items {
+         If NOT item.HasOwnProp("Text")
+            Continue
+         hot := (idx = this._hover OR idx = this._pressed)
+         If (item.Kind = "Open")
+            fill := (idx = this._pressed) ? C.Edge : C.Accent
+         Else
+            fill := hot ? C.Hover : C.Track
+         brush := GDIp.BrushCreateSolid(fill)
+         GDIp.FillRoundedRectangle(G, brush, item.X, item.Y, item.W, item.H, r4)
+         GDIp.DeleteBrush(brush)
+         If (hot AND item.Kind = "Open") {
+            pen := GDIp.CreatePen(C.Value, 1)
+            GDIp.DrawRoundedRectangle(G, pen, item.X, item.Y, item.W, item.H, r4)
+            GDIp.DeletePen(pen)
+         }
+         GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
+         GDIpText.DrawString(G, item.Text, fText, fmtC, (item.Kind = "Open") ? brushes.Add(0xFFFFFFFF) : bValue, &rc)
+      }
+
+      ; Tiles
+      selFill := (C.Accent & 0xFFFFFF) | 0x50000000
+      For idx, item in this.Items {
+         If (item.Kind != "Tile")
+            Continue
+         e := this._list[item.Entry]
+         picked := this._sel.Has(e.Path)
+         If (picked)
+            GDIp.FillRoundedRectangle(G, brushes.Add(selFill), item.X, item.Y, item.W, item.H, r4)
+         Else If (idx = this._hover OR idx = this._pressed)
+            GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, r4)
+         If (picked OR (this._showFocus AND item.Entry = this._focus)) {
+            pen := GDIp.CreatePen(picked ? C.Accent : C.Value, picked ? this._Px(2) : 1)
+            GDIp.DrawRoundedRectangle(G, pen, item.X, item.Y, item.W, item.H, r4)
+            GDIp.DeletePen(pen)
+         }
+         bx := item.X + this.TPad, by := item.Y + this.TPad, off := (idx = this._pressed) ? 1 : 0
+         If (e.Folder)
+            this._DrawFolder(G, bx + off, by + off, this.TW, this.TH)
+         Else If NOT this._thumbs.Has(e.Path)   ; not made yet
+            GDIp.FillRoundedRectangle(G, bTrack, bx + this.TW // 4, by + this.TH // 4, this.TW // 2, this.TH // 2, r4)
+         Else If (pT := this._thumbs[e.Path]) {
+            GDIp.GetImageDimensions(pT, &iw, &ih)
+            ix := bx + (this.TW - iw) // 2 + off, iy := by + (this.TH - ih) // 2 + off
+            GDIp.DrawImageRect(G, pT, ix, iy, iw, ih)
+            pen := GDIp.CreatePen(C.Edge, 1)
+            GDIp.DrawRectangle(G, pen, ix - 0.5, iy - 0.5, iw + 1, ih + 1)
+            GDIp.DeletePen(pen)
+         } Else {   ; can't be read: its type
+            SplitPath(e.Path, , , &ext)
+            GDIp.CreateRectF(&rc, bx, by, this.TW, this.TH)
+            GDIpText.DrawString(G, StrUpper(ext) " ?", fTitle, fmtC, bDim, &rc)
+         }
+         If (picked)
+            this._DrawCheck(G, bx + this.TW - this._Px(18), by + this._Px(2), this._Px(16))
+         GDIp.CreateRectF(&rc, bx, by + this.TH, this.TW, this.LabelH)
+         GDIpText.DrawString(G, e.Name, fName, fmtC, bValue, &rc)
+      }
+      If NOT n {
+         GDIp.CreateRectF(&rc, m, this.GridY, this.GridW, this.GridH)
+         GDIpText.DrawString(G, (this._filter != "") ? "No names have `"" this._filter "`"" : "No pictures in this folder"
+            , fText, fmtC, bDim, &rc)
+      }
+
+      ; Scroll mark: where the page is in the list
+      If (n > this._Page) {
+         rowsAll := Ceil(n / this.NCols), firstRow := (this._first - 1) // this.NCols
+         sx := m + this.GridW + this._Px(3), sw := this._Px(4)
+         GDIp.FillRoundedRectangle(G, bHover, sx, this.GridY, sw, this.GridH, sw / 2)
+         GDIp.FillRoundedRectangle(G, bTrack, sx, this.GridY + this.GridH * firstRow / rowsAll
+            , sw, Max(sw, this.GridH * this.NRows / rowsAll), sw / 2)
+      }
+
+      ; Footer: which pictures are shown, how many are picked, a hint
+      fy := this.BarH - m - this.BtnH
+      status := n ? Format("{}–{} of {}", this._first, Min(n, this._first + this._Page - 1), n) : ""
+      If (cnt := this._sel.Count)
+         status .= (status = "" ? "" : "     ") cnt " picked"
+      GDIp.CreateRectF(&rc, m, fy, this.GridW // 3, this.BtnH)
+      GDIpText.DrawString(G, status, fText, fmtL, bDim, &rc)
+      If NOT cnt {
+         GDIp.CreateRectF(&rc, m + this.GridW // 3, fy, this.BarW - 2 * m - this.GridW // 3, this.BtnH)
+         GDIpText.DrawString(G, "Click opens   ·   Ctrl+click picks several   ·   Right-click for more", fText, fmtR, bDim, &rc)
+      }
+
+      brushes := ""
+      GDIpText.DeleteStringFormat(fmtL), GDIpText.DeleteStringFormat(fmtC), GDIpText.DeleteStringFormat(fmtR)
+      GDIpText.DeleteFont(fTitle), GDIpText.DeleteFont(fText), GDIpText.DeleteFont(fName)
+      GDIpText.DeleteFontFamily(family)
+      Return Surf
+   }
+   ; One line, centred vertically, cut with an ellipsis; align 0 left, 1 centre, 2 right
+   Static _Format(align) {
+      fmt := GDIpText.StringFormatCreate(0x1000)   ; no wrap
+      GDIpText.SetStringFormatAlign(fmt, align)
+      GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
+      GDIpText.SetStringFormatTrimming(fmt, 3)
+      Return fmt
+   }
+   ; A folder: tab and body, centred in the box
+   Static _DrawFolder(G, x, y, w, h) {
+      fw := Min(w, h * 1.4) * 0.62, fh := fw * 0.7
+      fx := x + (w - fw) / 2, fy := y + (h - fh) / 2 + fh * 0.06
+      r := fw * 0.05
+      brush := GDIp.BrushCreateSolid(0xFFD9A23A)
+      GDIp.FillRoundedRectangle(G, brush, fx, fy - fh * 0.12, fw * 0.42, fh * 0.3, r)
+      GDIp.SetBrushColor(brush, 0xFFF2C14E)
+      GDIp.FillRoundedRectangle(G, brush, fx, fy, fw, fh, r)
+      GDIp.DeleteBrush(brush)
+   }
+   ; A picked picture's mark: a white check on the accent color
+   Static _DrawCheck(G, x, y, d) {
+      brush := GDIp.BrushCreateSolid(this.Colors.Accent)
+      GDIp.FillEllipse(G, brush, x, y, d, d)
+      GDIp.DeleteBrush(brush)
+      pen := GDIp.CreatePen(0xFFFFFFFF, Max(1.5, d / 8))
+      GDIp.DrawLine(G, pen, x + d * 0.27, y + d * 0.52, x + d * 0.43, y + d * 0.68)
+      GDIp.DrawLine(G, pen, x + d * 0.43, y + d * 0.68, x + d * 0.74, y + d * 0.34)
+      GDIp.DeletePen(pen)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Mouse
+   ;----------------------------------------------------------------------
+   ; Physical state: the hook's view of the mouse button (tests replace it)
+   Static _ButtonDown() => GetKeyState("LButton", "P")
+   /**
+    * Left button pressed (Snips.WM_LBUTTONDOWN): a tile or button acts when released over
+    * it; the background drags the window
+    */
+   Static Click() {
+      If NOT (idx := this._MouseItem(&x, &y)) {
+         this._DragBar()
+         Return
+      }
+      item := this.Items[idx]
+      If (item.Kind = "Filter")
+         Return
+      ctrl := GetKeyState("Ctrl")
+      this._pressed := idx
+      this.Redraw()
+      While this._ButtonDown()
+         Sleep(10)
+      ; the cells may have changed meanwhile (wheel): the same cell object, not the index
+      j := this._MouseItem(&x, &y)
+      over := j AND this.Items[j] = item
+      this._pressed := 0
+      If (over)
+         this._Act(item, ctrl)
+      Else
+         this.Redraw()
+   }
+   /**
+    * A cell was clicked
+    * @param {Integer} ctrl - Ctrl was down: pick a picture without opening it
+    */
+   Static _Act(item, ctrl) {
+      Switch item.Kind {
+         Case "Tile":
+            e := this._list[item.Entry]
+            this._focus := item.Entry
+            If (e.Folder) {
+               this._Open(e.Path)
+               this.Redraw()
+            } Else If (ctrl) {
+               this._Toggle(e.Path)
+            } Else {
+               this._sel[e.Path] := true
+               this._Finish(true)
+            }
+         Case "Up":     this._GoUp()
+         Case "Open":   this._Finish(true)
+         Case "Browse": this._BrowseFinish()
+      }
+   }
+   Static _Toggle(path) {
+      If (this._sel.Has(path))
+         this._sel.Delete(path)
+      Else
+         this._sel[path] := true
+      this._Layout()
+      this.Redraw()
+   }
+   Static _GoUp() {
+      If (this._dir = this._root)
+         Return
+      SplitPath(this._dir, , &parent)
+      this._Open(parent)
+      this.Redraw()
+   }
+   /**
+    * Right-click: a picture's or folder's menu, or the folder's on the background. The
+    * menu takes the focus, which would otherwise close the gallery.
+    */
+   Static RightClick() {
+      idx := this._MouseItem(&x, &y)
+      item := idx ? this.Items[idx] : 0
+      M := Menu()
+      If (item AND item.Kind = "Tile") {
+         e := this._list[item.Entry]
+         M.Add(e.Folder ? "Show This Folder" : "Open", this._MenuAct.Bind(this, "Open", e))
+         If NOT e.Folder
+            M.Add("Rename…`tF2", this._MenuAct.Bind(this, "Rename", e))
+         M.Add("Show in Explorer", this._MenuAct.Bind(this, "Explorer", e))
+         M.Add("Copy Path", this._MenuAct.Bind(this, "Copy", e))
+         If NOT e.Folder {
+            M.Add()
+            M.Add("Move to Recycle Bin", this._MenuAct.Bind(this, "Recycle", e))
+         }
+      } Else {
+         M.Add("Open This Folder in Explorer", this._MenuAct.Bind(this, "Folder", 0))
+         M.Add("Browse…", this._MenuAct.Bind(this, "Browse", 0))
+      }
+      MouseGetScreenPos(&sX, &sY)
+      this._menuOpen := true
+      MenuShowScreen(M, sX, sY)   ; blocks here
+      this._menuOpen := false
+      ; Nothing chosen, or something that keeps it open: back to the gallery
+      SetTimer(this._BackToGallery.Bind(this), -100)
+   }
+   Static _BackToGallery() {
+      If (NOT this._done AND NOT this._dialogOpen AND this.hWnd)
+         WinActivate(this.hWnd)
+   }
+   Static _MenuAct(kind, e, *) {
+      If (kind = "Rename")
+         this._dialogOpen := true   ; before _menuOpen goes: the gallery isn't active now
+      this._menuOpen := false
+      Switch kind {
+         Case "Open":
+            If (e.Folder) {
+               this._Open(e.Path)
+               this.Redraw()
+            } Else {
+               this._sel[e.Path] := true
+               this._Finish(true)
+            }
+         Case "Explorer":
+            Run('explorer.exe /select,"' e.Path '"')
+            this._Finish(false)
+         Case "Folder":
+            Run('explorer.exe "' this._dir '"')
+            this._Finish(false)
+         Case "Copy":
+            A_Clipboard := e.Path
+            qToolTip("Copied " e.Path, 1500)
+         Case "Recycle":
+            this._Recycle(e)
+         Case "Rename":
+            this._Rename(e)
+         Case "Browse":
+            this._BrowseFinish()
+      }
+   }
+   /**
+    * Rename a picture (and its .json sidecar) with the same box as a snip's F2; its tile keeps
+    * its place (the date doesn't change) and its thumbnail
+    */
+   Static _Rename(e) {
+      this._dialogOpen := true
+      newPath := ""
+      Try {
+         this.gui.Opt("+OwnDialogs")   ; above the gallery
+         SplitPath(e.Path, , , , &oldBase)
+         If (newBase := GuiSnip.AskName(oldBase, "Rename Snip"))
+            newPath := GuiSnip.RenameFiles(e.Path, newBase, "Rename Snip")
+      } Finally {
+         If (this.gui)
+            this.gui.Opt("-OwnDialogs")
+         this._dialogOpen := false
+      }
+      If (this._done OR NOT this.hWnd)
+         Return
+      If (newPath) {
+         old := e.Path
+         If (this._thumbs.Has(old)) {
+            this._thumbs[newPath] := this._thumbs[old]
+            this._thumbs.Delete(old)
+         }
+         If (this._sel.Has(old)) {
+            this._sel.Delete(old)
+            this._sel[newPath] := true
+         }
+         SplitPath(newPath, &fileName, , , &noExt)
+         e.Path := newPath, e.File := fileName, e.Name := this._DisplayName(noExt)
+         this._ApplyFilter(true)   ; it may not match the filter any more
+      }
+      WinActivate(this.hWnd)
+      this.Redraw()
+   }
+   ; Move a picture to the Recycle Bin and take it out of the gallery
+   Static _Recycle(e) {
+      Try
+         FileRecycle(e.Path)
+      Catch {
+         qToolTip("Could not move " e.File " to the Recycle Bin", 2000)
+         Return
+      }
+      For idx, x in this._all
+         If (x = e) {
+            this._all.RemoveAt(idx)
+            Break
+         }
+      If (this._sel.Has(e.Path))
+         this._sel.Delete(e.Path)
+      this._FreeThumb(e.Path)
+      this._ApplyFilter(true)
+      this.Redraw()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Keys (hotkeys made in _Build)
+   ;----------------------------------------------------------------------
+   Static _Key(key, *) {
+      Critical   ; keys pressed quickly are handled one at a time, in order
+      n := this._list.Length
+      Switch key {
+         Case "Escape":
+            If (this._filter != "")
+               this._SetFilter("")
+            Else
+               this._Finish(false)
+         Case "Enter", "NumpadEnter":
+            this._Enter()
+         Case "Backspace":
+            If (this._filter != "")
+               this._SetFilter(SubStr(this._filter, 1, -1))
+            Else
+               this._GoUp()
+         Case "Left":      this._MoveFocus(-1)
+         Case "Right":     this._MoveFocus(1)
+         Case "Up":        this._MoveFocus(-this.NCols)
+         Case "Down":      this._MoveFocus(this.NCols)
+         Case "PgUp":      this._MoveFocus(-this._Page)
+         Case "PgDn":      this._MoveFocus(this._Page)
+         Case "Home":      this._MoveFocus(-n)
+         Case "End":       this._MoveFocus(n)
+         Case "WheelUp":   this._Scroll(-1)
+         Case "WheelDown": this._Scroll(1)
+         Case "^a":        this._PickAll()
+         Case "F2":
+            If (this._focus AND this._focus <= n AND NOT this._list[this._focus].Folder) {
+               this._dialogOpen := true
+               ; its own thread: the box waits for the user, keys stay handled meanwhile
+               SetTimer(this._Rename.Bind(this, this._list[this._focus]), -1)
+            }
+         Case "^Space":
+            If (this._focus AND this._focus <= n AND NOT this._list[this._focus].Folder) {
+               this._showFocus := true
+               this._Toggle(this._list[this._focus].Path)
+            }
+      }
+   }
+   ; Enter: open the pictures picked, else the one at the keyboard cursor (or the folder)
+   Static _Enter() {
+      If (this._sel.Count) {
+         this._Finish(true)
+         Return
+      }
+      If NOT (this._focus AND this._focus <= this._list.Length)
+         Return
+      e := this._list[this._focus]
+      If (e.Folder) {
+         this._Open(e.Path)
+         this.Redraw()
+      } Else {
+         this._sel[e.Path] := true
+         this._Finish(true)
+      }
+   }
+   ; A character typed: added to the filter
+   Static _Type(ch, *) {
+      Critical
+      this._SetFilter(this._filter ch)
+   }
+   Static _SetFilter(text) {
+      this._filter := text
+      this._showFocus := (text != "")   ; Enter opens the first match: show which
+      this._ApplyFilter()
+      this.Redraw()
+   }
+   /**
+    * Move the keyboard cursor, scrolling to keep it shown
+    * @param {Integer} delta - entries (+ forward)
+    */
+   Static _MoveFocus(delta) {
+      If NOT (n := this._list.Length)
+         Return
+      this._showFocus := true
+      this._focus := Max(1, Min(n, this._focus ? this._focus + delta : 1))
+      If (this._focus < this._first)
+         this._first := ((this._focus - 1) // this.NCols) * this.NCols + 1
+      Else If (this._focus >= this._first + this._Page)
+         this._first := ((this._focus - 1) // this.NCols - this.NRows + 1) * this.NCols + 1
+      this._Layout()
+      this.Redraw()
+   }
+   ; Scroll by rows (wheel)
+   Static _Scroll(rows) {
+      first := Max(1, Min(this._MaxFirst(), this._first + rows * this.NCols))
+      If (first = this._first)
+         Return
+      this._first := first
+      this._Layout()
+      this.Redraw()
+   }
+   ; Ctrl+A: pick every picture shown (filtered); if they all are, none
+   Static _PickAll() {
+      all := true
+      For e in this._list
+         If (NOT e.Folder AND NOT this._sel.Has(e.Path))
+            all := false
+      For e in this._list
+         If NOT e.Folder {
+            If (all)
+               this._sel.Delete(e.Path)
+            Else
+               this._sel[e.Path] := true
+         }
+      this._Layout()
+      this.Redraw()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Ending
+   ;----------------------------------------------------------------------
+   ; Losing the focus closes it (not while its own menu is open)
+   Static _WM_ACTIVATE(GuiObj, wParam, *) {
+      If ((wParam & 0xFFFF) = 0 AND NOT this._done AND NOT this._menuOpen AND NOT this._dialogOpen)
+         this._Finish(false)
+   }
+   /**
+    * End Pick
+    * @param {Integer} open - open the pictures picked (else nothing is opened)
+    */
+   Static _Finish(open) {
+      If (open)
+         For path in this._sel
+            this._result.Files.Push(path)
+      this._done := true
+   }
+   Static _BrowseFinish() {
+      this._result.Browse := true
+      this._Finish(false)
+   }
+   ; Free everything: thumbnails, lists, the window
+   Static _Close() {
+      this._done := true
+      SetTimer(this._hoverTimer, 0)
+      ToolTip
+      this._FreeThumbs()
+      this._all := [], this._list := [], this._sel := Map(), this.Items := []
+      this._DestroyBar()
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

@@ -123,7 +123,19 @@ win10RoundCorners(hWnd, Scale := 1) {
       }
    }
 }
-
+/**
+ * Give the captionless window the standard Windows 11 drop shadow (and border)
+ * by enabling DWM non-client rendering and extending the frame by 1px.
+ * Doesn't work on layered windows.
+ * @param {Integer} hwnd Window handle
+ */
+DropShadow(hwnd) {
+   policy := 2   ; DWMNCRP_ENABLED
+   DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 2, "Int*", &policy, "UInt", 4)
+   mar := Buffer(16, 0)
+   NumPut("Int", 1, "Int", 1, "Int", 1, "Int", 1, mar)
+   DllCall("dwmapi\DwmExtendFrameIntoClientArea", "Ptr", hwnd, "Ptr", mar)
+}
 ;======================================================================
 ; Window Related
 ;======================================================================

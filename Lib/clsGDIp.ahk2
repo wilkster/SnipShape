@@ -1357,6 +1357,20 @@ Class GDIp {
       return pBitmap
    }
    /**
+    * A small copy of an image (GDI+ scales it down; a JPEG's own embedded thumbnail is used
+    * when it has one). The copy is independent of the source, which can be disposed at once.
+    * @param pImage Source image
+    * @param Width Width of the thumbnail
+    * @param Height Height of the thumbnail
+    * @returns {Ptr} Handle to the thumbnail bitmap (caller disposes it), 0 on failure
+    */
+   Static GetImageThumbnail(pImage, Width, Height) {
+      if (res := DllCall("gdiplus\GdipGetImageThumbnail", "Ptr", pImage, "UInt", Width, "UInt", Height
+         , "Ptr*", &pThumb := 0, "Ptr", 0, "Ptr", 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return pThumb
+   }
+   /**
     * Create a GDI+ bitmap from an image (PNG, BMP, JPEG...) in an IStream. The bitmap holds
     * its own reference to the stream, so the caller can release the stream afterwards.
     * @param pStream IStream pointer

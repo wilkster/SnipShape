@@ -48,7 +48,8 @@ mark up the snip.
   Windows 11 rounded corners are kept.
 - Snip the last area again, or capture after a 3, 5 or 10 second delay for menus and tooltips.
 - Capture straight to the clipboard, or OCR the selected area to text or an HTML table.
-- Open pictures from the clipboard, a file dialog, or Explorer's right-click menu as snips.
+- Open saved snips from a thumbnail gallery (folders, filter by name, pick several), or pictures from the clipboard,
+  a file dialog, or Explorer's right-click menu as snips.
 
 See [Snipping Overview](UserGuide.md#-snipping-overview).
 

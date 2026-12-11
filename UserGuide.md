@@ -12,6 +12,7 @@ requirements, see the [Readme](Readme.md).
     - [🔁 Snip the last area again](#-snip-the-last-area-again)
     - [⏳ Delayed capture](#-delayed-capture)
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
+    - [🖼️ Open saved snips (gallery)](#️-open-saved-snips-gallery)
     - [📂 Open pictures from Explorer](#-open-pictures-from-explorer)
     - [⌨️ Hotkeys on Snip Surface](#️-hotkeys-on-snip-surface)
       - [💾 Copying and saving](#-copying-and-saving)
@@ -153,6 +154,38 @@ and Windows flyouts (Start, Quick Settings) that close when a key is pressed or 
 Image files opened this way (png, jpg, bmp, gif, ico, wmf, tif) load like File Open: a snip saved by SnipShape
 reopens with its shapes still editable.
 
+### 🖼️ Open saved snips (gallery)
+
+**Open Saved Snips** (Ctrl-E on a snip, the snip's right-click menu, or the tray menu) opens a file dialog. Turn on
+**Open saved snips in the gallery** (Gallery page of the [Settings window](#️-settings-window)) to get a gallery of the
+pictures in your snip folder instead: its folders first, then the pictures, newest first, as thumbnails. A snip saved
+by SnipShape reopens with its shapes still editable.
+
+| **In the gallery**                 | **Action**                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Click a picture                    | Open it (and any others picked)                                                                 |
+| Ctrl+click a picture               | Pick it (or unpick it), to open several; then **Open** or Enter                                 |
+| Ctrl+A                             | Pick every picture shown; again to unpick them                                                  |
+| Click a folder                     | Show the pictures in it; **Up** or Backspace goes back                                          |
+| Type                               | Show only the pictures whose name has the text (e.g. `12-09` or `20:48`); Enter opens the first |
+| Backspace / Esc                    | Delete a letter of the filter / clear the filter; Esc with no filter closes the gallery         |
+| Arrow keys, Page Up/Down, Home/End | Move through the pictures; Enter opens the one marked, Ctrl+Space picks it                      |
+| Mouse wheel                        | Scroll a row at a time                                                                          |
+| F2                                 | Rename the picture marked by the arrow keys (with its `.json` sidecar); a `:` becomes `˸`        |
+| Right-click a picture              | Open, Rename…, Show in Explorer, Copy Path, Move to Recycle Bin                                 |
+| Browse…                            | The file dialog, for pictures in any other folder                                               |
+
+Clicking anywhere outside the gallery closes it. Hover over a picture to see its file name, date and size. Names of
+snips saved by SnipShape are shown without the ✂️ and with a plain `:` in the time.
+
+The **Gallery** page of the [Settings window](#️-settings-window) has its settings, used the next time it opens:
+
+- **Open saved snips in the gallery**: off by default (the file dialog).
+- **Columns** and **Rows**: the grid, 5 by 3 by default (fewer on a small monitor); the wheel scrolls the rest.
+- **Thumbnail width**: pixels at 100% scaling, 176 by default; the height follows (176 x 120).
+
+Thumbnails are made while the gallery is open and all freed when it closes, so it uses no memory the rest of the time.
+
 ### 📂 Open pictures from Explorer
 
 Turn on **Explorer Menu: Edit in SnipShape** in the tray menu. It adds two entries for picture files
@@ -207,7 +240,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-C                   | Copy the snip and shapes to the clipboard (minimizing snip), see [💾 Copying and saving](#-copying-and-saving). With a shape's focus border showing (selected, or under the mouse), copies only that shape (see [Copying and pasting shapes](#copying-and-pasting-shapes)) |
 | Ctrl-X                   | Cut the snip and shapes to the clipboard (closing snip)                                                                  |
 | Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (Ctrl-dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it |
-| F2                       | Rename the snip (also on the snip's right-click menu). Only the base name changes; if the snip has a file, it is renamed on disk (with its `.json` sidecar), otherwise Ctrl-S saves under the new name |
+| F2                       | Rename the snip (also on the snip's right-click menu). Only the base name changes; if the snip has a file, it is renamed on disk (with its `.json` sidecar), otherwise Ctrl-S saves under the new name. A `:` typed becomes `˸` (as in the time of saved snips) |
 | Ctrl-J                   | Save the snip to both the clipboard and Screenshot folder                                                                |
 | Ctrl-V                   | Paste at the mouse: shapes copied in SnipShape (see [Copying and pasting shapes](#copying-and-pasting-shapes)), else text as a new text shape, else an image as a picture shape |
 | Ctrl-P                   | Open a dialog box to add a picture from a file as a new shape                                                            |
@@ -230,7 +263,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-Y                   | Redo the last undo action on the snip                                                                                    |
 | Ctrl-Down                | Minimize all Snips                                                                                                       |
 | Ctrl-Up                  | Restore the other snips                                                                                                  |
-| Ctrl-E                   | Open a saved snip or screenshot (shapes saved with it are editable again)                                               |
+| Ctrl-E                   | Open saved snips or screenshots: a file dialog, or the [gallery](#️-open-saved-snips-gallery) (shapes saved with them are editable again) |
 | **Snip HotKey**          | **Scaling Action**                                                                                                       |
 | = / - (or Numpad + / -)  | Zoom in or out of Snip to enlarge/reduce its size                                                                        |
 | Ctrl-Scroll Wheel        | Zoom in or out of Snip to enlarge/reduce its size                                                                        |
@@ -1019,7 +1052,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Confirm Snip Close if it has Shapes (toggle)
 - Export Edge (Default): None, Border or Shadow around copied, saved, dragged and uploaded images, for snips without
   their own choice (see [Copying and saving](#-copying-and-saving))
-- Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened.
+- Open Saved Snips: a file dialog, or the [gallery](#️-open-saved-snips-gallery) of saved snips and screenshots when
+  it is turned on in Settings; if the snip has shapes, they will be editable when reopened.
   Any picture opens as a snip: png, jpg, bmp, gif, wmf, icons (.ico) and cursors (.cur)
 - Explorer Menu: Edit in SnipShape (toggle): adds "Edit in SnipShape" to the right-click menu of picture files and a
   Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))

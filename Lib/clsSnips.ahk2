@@ -568,17 +568,24 @@ Class Snips {
          MyMenu.UnCheck(ItemName)
    }
    /**
-    * Display a file-open dialog and load the selected image as a new snip
+    * Pick saved snips in the gallery (SnipGallery) and open each as a new snip; its
+    * Browse... button, or the gallery turned off (SnipGallery.Enabled), shows the file-open
+    * dialog instead
     * @returns {Integer} Count of files opened
     */
    Static OpenSnipDialog(*) {
-      If (SnipObj := Snips.IsValid(WinActive("A"))) {
-         hook := PreDialog(SnipObj)
-      } else {
-         hook := FileDialogHook() ; Needed for tray launch in some cases
+      SnipObj := Snips.IsValid(WinActive("A"))
+      picked := SnipGallery.Enabled ? SnipGallery.Pick() : { Files: [], Browse: true }
+      SelectedFiles := picked.Files
+      If (picked.Browse) {
+         If (SnipObj AND WinExist(SnipObj.hWnd)) {
+            hook := PreDialog(SnipObj)
+         } else {
+            hook := FileDialogHook() ; Needed for tray launch in some cases
+         }
+         SelectedFiles := FileSelect("M", SETTINGS.SavePath_Image, "Select Screenshots to Open", "Picture (*.png; *.ico; *.cur; *.bmp; *.gif; *.jpg; *.WMF)")
+         hook := unset
       }
-      SelectedFiles := FileSelect("M", SETTINGS.SavePath_Image, "Select Screenshots to Open", "Picture (*.png; *.ico; *.cur; *.bmp; *.gif; *.jpg; *.WMF)")
-      hook := unset
       ; IDEA - save last folder in settings?
       Count := 0
       For SelectedFile in SelectedFiles {
