@@ -546,32 +546,34 @@ MouseGetScreenPos(&X, &Y) {
    return res
 }
 /**
- * Return the mouse location relative to a window's top-left corner (its frame, as
- * WinGetPos; the same as its client area for a window without a caption or border)
+ * Return the mouse location relative to a window's client area (the same as its
+ * top-left corner, as WinGetPos, for a window without a caption or border: snips, bars)
+ * POINT passed as an Int64 (no struct objects): this runs every frame in drag loops
  * @param hWnd Handle to the window
  * @param X Return X location
  * @param Y Return Y location
- * @returns {Integer} true on success; false if the window has no rectangle (X/Y are
+ * @returns {Integer} true on success; false if ScreenToClient fails (X/Y are
  *   then screen coordinates)
  */
 MouseGetWindowPos(hWnd, &X, &Y) {
-   MouseGetScreenPos(&X, &Y)
-   If NOT WinGetRect(&wX, &wY, , , hWnd)
-      Return false
-   X -= wX, Y -= wY
-   Return true
+   DllCall("User32\GetCursorPos", "Int64*", &pt := 0)
+   ok := DllCall("User32\ScreenToClient", "Ptr", hWnd, "Int64*", &pt)
+   X := pt << 32 >> 32, Y := pt >> 32   ; signed: monitors left of / above the primary
+   Return ok
 }
 /**
- * Move the mouse to a location relative to a window's top-left corner (its frame)
+ * Move the mouse to a location relative to a window's client area (its top-left
+ * corner for a window without a caption or border)
  * @param hWnd Handle to the window
  * @param X location
  * @param Y location
- * @returns {Integer} SetCursorPos Result (0 if the window has no rectangle)
+ * @returns {Integer} SetCursorPos Result (0 if ClientToScreen fails)
  */
 MouseSetWindowPos(hWnd, X, Y) {
-   If NOT WinGetRect(&wX, &wY, , , hWnd)
+   pt := (Round(Y) << 32) | (Round(X) & 0xFFFFFFFF)   ; POINT as an Int64 (bit ops need integers)
+   If NOT DllCall("User32\ClientToScreen", "Ptr", hWnd, "Int64*", &pt)
       Return 0
-   Return SetCursorPos(wX + X, wY + Y)
+   Return SetCursorPos(pt << 32 >> 32, pt >> 32)
 }
 /**
  * Show a menu at a screen position. Menu.Show reads X/Y in the Menu CoordMode
