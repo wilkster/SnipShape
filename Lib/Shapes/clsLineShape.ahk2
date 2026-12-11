@@ -17,6 +17,10 @@
  * Handles drawing and management of linear shapes including arrows, lines, brackets, and connectors.
  */
 Class LineShape extends commonShape {
+   ; Tension of the cardinal curve through a bent line's start, control point and end
+   ; (0 = two straight segments, 0.5 = GDI+ default). Used by the drawn curve, its outline
+   ; and the tapered arrow's hand-built Beziers, so they always match.
+   Static CurveTension := 0.6
 
    /**
     * Initializes the LineShape instance with default values based on the specific shape type
@@ -167,7 +171,7 @@ Class LineShape extends commonShape {
             If (this.pOutline) {
                oPath := GDIp.Path(G)
                If (bend)
-                  oPath.AddPathCurve2(bend)
+                  oPath.AddPathCurve2(bend, LineShape.CurveTension)
                Else
                   oPath.AddPathLine(dX1, dY1, dX2, dY2)
                oPath.WidenPath(this.pPrime)
@@ -512,13 +516,13 @@ Class LineShape extends commonShape {
     * cardinal curve through start, control point and end. The shaft widens from 0 at
     * the start to T where it meets the head; the head (base width W, length H, shaft
     * joins I in front of the base) points from the curve point H before the end to the end.
-    * The curve is the same one GDI+ draws for AddPathCurve2 at tension 0.5 (cubic
+    * The curve is the same one GDI+ draws for AddPathCurve2 at LineShape.CurveTension (cubic
     * Beziers with control points tension/3 along the neighbouring chords).
     * @param {Array} pts - [[start], [control point], [end]]
     * @returns {Array|Integer} polygon points, or 0 if the curve is too short for a head
     */
    _TaperCurvePolygon(pts, T, W, H, I) {
-      k := 0.5 / 3
+      k := LineShape.CurveTension / 3
       P0 := pts[1], P1 := pts[2], P2 := pts[3]
       ; (AHK names are case-insensitive: no t/n/i locals, they would be T/N/I)
       ; Two cubic segments: P0 -> P1 -> P2
@@ -610,12 +614,12 @@ Class LineShape extends commonShape {
    }
 
    /**
-    * Draw an open cardinal curve (GDI+ default tension 0.5) through the points.
+    * Draw an open cardinal curve (tension LineShape.CurveTension) through the points.
     * Pen caps (arrowheads) follow the curve's direction at its ends.
     */
    _DrawCurve(G, pen, pts) {
       P := GDIp.Path(G)
-      P.AddPathCurve2(pts, 0.5)
+      P.AddPathCurve2(pts, LineShape.CurveTension)
       P.DrawPath(pen)
    }
 
