@@ -310,11 +310,16 @@ Class DrawnBar {
       MouseGetScreenPos(&sX, &sY)
       WinGetPos(&wX, &wY,,, this.hWnd)
       this.Dragging := true
+      lastX := sX, lastY := sY
       Try {
+         ; One step per composed frame, moved only when the mouse has
          While GetKeyState("LButton", "P") {
-            Sleep(10)
+            GDI.WaitFrame()
             MouseGetScreenPos(&mX, &mY)
-            WinMove(wX + mX - sX, wY + mY - sY,,, this.hWnd)
+            If (mX != lastX OR mY != lastY) {
+               WinMove(wX + mX - sX, wY + mY - sY,,, this.hWnd)
+               lastX := mX, lastY := mY
+            }
          }
       } Finally {
          this.Dragging := false

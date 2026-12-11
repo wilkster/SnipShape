@@ -692,7 +692,9 @@ Class Shapes {
             W := Abs(shapeStart.X - mouseNew.X)
             H := Abs(shapeStart.Y - mouseNew.Y)
             
-            surfSource.GraphicsClear(0)
+            ; Freehand clears the surface itself (MyPoints.DrawCurve): don't clear it twice
+            If (ShapeObj.Source != "FreeHand")
+               surfSource.GraphicsClear(0)
             ;----------------------------------------------------------------------
             ; Make real-time adjustments based on shape and shift key
             ; Also draw the apprpriate shape
@@ -1662,7 +1664,7 @@ Class Shapes {
 
       SnipObj.GetPos(&gX, &gY, &gW, &gH)
       GDIp.CreateRect(&Rect, 0, 0, gW, gH)
-      Pt := wY << 32 | wX
+      Pt := Round(wY) << 32 | (Round(wX) & 0xFFFFFFFF)   ; POINT as an Int64
       If ( NOT PtInRect(Rect, Pt)) {
          wX := round(0.5 * gW)
          wY := round(0.5 * gH)
