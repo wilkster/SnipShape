@@ -16,7 +16,8 @@
 ; Top-level code: runs as the script loads, before any class whose static __New builds a
 ; menu (libMisc is the first file loaded), so every menu can use it.
 ;@reference libMisc.d.ahk
-Menu.Prototype.DefineProp("AddEntry", { Call: MenuAddEntry })
+Menu.Prototype.DefineProp("AddEntry", { Call: AddEntry })
+Menu.Prototype.DefineProp("SetEntryIcon", { Call: SetEntryIcon })
 ; Full path of an icon name without a path (Settings replaces it to look in its asset folders)
 Menu.Prototype.DefineProp("IconFile", { Call: (m, name) => name })
 /**
@@ -25,21 +26,66 @@ Menu.Prototype.DefineProp("IconFile", { Call: (m, name) => name })
  * @param {Menu} this - the menu (called as a method)
  * @param {String} Title - item text
  * @param {Func|Menu} Callback - function called when the item is picked, or a submenu
- * @param {String} [Icon] - icon file: a bare name (found by Menu.Prototype.IconFile),
- *   a full path, or "HICON:*<handle>"/"HBITMAP:*<handle>". Menus need .ico/.cur/.exe (a png's
- *   transparent pixels show black). A file that can't be loaded throws, as SetIcon does.
+ * @param {String} [Icon] - icon file, as SetEntryIcon takes it. An icon that can't be
+ *   loaded is logged (LogMissingAsset) and the item is added without it.
  * @param {Integer} [IconNumber] - icon number in a multi-icon file (SetIcon's IconNumber)
  * @returns {Menu} the menu, so calls can be chained
  */
-MenuAddEntry(this, Title, Callback, Icon := "", IconNumber?) {
+AddEntry(this, Title, Callback, Icon := "", IconNumber?) {
    this.Add(Title, Callback)
-   If (Icon != "") {
-      ; A bare name is looked up (IconFile); a path (C:\..., \\server\..., .\...) or a handle is used as is
-      If NOT RegExMatch(Icon, "i)^([a-z]:|\\\\|\.{1,2}\\|HICON:|HBITMAP:)")
-         Icon := this.IconFile(Icon)
-      this.SetIcon(Title, Icon, IconNumber?)
-   }
+   If (Icon != "")
+      this.SetEntryIcon(Title, Icon, IconNumber?)
    Return this
+}
+/**
+ * Menu.SetEntryIcon(Item, Icon, IconNumber?): SetIcon that doesn't throw. An icon that
+ *   is missing or can't be loaded is logged once (LogMissingAsset) and the item has none.
+ * @param {Menu} this - the menu (called as a method)
+ * @param {String} Item - item text or position ("3&"), as SetIcon takes it
+ * @param {String} Icon - a bare name (found by Menu.Prototype.IconFile), a full path, or
+ *   "HICON:*<handle>"/"HBITMAP:*<handle>". Menus need .ico/.cur/.exe (a png's transparent
+ *   pixels show black).
+ * @param {Integer} [IconNumber] - icon number in a multi-icon file (SetIcon's IconNumber)
+ * @returns {Integer} 1 if the icon was set
+ */
+SetEntryIcon(this, Item, Icon, IconNumber?) {
+   ; A bare name is looked up (IconFile); a path (C:\..., \\server\..., .\...) or a handle is used as is
+   If NOT RegExMatch(Icon, "i)^([a-z]:|\\\\|\.{1,2}\\|HICON:|HBITMAP:)")
+      Icon := this.IconFile(Icon)
+   Try {
+      this.SetIcon(Item, Icon, IconNumber?)
+      Return 1
+   } Catch Error {
+      LogMissingAsset(Icon, "menu icon")
+      Return 0
+   }
+}
+/**
+ * Report a program picture (menu icon, cursor, button picture) that is missing or can't be
+ * loaded, once per file: to the debug output at once, and to the user in a message box
+ * shortly after (one box listing every file found missing meanwhile). The box is deferred
+ * so the caller (a menu being built, the cursor message handler) carries on without it.
+ * @param {String} file - full path or name of the picture
+ * @param {String} [what="picture"] - what it is for, e.g. "menu icon", "cursor"
+ */
+LogMissingAsset(file, what := "picture") {
+   Static logged := Map(), pending := []
+   If logged.Has(file)
+      Return
+   logged[file] := 1
+   OutputDebug("(W) AHK2 Missing or damaged " what ": " file)
+   pending.Push(what ": " file)
+   If (pending.Length = 1)
+      SetTimer(ShowMissing, -500)
+
+   ShowMissing() {
+      list := ""
+      For line in pending
+         list .= "`n" line
+      pending.Length := 0
+      MsgBox("These program pictures are missing or damaged, so they are not shown:`n" list
+         "`n`nReinstall SnipShape or put the files back in the assets folder.", "SnipShape", 0x40030)
+   }
 }
 ;======================================================================
 ; Theme Related

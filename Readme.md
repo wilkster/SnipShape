@@ -80,6 +80,8 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
 - Save as PNG with the shapes stored inside it, so a reopened snip can still be edited; export to png, bmp, jpg or
   tif at various sizes.
 - Ctrl-drag a snip into another app, or upload it to Catbox, Litterbox, ImgBB or Imgur and get the link.
+- Optional snip history: every snip is kept for a set number of days, saved or not, with Open History and Reopen
+  Last Closed.
 
 See [Copying and saving](UserGuide.md#-copying-and-saving).
 

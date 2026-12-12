@@ -21,8 +21,26 @@
       IDC_UPARROW     := 32516 IDC_WAIT        := 32514 
    */
 
+/**
+ * Map of cursor handles by name (and shape number). A name with no cursor gives the standard
+ * pointer instead of throwing (lookups run in the WM_SETCURSOR handler), and the missing
+ * .cur file is reported once (LogMissingAsset). Has() still tells whether a cursor is loaded.
+ */
+Class CursorMap extends Map {
+   __Item[key] {
+      get {
+         If this.Has(key)
+            Return super[key]
+         If (key is String)   ; custom cursors are named by their file in assets\cursors
+            LogMissingAsset(SETTINGS.CursorPath . key . ".cur", "cursor")
+         Return this.Has("Pointer") ? super["Pointer"] : 0
+      }
+      set => super[key] := value
+   }
+}
+
 Class Cursor {
-   Static Cursors          := Map(), Cursors.CaseSense := "Off"
+   Static Cursors          := CursorMap(), Cursors.CaseSense := "Off"
    Static SetCur           := GetModHandle("SetCursor", "User32")
    Static MoveResizeCursor := 0
    Static ResizeBox        := 9 * A_ScreenDPI / 96
@@ -50,15 +68,24 @@ Class Cursor {
          If (A_LoopFileExt ~= "i)cur|ani") {
             SplitPath(A_LoopFileFullPath, , , , &baseName)
             ; 3 GDI + 1 user objects per cursor
-            this.Cursors[baseName] := this.LoadFileCursor(A_LoopFileFullPath) ; 3 gdi resources per cursor
+            If (hCur := this.LoadFileCursor(A_LoopFileFullPath))   ; 3 gdi resources per cursor
+               this.Cursors[baseName] := hCur
+            Else
+               LogMissingAsset(A_LoopFileFullPath, "cursor")   ; damaged: the pointer is used instead
             ; logGDI("Cursor File " A_LoopFileFullPath)
          }
       }
       ; logGDI(I " Cursor Files Loaded") ; 3 gdi per cursor
       ; If custom cursors have shape names then use them, otherwise default to standard pointer
       For shapeNum, shName in Shapes.ShapeName {
-         shName := Trim(StrSplit(shName, "-")[1])
-         this.Cursors[shapeNum] := this.Cursors.Get(shName, this.Cursors["Pointer"])
+         parts  := StrSplit(shName, "-")
+         shName := Trim(parts[1])
+         ; Retired shapes (no hotkey, kept for old snip files) have no cursor file: the pointer,
+         ; quietly. Others report a missing file (CursorMap) and get the pointer too.
+         If (Trim(parts[2] ?? "") = "")
+            this.Cursors[shapeNum] := this.Cursors.Get(shName, this.Cursors["Pointer"])
+         Else
+            this.Cursors[shapeNum] := this.Cursors[shName]
       }
       this.Cursors["Text"] := this.Cursors.Get("Text", this.Cursors["Pointer"])
       

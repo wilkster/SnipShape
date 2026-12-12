@@ -13,6 +13,7 @@ requirements, see the [Readme](Readme.md).
     - [⏳ Delayed capture](#-delayed-capture)
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
     - [📂 Open pictures from Explorer](#-open-pictures-from-explorer)
+    - [🕘 Snip history](#-snip-history)
     - [⌨️ Hotkeys on Snip Surface](#️-hotkeys-on-snip-surface)
       - [💾 Copying and saving](#-copying-and-saving)
       - [☁️ Uploading a snip](#️-uploading-a-snip)
@@ -168,6 +169,24 @@ Starting SnipShape without files while it is running restarts it, as before.
 
 Turning the option off removes both entries. The entries start the program that turned them on (SnipShape.exe, or
 the script with its AutoHotkey); if SnipShape moves, it updates them the next time it starts.
+
+### 🕘 Snip history
+
+SnipShape can keep every snip in a history folder, so a snip closed by mistake, or never saved, can be opened
+again. It is off by default: set **History days to keep** on the General page of the
+[Settings window](#️-settings-window) to the number of days to keep (0 turns it off).
+
+- A snip is written to the history folder when it is captured, and again when it closes, whether or not you saved
+  it. A snip opened from a file is written only if you changed it. Captures straight to the clipboard are kept too.
+- The files are normal PNGs with the shapes stored inside, like a saved snip, so any of them opens as a snip with its
+  shapes still editable. Reopening a history snip and closing it updates that same file.
+- File names give the time, the program and window title under the snip, and the size, for example
+  `2026-12-12 14.30.05 - chrome - Pull requests (812x430).png`, so Explorer can sort and search them.
+- Files older than the days kept are deleted when SnipShape starts and every 6 hours after that.
+- **Open History** (tray menu and snip right-click menu) opens a file dialog on the history folder.
+- **Reopen Last Closed** (tray menu) opens the snip closed last. After a restart it opens the newest history file.
+- The folder is `%AppData%\SnipShape\History` unless you pick another one with **History folder** on the same page.
+  It is created the first time a snip is written.
 
 ### ⌨️ Hotkeys on Snip Surface
 
@@ -1041,6 +1060,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
   their own choice (see [Copying and saving](#-copying-and-saving))
 - Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened.
   Any picture opens as a snip: png, jpg, bmp, gif, wmf, icons (.ico) and cursors (.cur)
+- Open History: the same dialog on the [snip history](#-snip-history) folder
+- Reopen Last Closed: opens the snip closed last (see [Snip history](#-snip-history))
 - Explorer Menu: Edit in SnipShape (toggle): adds "Edit in SnipShape" to the right-click menu of picture files and a
   Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))
 - Settings: opens the [Settings window](#️-settings-window)

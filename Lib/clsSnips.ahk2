@@ -122,6 +122,8 @@ Class Snips {
       this.AddMenuCheck("Explorer Menu: Edit in SnipShape", "ExplorerMenu")
       this.TrayMenu.Add()
       this.TrayMenu.AddEntry("Open Saved Snips", Snips.OpenSnipDialog.Bind(this), "Edit.ico") ; Creates a new menu item.
+      this.TrayMenu.AddEntry("Open History", Snips.OpenHistoryDialog.Bind(this), "History.ico")
+      this.TrayMenu.AddEntry("Reopen Last Closed", History.ReopenLast.Bind(History), "Reopen.ico")
       this.TrayMenu.Add()
       this.TrayMenu.AddEntry("Settings...", (*) => SettingsEditor.Show(), "Settings.ico")
       this.TrayMenu.AddEntry("Edit Settings File", (*) => Run(SETTINGS.File), "Settings.ico") ; Creates a new menu item.
@@ -571,13 +573,31 @@ Class Snips {
     * Display a file-open dialog and load the selected image as a new snip
     * @returns {Integer} Count of files opened
     */
-   Static OpenSnipDialog(*) {
+   Static OpenSnipDialog(*) => Snips.OpenFolderDialog(SETTINGS.SavePath_Image, "Select Screenshots to Open")
+   /**
+    * Display a file-open dialog on the history folder (clsHistory) and open the selected snips
+    * @returns {Integer} Count of files opened
+    */
+   Static OpenHistoryDialog(*) {
+      If NOT DirExist(History.Folder) {
+         qTrayTip(History.Enabled ? "No snip history yet" : "Snip history is off (Settings, History days)", 2)
+         Return 0
+      }
+      Return Snips.OpenFolderDialog(History.Folder, "Select Snips from History to Open")
+   }
+   /**
+    * File-open dialog on a folder; each selected picture opens as a snip
+    * @param {String} folder
+    * @param {String} title - dialog title
+    * @returns {Integer} Count of files opened
+    */
+   Static OpenFolderDialog(folder, title) {
       If (SnipObj := Snips.IsValid(WinActive("A"))) {
          hook := PreDialog(SnipObj)
       } else {
          hook := FileDialogHook() ; Needed for tray launch in some cases
       }
-      SelectedFiles := FileSelect("M", SETTINGS.SavePath_Image, "Select Screenshots to Open", "Picture (*.png; *.ico; *.cur; *.bmp; *.gif; *.jpg; *.WMF)")
+      SelectedFiles := FileSelect("M", folder, title, "Picture (*.png; *.ico; *.cur; *.bmp; *.gif; *.jpg; *.WMF)")
       hook := unset
       ; IDEA - save last folder in settings?
       Count := 0
@@ -906,6 +926,7 @@ Class Snips {
             radius := Radius ?? Settings.CornerRadiusAt(Area.X + Area.W // 2, Area.Y + Area.H // 2)
             If (radius > 0)
                SnipObj.RoundSnipCorners(radius)
+            History.Captured(SnipObj)
             If (SaveFile) {
                SnipObj.Snip2File(SETTINGS.SavePath_Image)
                SnipObj.flashBorder()
@@ -924,6 +945,7 @@ Class Snips {
             GDI.GetHBitmapDimensions(hBitmap, &W, &H)
             ; DPI of the monitor the area was on (its centre)
             dpi := MonDPIatPoint(Area.X + Area.W // 2, Area.Y + Area.H // 2)
+            History.CapturedBitmap(hBitmap, Area, dpi)   ; before the clipboard takes hBitmap
             If (SaveFile) {
                msg := "Clipped Area to Clipboard/File: " W " x " H " pixels"
                this.SaveHBitMapFile(hBitmap, SETTINGS.SavePath_Image, , dpi)
@@ -1126,6 +1148,7 @@ Class Snips {
             SnipObj.AddSnipPic(hBitmap)
             ; Shift by margin so picture lays over the real image
             SnipObj.Show('x' Area.X ' y' Area.Y) ; NA -> want active
+            History.Captured(SnipObj, "Clipboard")
             Return SnipObj.hWnd
          } Else {
             warning("Failed to get a bitmap from the clipboard")
@@ -1163,6 +1186,7 @@ Class Snips {
       If FileExist(sFile) {
          If (SnipObj := FileObject.LoadSnip(sFile)) {
             Upload.LoadMeta(SnipObj, sFile)   ; links of earlier uploads, if any
+            SnipObj.Edited := 0   ; recreating its shapes isn't a change (history on close)
             ButtonBar.Show(SnipObj.Hwnd)
          } Else {
             warning("Failed to load Snip File " sFile)

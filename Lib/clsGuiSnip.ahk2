@@ -37,8 +37,10 @@ Class GuiSnip extends Gui {
       this._DrawMode            := 0
       this.lastDrawn            := 0   ; shape drawn last in this draw mode (shape bar)
       this.Counter              := 0
+      this.Edited               := 0   ; changed since opened or last written to history (Dirty setter)
+      this.HistoryFile          := ""  ; this snip's file in the history folder (clsHistory)
       this.Dirty                := 0
-      this.Title                := "SnipShapeWindow - " this.Time . ' (' this._Area.W 'x' this._Area.H ')'
+      this.Title               := "SnipShapeWindow - " this.Time . ' (' this._Area.W 'x' this._Area.H ')'
       this._FileName            := ""
       this.Uploads              := []   ; upload records (clsUpload), kept in a saved PNG
       this.BrushMap             := Map()
@@ -109,6 +111,9 @@ Class GuiSnip extends Gui {
          ShapeSelect.Clear()
       ; So is the focus rectangle while it shows here: let go of it before the window goes
       focusBorder.Release(this.hWnd)
+      ; Keep it in the history folder (and remember it for Reopen Last Closed) while its
+      ; picture and shapes are still here
+      History.Closing(this)
       ; The shape just drawn points back at this snip (its Gui): a cycle that would keep
       ; the snip, its pictures and shapes alive when it closes still in a draw mode
       this.lastDrawn := 0
@@ -769,6 +774,19 @@ Class GuiSnip extends Gui {
     * Setting this property also updates the window title to the base filename.
     * @type {String}
     */
+   /**
+    * Unsaved changes (Close asks to save; copy and save clear it). Any change also sets
+    * Edited, which only a history write clears (clsHistory).
+    * @type {Integer}
+    */
+   Dirty {
+      get => this._dirty
+      set {
+         If (Value)
+            this.Edited := 1
+         this._dirty := Value
+      }
+   }
    FileName {
       set {
          SplitPath(value,,,,&baseName)
