@@ -6,6 +6,12 @@
 /** @extends {#Menu} */
 class Menu {
    /**
+    * Create a new Menu object. (The built-in declaration has __New() => void, so Menu()
+    * was typed as returning nothing; static Call sets the type of a constructor call.)
+    * @returns {Menu}
+    */
+   static Call() => Menu
+   /**
     * Add an item and its icon in one call, e.g. myMenu.AddEntry("Copy Snip (Ctrl-C)", handler, "Clipboard.ico")
     * @param {String} Title - item text
     * @param {Func|Menu} Callback - function called when the item is picked, or a submenu
