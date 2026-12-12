@@ -156,7 +156,7 @@ reopens with its shapes still editable.
 
 ### 📂 Open pictures from Explorer
 
-Turn on **Explorer Menu: Edit in SnipShape** in the tray menu. It adds two entries for picture files
+Turn on **Explorer Menu: Edit in SnipShape** in the tray menu's Snip Settings. It adds two entries for picture files
 (png, jpg, jpeg, bmp, gif, tif, tiff, ico) for your user only, no admin rights needed:
 
 - **Edit in SnipShape** on the right-click menu. In Windows 11 it is under **Show more options** (or Shift-right-click,
@@ -1049,25 +1049,28 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Snip Last Area: repeat the last area or window capture (see [Snip the last area again](#-snip-the-last-area-again))
 - Delayed Capture: a snip or clipboard capture after 3, 5 or 10 seconds (see [Delayed capture](#-delayed-capture))
 - OCR selection to clipboard (Words, Lines or Table)
-- Freeze Screen Before Selection (toggle)
-- Dim Screen When Selecting - similar to the built-in snipping tool (toggle)
-- Show snip guides when selecting (toggle)
-- Snips Always On Top (toggle)
-- Minimize Snip After Capture (toggle)
-- Auto Update Clipboard on snip (toggle)
-- Include Metafile in Clipboard (toggle, on by default): copies keep their transparent pixels in OneNote as well as
-  other apps; turn it off only for an older app that reads nothing but bitmaps (see [Copying and saving](#-copying-and-saving))
-- Auto Save clips to the screenshot folder on snip (toggle)
-- Allow Edits to Saved Snips (toggle): saves the shapes with the PNG so a reopened snip can still be edited
-- Confirm Snip Close if it has Shapes (toggle)
+- Screen Settings (submenu of toggles):
+  - Freeze Active Screen Before Selection
+  - Dim Screen When Selecting - similar to the built-in snipping tool
+  - Snip Guides When Selecting
+- Snip Settings (submenu of toggles):
+  - Snips Always On Top
+  - Minimize Snip After Capture
+  - Auto Save Snips to File: saves to the screenshot folder on snip
+  - Allow Edits to Saved Snips: saves the shapes with the PNG so a reopened snip can still be edited
+  - Confirm Snip Close if it has Shapes
+  - Explorer Menu: Edit in SnipShape: adds "Edit in SnipShape" to the right-click menu of picture files and a
+    Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))
+- Clipboard Settings (submenu of toggles):
+  - Auto Update Clipboard on snip
+  - Include Metafile in Clipboard (on by default): copies keep their transparent pixels in OneNote as well as
+    other apps; turn it off only for an older app that reads nothing but bitmaps (see [Copying and saving](#-copying-and-saving))
 - Export Edge (Default): None, Border or Shadow around copied, saved, dragged and uploaded images, for snips without
   their own choice (see [Copying and saving](#-copying-and-saving))
 - Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened.
   Any picture opens as a snip: png, jpg, bmp, gif, wmf, icons (.ico) and cursors (.cur)
 - Open History: the same dialog on the [snip history](#-snip-history) folder
 - Reopen Last Closed: opens the snip closed last (see [Snip history](#-snip-history))
-- Explorer Menu: Edit in SnipShape (toggle): adds "Edit in SnipShape" to the right-click menu of picture files and a
-  Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))
 - Settings: opens the [Settings window](#️-settings-window)
 - Edit Settings File in Notepad to edit additional settings
 

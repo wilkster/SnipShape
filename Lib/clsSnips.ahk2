@@ -97,17 +97,28 @@ Class Snips {
 
       this.TrayMenu.Add()  ; Creates a new menu item.
 
-      this.AddMenuCheck("Freeze Active Screen Before Selection", "captureStatic")
-      this.AddMenuCheck("Dim Screen When Selecting", "dimScreen")
-      this.AddMenuCheck("Snip Guides When Selecting", "snipGuides")
-      this.AddMenuCheck("Snips Always On Top", "topMost")
-      this.TrayMenu.Add()  ; Creates a new menu item.
-      this.AddMenuCheck("Minimize Snip After Capture", "minimizeOnSnip") 
-      this.AddMenuCheck("Auto Update Clipboard", "UpdateClipboard")
-      this.AddMenuCheck("Include Metafile in Clipboard", "noBitmapClip")
-      this.AddMenuCheck("Auto Save Snips to File", "autoSaveToFile")
-      this.AddMenuCheck("Allow Edits to Saved Snips", "SaveSidecar") 
-      this.TrayMenu.Add()  ; Creates a new menu item.
+      ; Check-item settings, grouped in submenus (no icons)
+      this.ScreenMenu := Menu()
+      this.TrayMenu.Add("Screen Settings", this.ScreenMenu)
+      this.AddMenuCheck("Freeze Active Screen Before Selection", "captureStatic", this.ScreenMenu)
+      this.AddMenuCheck("Dim Screen When Selecting", "dimScreen", this.ScreenMenu)
+      this.AddMenuCheck("Snip Guides When Selecting", "snipGuides", this.ScreenMenu)
+
+      this.SnipMenu := Menu()
+      this.TrayMenu.Add("Snip Settings", this.SnipMenu)
+      this.AddMenuCheck("Snips Always On Top", "topMost", this.SnipMenu)
+      this.AddMenuCheck("Minimize Snip After Capture", "minimizeOnSnip", this.SnipMenu)
+      this.AddMenuCheck("Auto Save Snips to File", "autoSaveToFile", this.SnipMenu)
+      this.AddMenuCheck("Allow Edits to Saved Snips", "SaveSidecar", this.SnipMenu)
+      this.AddMenuCheck("Confirm Snip Close if it has Shapes", "confirmClose", this.SnipMenu)
+      this.AddMenuCheck("Explorer Menu: Edit in SnipShape", "ExplorerMenu", this.SnipMenu)
+      ; this.AddMenuCheck("Show Focus Rectangle", "focusRectangle", this.SnipMenu)
+
+      this.ClipMenu := Menu()
+      this.TrayMenu.Add("Clipboard Settings", this.ClipMenu)
+      this.AddMenuCheck("Auto Update Clipboard", "UpdateClipboard", this.ClipMenu)
+      this.AddMenuCheck("Include Metafile in Clipboard", "noBitmapClip", this.ClipMenu)
+
       ; Default export edge; a snip can have its own (snip menu, or right-click the
       ; toolbar's copy/save buttons)
       this.EdgeMenu := Menu()
@@ -115,11 +126,6 @@ Class Snips {
          this.EdgeMenu.Add(edge, this.EdgeMenuHandler.Bind(this))
       this.EdgeMenu.Check(this.ExportEdge)
       this.TrayMenu.Add("Export Edge (Default)", this.EdgeMenu)
-      this.AddMenuCheck("Confirm Snip Close if it has Shapes", "confirmClose")
-
-      ; this.AddMenuCheck("Show Focus Rectangle", "focusRectangle")  
-
-      this.AddMenuCheck("Explorer Menu: Edit in SnipShape", "ExplorerMenu")
       this.TrayMenu.Add()
       this.TrayMenu.AddEntry("Open Saved Snips", Snips.OpenSnipDialog.Bind(this), "Edit.ico") ; Creates a new menu item.
       this.TrayMenu.AddEntry(HotKeys.Label("Open History ({OpenHistory})"), Snips.OpenHistoryDialog.Bind(this), "History.ico")
@@ -525,20 +531,22 @@ Class Snips {
     * Add a checkable menu item that is bound to a boolean settings property
     * @param {String} ItemName - Display text for the menu item
     * @param {String} VarName - Name of the Snips static property to toggle
+    * @param {Menu} [MyMenu] - The menu to add it to (default the tray menu)
     */
-   Static AddMenuCheck(ItemName, VarName) {
-      this.TrayMenu.Add(ItemName, Snips.MenuHandler.Bind(this, VarName))  ; Creates a new menu item.
-      this.SetMenuCheck(VarName, ItemName, this.TrayMenu)
-      this.MenuChecks[VarName] := ItemName
+   Static AddMenuCheck(ItemName, VarName, MyMenu?) {
+      MyMenu := MyMenu ?? this.TrayMenu
+      MyMenu.Add(ItemName, Snips.MenuHandler.Bind(this, VarName))  ; Creates a new menu item.
+      this.SetMenuCheck(VarName, ItemName, MyMenu)
+      this.MenuChecks[VarName] := {Name: ItemName, Menu: MyMenu}
    }
-   Static MenuChecks := Map()   ; tray check items: Snips property -> item name (AddMenuCheck)
+   Static MenuChecks := Map()   ; tray check items: Snips property -> {Name, Menu} (AddMenuCheck)
    /**
     * Update the tray check marks and the Export Edge choice from the settings
     * (after the settings window changed them)
     */
    Static RefreshMenuChecks() {
-      For VarName, ItemName in this.MenuChecks
-         this.SetMenuCheck(VarName, ItemName, this.TrayMenu)
+      For VarName, item in this.MenuChecks
+         this.SetMenuCheck(VarName, item.Name, item.Menu)
       For edge in this.EdgeNames {
          If (edge = this.ExportEdge)
             this.EdgeMenu.Check(edge)
