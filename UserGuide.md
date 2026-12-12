@@ -179,12 +179,16 @@ again. It is off by default: set **History days to keep** on the General page of
 - A snip is written to the history folder when it is captured, and again when it closes, whether or not you saved
   it. A snip opened from a file is written only if you changed it. Captures straight to the clipboard are kept too.
 - The files are normal PNGs with the shapes stored inside, like a saved snip, so any of them opens as a snip with its
-  shapes still editable. Reopening a history snip and closing it updates that same file.
+  shapes still editable. Reopening a history snip and closing it updates that same file (if you changed it).
+- A snip opened from history saves (Ctrl-S) like a new snip: to the snip folder, named by date and time as usual.
+  Its history file still gets the latest version when it closes.
 - File names give the time, the program and window title under the snip, and the size, for example
   `2026-12-12 14.30.05 - chrome - Pull requests (812x430).png`, so Explorer can sort and search them.
 - Files older than the days kept are deleted when SnipShape starts and every 6 hours after that.
 - **Open History** (tray menu and snip right-click menu) opens a file dialog on the history folder.
 - **Reopen Last Closed** (tray menu) opens the snip closed last. After a restart it opens the newest history file.
+- Both can have a hotkey: **Open history** and **Reopen last closed snip** on the Hotkeys page of the Settings window
+  (`OpenHistory` and `ReopenLastClosed` in `[HotKey]`), no key by default. The menus show the key once one is set.
 - The folder is `%AppData%\SnipShape\History` unless you pick another one with **History folder** on the same page.
   It is created the first time a snip is written.
 
@@ -1148,5 +1152,7 @@ Choose `Settings...` from the tray menu to change SnipShape's settings without e
 | `SnipWindowPick=`                | Start Snip Window or Control (no default key)                                                       |
 | `SnipLastArea=`                  | Repeat the last area or window capture (no default key)                                             |
 | `SnipDelayed=`                   | Start a delayed capture (snip) after `[Snips] Capture Delay=5` seconds (no default key)             |
+| `OpenHistory=`                   | Open the file dialog on the [snip history](#-snip-history) folder (no default key)                  |
+| `ReopenLastClosed=`              | Reopen the snip closed last (no default key)                                                        |
 | `SnipArea1Step1=^#Lbutton`       | Start a snip of the screen using the one step method (keep hotkey down while dragging)              |
 | `ClipArea1Step1=!#Lbutton`       | Start a clipboard capture of the screen using the one step method (keep hotkey down while dragging) |

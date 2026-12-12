@@ -81,6 +81,33 @@ Class History {
    }
 
    /**
+    * A snip was opened from a file (Snips.CreateSnipFromFile). One from the history folder
+    * keeps that file as its history file (written there when it closes, if changed) and is
+    * otherwise treated as a snip never saved: Ctrl-S saves it to the snip folder under the
+    * usual new-snip name, and F2 names it there, instead of in the history folder.
+    * @param {GuiSnip} SnipObj
+    * @param {String} fileName - the file it was opened from
+    */
+   Static Opened(SnipObj, fileName) {
+      If NOT this.IsHistoryFile(fileName)
+         Return
+      SnipObj.HistoryFile := fileName
+      SnipObj.FromHistory := 1
+      SnipObj.FileName := ""
+      SnipObj.Title := "SnipShapeWindow - " SnipObj.BaseName   ; the FileName setter emptied it
+   }
+
+   /**
+    * A PNG in the history folder
+    * @param {String} fileName
+    * @returns {Integer}
+    */
+   Static IsHistoryFile(fileName) {
+      SplitPath(fileName, , &dir, &ext)
+      Return (dir != "" AND ext = "png" AND RTrim(dir, "\") "\" = this.Folder)
+   }
+
+   /**
     * A snip is closing (GuiSnip.Destroy, before its shapes are cleared). A snip with a
     * history file is written again; a snip opened from a file gets a history file only if
     * it was changed since it was opened. Remembers the file for Reopen Last Closed.
@@ -92,17 +119,14 @@ Class History {
       SnipObj.HistoryDone := 1
       Try {
          If (this.Enabled) {
-            If (NOT SnipObj.HistoryFile AND SnipObj.Edited) {
-               ; Opened from a file in the history folder: that is its history file
-               SplitPath(SnipObj.FileName, , &dir, &ext)
-               If (dir AND ext = "png" AND RTrim(dir, "\") "\" = this.Folder)
-                  SnipObj.HistoryFile := SnipObj.FileName
-               Else
-                  SnipObj.HistoryFile := this.NewName(SnipObj.FileName ? this._BaseName(SnipObj.FileName) : "Snip", , , SnipObj)
-            }
-            If (SnipObj.HistoryFile AND this.Write(SnipObj)) {
-               this.LastClosed := SnipObj.HistoryFile
-               Return
+            If (NOT SnipObj.HistoryFile AND SnipObj.Edited)
+               SnipObj.HistoryFile := this.NewName(SnipObj.FileName ? this._BaseName(SnipObj.FileName) : "Snip", , , SnipObj)
+            If (SnipObj.HistoryFile) {
+               ; A snip reopened from history is written again only if it changed
+               If ((SnipObj.Edited OR NOT SnipObj.FromHistory) ? this.Write(SnipObj) : FileExist(SnipObj.HistoryFile)) {
+                  this.LastClosed := SnipObj.HistoryFile
+                  Return
+               }
             }
          }
          If (SnipObj.FileName AND FileExist(SnipObj.FileName))
