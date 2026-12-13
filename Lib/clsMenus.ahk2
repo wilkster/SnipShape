@@ -30,6 +30,8 @@ Class SnipMenus {
    Static UploadMenu := Menu()
    Static EdgeMenu := Menu()
    Static _edgeSnip := 0   ; snip the Export Edge menu is for (SyncEdgeMenu)
+   ; Resize Snip submenu zooms; the one matching the snip's zoom is checked (SyncResizeMenu)
+   Static ResizeScales := [0.23, 0.28, 0.33, 0.4, 0.5, 0.6, 0.70, 0.80, 1.0, 1.20, 1.4, 1.7, 2.0, 2.4, 2.9, 3.5, 4.2]
    ; Paste items, added in Post only when the clipboard has that format (found by name)
    Static PasteText   := HotKeys.Label("Paste Clipboard Text ({^v})")
    Static PasteImage  := HotKeys.Label("Paste Clipboard Image ({^v})")
@@ -85,9 +87,10 @@ Class SnipMenus {
       ; Note, these two are renamed with current file name in Post
       this.csMenu.AddEntry("Resize Snip", this.ResizeMenu, "Resize.ico")
       ; Resize Submenu
-      For Val in [0.23, 0.28, 0.33, 0.4, 0.5, 0.6, 0.70, 0.80, 1.0, 1.20, 1.4, 1.7, 2.0, 2.4, 2.9, 3.5, 4.2] {
+      For Val in this.ResizeScales {
          this.ResizeMenu.Add(round(val*100) . "%", this.rescale.bind(this,val))
-      }       this.csMenu.Add()
+      }
+      this.csMenu.Add()
       ; this.csMenu.Add() ;14
       this.csMenu.AddEntry("Minimize This Snip", handler, "Minimize.ico")
       this.csMenu.AddEntry(HotKeys.Label("Minimize All Snips ({^Down})"), handler, "Minimize.ico")
@@ -196,6 +199,14 @@ Class SnipMenus {
       For edge in Snips.EdgeNames
          this._CheckItem(this.EdgeMenu, edge, own AND SnipObj.ExportEdge = edge)
    }
+   /**
+    * Check the Resize Snip entry that matches the snip's zoom (none if no entry matches)
+    * @param {GuiSnip} SnipObj
+    */
+   Static SyncResizeMenu(SnipObj) {
+      For i, val in this.ResizeScales
+         this._CheckItem(this.ResizeMenu, i "&", Abs(SnipObj._zoom - val) < 0.005)
+   }
    ; Check or uncheck a menu item
    Static _CheckItem(m, item, on) {
       If (on)
@@ -262,6 +273,7 @@ Class SnipMenus {
       this.csMenu.Rename('4&', "Rename: "  SnipObj.BaseName HotKeys.Label(" ({F2})"))
       this.csMenu.Rename('5&', "Save: "  SnipObj.BaseName HotKeys.Label(" ({^s})"))
       this.SyncEdgeMenu(SnipObj)
+      this.SyncResizeMenu(SnipObj)
 
       ; Show the menu
       this.csMenu.Show()
