@@ -132,7 +132,7 @@ Class GuiSnip extends Gui {
             ShapeBar.Hide()
          super.Destroy()
          GDI.DeleteObject(this.myHandle)
-         if (this._base)
+         if (this._base AND this._base != this.myHandle)   ; one bitmap at 100% zoom
             GDI.DeleteObject(this._base)
             
          Snips.guiSnips.Delete(hwnd) ; remove from known snips
@@ -188,12 +188,11 @@ Class GuiSnip extends Gui {
    AddSnipPic(hBitmap, x?, y?) {
       this.OnEvent("ContextMenu", SnipMenus.Post.bind(SnipMenus))
       this._renderSnip(hBitmap, x?, y?)
-      this.MyHandle := hBitmap
-      ; The master picture starts as a copy at 100%
-      If (this._base)
-         GDI.DeleteObject(this._base)
-      this._base := GDI.CopyImage(hBitmap)
+      oldBase := this._base, oldDisp := this.MyHandle
+      ; At 100% the master picture is also the display picture: one bitmap
+      this.MyHandle := this._base := hBitmap
       this._zoom := 1.0
+      this._FreePictures(oldBase, oldDisp)
       Return hBitmap
    }
    /**
@@ -227,10 +226,25 @@ Class GuiSnip extends Gui {
     * @param y option Y screen position
     */
    ReplaceSnip(hBitmap, x?, y?) {
-      If (hBitmap != this.MyHandle) {
-         this._renderSnip(hBitmap, x?, y?)
-         GDI.DeleteObject(this.MyHandle)
-         this.MyHandle := hBitmap
+      ; Drawn even when it is the same bitmap: at 100% it is the master, which edits
+      ; such as RoundSnipCorners change in place
+      oldDisp := this.MyHandle
+      this._renderSnip(hBitmap, x?, y?)
+      this.MyHandle := hBitmap
+      this._FreePictures(oldDisp)
+   }
+   /**
+    * Delete pictures the snip no longer uses: each handle once, and never the current
+    * master or display picture (at 100% zoom they are one bitmap, see _ScaledBase)
+    * @param {Integer*} handles - previous master and/or display pictures (0 is skipped)
+    */
+   _FreePictures(handles*) {
+      done := Map()
+      For h in handles {
+         If (h AND h != this._base AND h != this.MyHandle AND NOT done.Has(h)) {
+            done[h] := true
+            GDI.DeleteObject(h)
+         }
       }
    }
    /**
@@ -333,13 +347,14 @@ Class GuiSnip extends Gui {
     * Scale a master picture to the display zoom
     * @param {Integer} [hBase] - master picture (default: the snip's)
     * @param {Float} [zoom] - zoom (default: the snip's)
-    * @returns {Integer} new display hBitmap (caller owns)
+    * @returns {Integer} display hBitmap: at 100% hBase itself (the master is shown, no
+    *   copy), else a new scaled bitmap (caller owns)
     */
    _ScaledBase(hBase?, zoom?) {
       hBase ??= this._base
       zoom  ??= this._zoom
       If (zoom = 1.0)
-         Return GDI.CopyImage(hBase)
+         Return hBase
       pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(hBase)
       pScaled := BitMap.BitmapScale(pBitmap, zoom)   ; disposes pBitmap when it scales
       hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pScaled)
@@ -354,10 +369,10 @@ Class GuiSnip extends Gui {
     * @param {Integer} [y] - new window Y (screen)
     */
    _SetPicture(hBase, hDisp, x?, y?) {
-      If (this._base AND this._base != hBase)
-         GDI.DeleteObject(this._base)
+      oldBase := this._base
       this._base := hBase
-      this.ReplaceSnip(hDisp, x?, y?)
+      this.ReplaceSnip(hDisp, x?, y?)   ; frees the old display picture unless it was the old master
+      this._FreePictures(oldBase)
    }
    /**
     * Replace the master picture (an edited copy) and redraw it at the current zoom
