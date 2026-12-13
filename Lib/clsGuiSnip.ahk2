@@ -369,10 +369,13 @@ Class GuiSnip extends Gui {
     * @param {Integer} [y] - new window Y (screen)
     */
    _SetPicture(hBase, hDisp, x?, y?) {
-      oldBase := this._base
+      ; Both old pictures are freed in one call: at 100% they are one bitmap, and freeing
+      ; them in two calls (ReplaceSnip, then the old master) deleted it twice
+      oldBase := this._base, oldDisp := this.MyHandle
       this._base := hBase
-      this.ReplaceSnip(hDisp, x?, y?)   ; frees the old display picture unless it was the old master
-      this._FreePictures(oldBase)
+      this._renderSnip(hDisp, x?, y?)
+      this.MyHandle := hDisp
+      this._FreePictures(oldBase, oldDisp)
    }
    /**
     * Replace the master picture (an edited copy) and redraw it at the current zoom
