@@ -312,6 +312,24 @@ Class commonShape extends Gui.Pic {
       Return (W > this.minSize.W OR H > this.minSize.H)
    }
    /**
+    * The area a draw of the shape at a box can paint (Shapes.Draw sizes its canvas from
+    * it): the box plus the widest pen with its outline and arrowheads, the grab pen, the
+    * rotate handle and the extent padding (Shapes.shapePad), generously. A class whose
+    * drawing reaches further (a bend, a callout) adds that.
+    * @param L Left of the box, snip window coordinates
+    * @param T Top
+    * @param R Right
+    * @param B Bottom
+    * @param {Array} [ends] - [X1, Y1, X2, Y2] of a line being drawn (LineShape)
+    * @returns {Object} {L, T, R, B}
+    */
+   DrawReach(L, T, R, B, ends?) {
+      Static GrabPad := 15 * activeDPIFactor()   ; the grab pen's width (Startup)
+      m := Ceil(Max(GrabPad, this.shapeThickness * (6 + (this.outlineThickFactor ?? 0))))
+         + this.RotateGap + this.RotateGrabR + Shapes.shapePad + 4
+      Return { L: Min(L, R) - m, T: Min(T, B) - m, R: Max(L, R) + m, B: Max(T, B) + m }
+   }
+   /**
     * Move the shape to a new position and/or size, account for padding
     * @param wX     - Optional new X position of the window
     * @param wY     - Optional new Y position of the window

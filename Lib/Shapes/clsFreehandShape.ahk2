@@ -454,6 +454,29 @@ Class FreeHandShape extends commonShape {
       this.MyPoints.CompleteCurve(G, useLines)
       this.useLines := useLines
    }
+   /**
+    * The area a draw can paint (commonShape): a curve swings a little past its points
+    * @param L Left of the points drawn so far, snip window coordinates
+    */
+   DrawReach(L, T, R, B, ends?) {
+      reach := super.DrawReach(L, T, R, B)   ; (not r: names ignore case, R is a parameter)
+      g := Ceil(this.minGap ?? 0)
+      reach.L -= g, reach.T -= g, reach.R += g, reach.B += g
+      Return reach
+   }
+   /**
+    * Draw the finished points again, as CloseCurve and saveCoords left them (the draw's
+    * canvas grew), without finishing the curve a second time
+    * @param {Ptr} G - Graphics handle
+    */
+   RedrawPoints(G) {
+      P := this.MyPoints
+      GDIp.GraphicsClear(G)
+      P.OutlinePoints(G, this.useLines)
+      P.DrawFunction(G, P.Pen, P.pBuf.Ptr, P.Added)
+      C := this.shapeCoord
+      GDIp.DrawRectangle(G, this.pGrab, C.X1, C.Y1, C.W, C.H)
+   }
 
    /**
     * Save the bounds of the freehand shape after drawing it

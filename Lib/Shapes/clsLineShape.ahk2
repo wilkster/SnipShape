@@ -299,6 +299,26 @@ Class LineShape extends commonShape {
    }
 
    /**
+    * The area a draw can paint (commonShape): a bent line's curve and a bracket's
+    * triangle reach past the box of its end points
+    * @param {Array} [ends] - [X1, Y1, X2, Y2] in drawing order (a bend's side depends on it)
+    */
+   DrawReach(L, T, R, B, ends?) {
+      If (IsSet(ends) AND (bend := this._BendPoints(ends*))) {
+         bb := this._BendBox(bend)
+         nL := Min(L, R, bb.L), nR := Max(L, R, bb.R), nT := Min(T, B, bb.T), nB := Max(T, B, bb.B)
+         L := nL, R := nR, T := nT, B := nB
+      }
+      reach := super.DrawReach(L, T, R, B)   ; (not r: names ignore case, R is a parameter)
+      If (this.Shape = Shapes.SHAPE_BRACKET AND IsSet(ends)) {
+         g := this.BracketGeom(ends*)
+         e := Ceil(Abs(g.depth) + g.notch)
+         reach.L -= e, reach.T -= e, reach.R += e, reach.B += e
+      }
+      Return reach
+   }
+
+   /**
     * Redraw a line shape based on existing coordinates and properties
     * Adjust padding dynamicily to ensure we can spill shape beyound coordinates
     */

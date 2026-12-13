@@ -659,10 +659,14 @@ Class BitMap {
     * @param {Integer} hBitmap Handle to the source pBitmap
     * @param {Integer} x1,x2,w,h Initial coordinates (adjusted for offset) of known pixels
     * @param {Integer} pad Space to add to the coordinates for resizing later
-    * @param {Integer} offset Amount the input coordinates are translated in the DIB
-    * @returns {Integer} Updated x1, x2, y1, y2 coordinates with padding
+    * @param {Integer} offset Amount the input coordinates are translated in the DIB (X, and Y
+    *   too unless offsetY is given)
+    * @param {Integer} [offsetY] Amount the input Y coordinates are translated in the DIB
+    * @returns {Integer} Updated x1, x2, y1, y2 coordinates with padding. Edge is true when
+    *   the pixels found reach the bitmap's edge (they may go on past it: clipped)
     */
-   Static FindExtent(hBitmap, x1, y1, w, h, pad := 0, offset := 0) {
+   Static FindExtent(hBitmap, x1, y1, w, h, pad := 0, offset := 0, offsetY?) {
+      offY := offsetY ?? offset
 
       Static mCodeFunc := 0
       If (mCodeFunc = 0) {
@@ -695,7 +699,7 @@ Class BitMap {
          ; Save OG starting points for later
          hx1 := x1, hy1 := y1, hx2 := x1 + w, hy2 := y1 + h
          ; Shift the coordinates into true DIB coordinates for the search
-         x1 += offset, y1 += offset, x2 := x1 + w, y2 := y1 + h
+         x1 += offset, y1 += offY, x2 := x1 + w, y2 := y1 + h
          ; RefineAlphaBounds(HBITMAP hBitmap, int *x1, int *x2, int *y1, int *y2)
          topDown := 0
          passes := DllCall(mCodeFunc, "UPtr", hBitmap, "uInt*", &x1, "uInt*", &x2, "uInt*", &y1, "Uint*", &y2, "Int", topDown, "Int")
@@ -703,8 +707,8 @@ Class BitMap {
          ; Put coordinates back into original coordinates and pad them
          bndBx.X1 := X1 - offset - pad
          bndBx.X2 := X2 - offset + pad
-         bndBx.Y1 := Y1 - offset - pad
-         bndBx.Y2 := Y2 - offset + pad
+         bndBx.Y1 := Y1 - offY - pad
+         bndBx.Y2 := Y2 - offY + pad
          ; new shape dimension with padding
          bndBx.W := bndBx.X2 - bndBx.X1 + 1
          bndBx.H := bndBx.Y2 - bndBx.Y1 + 1
@@ -716,10 +720,12 @@ Class BitMap {
 
          ; Actual padding found in bitmap
          GDI.GetHBitmapDimensions(hBitmap, &hW, &hH)
-         bndBx.pL := x1 - offset 
+         bndBx.pL := x1 - offset
          bndBx.pR := hW - (x2 - offset)
-         bndBx.pT := y1 - offset 
-         bndBx.pB := hH - (y2 - offset)
+         bndBx.pT := y1 - offY
+         bndBx.pB := hH - (y2 - offY)
+         ; The search stops at the bitmap's edge: pixels there may have been clipped
+         bndBx.Edge := (x1 <= 0 OR y1 <= 0 OR x2 >= hW - 1 OR y2 >= hH - 1)
 
          Return bndBx
       } Else {
@@ -2851,6 +2857,9 @@ Class DIBSurface {
       W += 2 * DIBPadding
       H += 2 * DIBPadding
       this.padding := DIBPadding
+      ; Where pixel 0,0 is in the drawing's coordinates (Reframe moves it; FindExtent and
+      ; UpdateShapeWindow use it). With padding the drawing is translated by it.
+      this.OriginX := this.OriginY := -DIBPadding
       ; Get the screen DC (I think this is optional)
       this.W := Round(W), this.H := Round(H)
       this.isdc := GDI.GetDC(_hWnd) ; 0 or hwnd, doesn't seem to matter
@@ -2957,8 +2966,31 @@ Class DIBSurface {
     * @returns {Object} 
     */
    FindExtent(hX1, hY1, hW, hH ,boxPad := 0) {
-      Return BitMap.FindExtent(this.ihbm, hX1, hY1, hW, hH, boxPad, this.padding)
+      Return BitMap.FindExtent(this.ihbm, hX1, hY1, hW, hH, boxPad, -this.OriginX, -this.OriginY)
    }
+   /**
+    * Make the surface cover a rectangle of the drawing's coordinates: pixel 0,0 is at X/Y
+    * (whole pixels) and drawing is translated to match. A new size makes a new, clear
+    * bitmap; the same size keeps the pixels.
+    * @param X Left of the area, drawing coordinates
+    * @param Y Top of the area
+    * @param W Width
+    * @param H Height
+    * @returns {Boolean} true if a new bitmap was made (it is clear: no need to clear it)
+    */
+   Reframe(X, Y, W, H) {
+      L := Floor(X), T := Floor(Y)
+      fresh := this.Resize(Max(1, Ceil(X + W) - L), Max(1, Ceil(Y + H) - T)) ? true : false
+      this.OriginX := L, this.OriginY := T
+      this.Translate(-L, -T)
+      Return fresh
+   }
+   /**
+    * True if the surface covers the rectangle L/T/R/B (drawing coordinates, R/B exclusive)
+    * @returns {Boolean}
+    */
+   Covers(L, T, R, B) => (L >= this.OriginX AND T >= this.OriginY
+                       AND R <= this.OriginX + this.W AND B <= this.OriginY + this.H)
    ;----------------------------------------------------------------------
    ; Resize the DIB, leave everything else the same
    ; This is pretty much instantaneous (0 ms) while drawing
@@ -2976,8 +3008,13 @@ Class DIBSurface {
          GDI.DeleteObject(this.ihbm)
          GDIp.DeleteGraphics(this.iG)
          ; Recreate the DIBSection at new size
-         this.ihbm := GDI.CreateDIBSection(nW, nH, this.ihdc)
-         this.iobm := GDI.SelectObject(this.ihdc, this.ihbm)
+         this.ihbm := GDI.CreateDIBSection(nW, nH, this.ihdc, 32, &_ppBits := 0)
+         this._ppBits := _ppBits
+         ; (iobm is still the DC's original bitmap: this one was swapped back in above)
+         GDI.SelectObject(this.ihdc, this.ihbm)
+         buf := Buffer(24 + A_PtrSize) ; BITMAP, for the stride Pixel() uses
+         GDI.GetObject(this.ihbm, buf.Size, buf.Ptr)
+         this.Stride := NumGet(buf, 12, "Uint")
          ; Recreate Graphics Handle
          this.iG := GDIp.GraphicsFromHDC(this.ihdc)
          GDIp.SetSmoothingMode(this.iG)
@@ -3073,30 +3110,32 @@ Class DIBSurface {
    /**
     * Update a separate layered window with a clipped region of this DIBSurface
     * @param hWnd Handle to the target layered window to update
-    * @param X Left edge of the source region within this DIB
-    * @param Y Top edge of the source region within this DIB
+    * @param X Left edge of the region, in drawing coordinates (the window goes there)
+    * @param Y Top edge of the region, in drawing coordinates
     * @param W Width of the region to copy
     * @param H Height of the region to copy
-    * @param Pad Optional additional padding offset (default: 0)
+    * @param Pad Optional offset of the drawing in the DIB (default: the surface's origin,
+    *   OriginX/OriginY)
     * @param Alpha Overall window alpha 0-255 (default: 255)
     * @returns {Integer} UpdateLayeredWindow result, or empty if rectangles don't intersect
     */
-   UpdateShapeWindow(hWnd, X, Y, W, H, Pad := 0, Alpha := 255) {
+   UpdateShapeWindow(hWnd, X, Y, W, H, Pad?, Alpha := 255) {
       Static ULW_ALPHA := 2, AC_SRC_ALPHA := 1 << 24
       Static pptDst    := stPointI()
       Static psize     := stPointI()
       Static pptSrc    := stPointI()
       Static RCanvas   := stRECTI()
       Static RShape    := stRECTI()
+      offX := Pad ?? -this.OriginX, offY := Pad ?? -this.OriginY
       ; Canvas dims
       RCanvas.Init(0, 0, this.W, this.H)
       ;Shape dims
-      RShape.Init(X + Pad, Y + Pad, X + Pad + W, Y + Pad + H)
+      RShape.Init(X + offX, Y + offY, X + offX + W, Y + offY + H)
       ; Intersect the two for the updated window
       If DllCall("user32\IntersectRect", stRECTI.Ptr, &ROut, "Ptr", RCanvas, "Ptr", RShape) {
          ; Constrain where to copy from to be in the canvas
-         pptSrc.Init(Max(X + Pad, 0),Max((Y + Pad), 0))
-         pptDst.Init(ROut.X1 - Pad, ROut.Y1 - Pad)
+         pptSrc.Init(Max(X + offX, 0), Max(Y + offY, 0))
+         pptDst.Init(ROut.X1 - offX, ROut.Y1 - offY)
          psize.Init(ROut.W, ROut.H)
          res := DllCall("User32\UpdateLayeredWindow"
             , "Ptr", hWnd                           ; layered window hwnd

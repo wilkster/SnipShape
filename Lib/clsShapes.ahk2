@@ -595,15 +595,21 @@ Class Shapes {
       }
       ;@endregion
       ;-----------------------------------------------------------------------
-      ; Create a drawing surface for the temp GUI
-      ; Draw onto a separate GUI slightly larger than the snip to allow shape overflow
+      ; Drawing surface for the canvas window: it covers only what the shape can paint
+      ; (DrawReach), in snip window coordinates, and grows as the shape does, past the
+      ; snip's edges too (Frame). Each frame's cost follows the shape, not the snip.
       ;-----------------------------------------------------------------------
-      surfSource := DIBSurface(winW, winH, canvasGui.hWnd, this.DIBPad)
-      ; Needed for complex shape opacity
-      ; Gdip.SetCompositingMode(surfSource.G,1)
-
-      ; Force 0,0 to be inside the DIB to allow coloring outside the lines a a bit
-      surfSource.Translate(this.DIBPad, this.DIBPad)
+      surfSource := DIBSurface(1, 1, canvasGui.hWnd)
+      r := ResizeMode ? ShapeObj.DrawReach(X1, Y1, X2, Y2, [X1, Y1, X2, Y2])
+                      : ShapeObj.DrawReach(shapeStart.X, shapeStart.Y, shapeStart.X, shapeStart.Y)
+      surfSource.Reframe(r.L, r.T, r.R - r.L, r.B - r.T)
+      ; The virtual screen in snip window coordinates: growth room stops there (Frame)
+      vScr := { L: SysGet(76) - winX, T: SysGet(77) - winY }   ; SM_X/YVIRTUALSCREEN
+      vScr.R := vScr.L + SysGet(78), vScr.B := vScr.T + SysGet(79)   ; SM_CX/CYVIRTUALSCREEN
+      ; The last frame's draw, to draw it again if the canvas has to grow at the end
+      lastDraw := 0
+      ; Freehand: box around every point so far
+      fhBox := { L: shapeStart.X, T: shapeStart.Y, R: shapeStart.X, B: shapeStart.Y }
       ; Initialize loop variables
       mouseOld := shapeStart.Clone()
       ; Number of segments added (freehand)
@@ -693,10 +699,8 @@ Class Shapes {
             Y := Min(shapeStart.Y, mouseNew.Y)
             W := Abs(shapeStart.X - mouseNew.X)
             H := Abs(shapeStart.Y - mouseNew.Y)
-            
-            ; Freehand clears the surface itself (MyPoints.DrawCurve): don't clear it twice
-            If (ShapeObj.Source != "FreeHand")
-               surfSource.GraphicsClear(0)
+
+            ; Each case sizes and clears the canvas (Frame) for what it is about to draw
             ;----------------------------------------------------------------------
             ; Make real-time adjustments based on shape and shift key
             ; Also draw the apprpriate shape
@@ -745,7 +749,9 @@ Class Shapes {
                   ;----------------------------------------------------------------------
                   ; Draw Line Shapes
                   ;----------------------------------------------------------------------
-                  ShapeObj.Draw(surfSource.G, X1, Y1, X2, Y2)
+                  Frame(ShapeObj.DrawReach(X1, Y1, X2, Y2, [X1, Y1, X2, Y2]))
+                  lastDraw := ShapeObj.Draw.Bind(ShapeObj, , X1, Y1, X2, Y2)
+                  lastDraw(surfSource.G)
 
                Case "BodyShape", "BlurShape", "ToolShape":
                   If (ResizeMode) {
@@ -757,13 +763,16 @@ Class Shapes {
                                                      , GetKeyState("Shift", "P") ? 1 : 0, true))
                         newBox := lastBox ?? startBox
                      lastBox := newBox
+                     bx := newBox.Bounds()
+                     Frame(ShapeObj.DrawReach(bx.X, bx.Y, bx.X + bx.W, bx.Y + bx.H))
                      If (newBox.Angle) {
                         ; Turned: drawn about its centre; X/Y/W/H = its bounding box
-                        ShapeObj.DrawBox(surfSource.G, newBox)
+                        lastDraw := ShapeObj.DrawBox.Bind(ShapeObj, , newBox)
+                        lastDraw(surfSource.G)
                         bx := ShapeObj.shapeCoord
                      } Else {
-                        bx := newBox.Bounds()
-                        ShapeObj.Draw(surfSource.G, bx.X, bx.Y, bx.W, bx.H)
+                        lastDraw := ShapeObj.Draw.Bind(ShapeObj, , bx.X, bx.Y, bx.W, bx.H)
+                        lastDraw(surfSource.G)
                      }
                      X := bx.X, Y := bx.Y, W := bx.W, H := bx.H
                   } Else {
@@ -788,10 +797,16 @@ Class Shapes {
                      ;----------------------------------------------------------------------
                      ; Draw 2-D Shapes
                      ;----------------------------------------------------------------------
-                     ShapeObj.Draw(surfSource.G, X, Y, W, H)
+                     Frame(ShapeObj.DrawReach(X, Y, X + W, Y + H))
+                     lastDraw := ShapeObj.Draw.Bind(ShapeObj, , X, Y, W, H)
+                     lastDraw(surfSource.G)
                   }
 
                Case "FreeHand":
+                  ; The curve clears the canvas itself (MyPoints.DrawCurve)
+                  fhBox.L := Min(fhBox.L, mouseNew.X), fhBox.T := Min(fhBox.T, mouseNew.Y)
+                  fhBox.R := Max(fhBox.R, mouseNew.X), fhBox.B := Max(fhBox.B, mouseNew.Y)
+                  Frame(ShapeObj.DrawReach(fhBox.L, fhBox.T, fhBox.R, fhBox.B), false)
                   ;----------------------------------------------------------------------
                   ; Draw straight lines when shift is down
                   ;----------------------------------------------------------------------
@@ -811,7 +826,7 @@ Class Shapes {
             ;----------------------------------------------------------------------
             ; Update the drawing window with the new locations
             ;----------------------------------------------------------------------
-            surfSource.UpdateLayer(winX - this.DIBPad, winY - this.DIBPad)
+            surfSource.UpdateLayer(winX + surfSource.OriginX, winY + surfSource.OriginY)
             ;----------------------------------------------------------------------
             ; Hide the old picture if it was visible after we update once to the new GUI for a
             ; seamless transition (needed if re-sizing shape)
@@ -855,26 +870,42 @@ Class Shapes {
             ; path bounds with the pen are far too large when the pen has arrow caps)
             C := ShapeObj.shapeCoord
             bndBx := surfSource.FindExtent(C.X, C.Y, C.W, C.H, Shapes.shapePad)
+            redraw := ShapeObj.RedrawPoints.Bind(ShapeObj)
+            seed   := [C.X, C.Y, C.W, C.H, Shapes.shapePad]
          } Else {
             ;----------------------------------------------------------------------
             ; Compute the actual extent used so we don't clip when cropped
             ; GetPathWorldBoundsI would work if we always had a path and knew the widest pen
             ; Even then, the boundary is a bit too large
-            ; Example, rounded rectangle is drawn with outline that extends beyound he coordinates
-            ; both size of the drawing coordinates, thus the need for DIBPadding
+            ; Example, rounded rectangle is drawn with outline that extends beyond the coordinates
+            ; on both sides, which is why the canvas covers DrawReach and not just the box
             ; Only add padding for line and body shapes, blurshapes recompute each move
             ;----------------------------------------------------------------------
             pad := ShapeObj.Source = "BlurShape" ? 0 : Shapes.shapePad
             bndBx := surfSource.FindExtent(X, Y, W, H, pad)
+            redraw := lastDraw
+            seed   := [X, Y, W, H, pad]
             ; Save the padding (if shape used it) so we know the shape vs window
             ; size differences for moving
+         }
+         ;----------------------------------------------------------------------
+         ; The shape window is copied from the canvas, so the canvas must hold all of
+         ; it: if the pixels reach the canvas's edge (clipped) or the window with its
+         ; margin goes past it, grow the canvas and draw the last frame again
+         ;----------------------------------------------------------------------
+         Loop 3 {
+            If (NOT redraw OR (NOT bndBx.Edge AND surfSource.Covers(bndBx.X1, bndBx.Y1, bndBx.X2 + 1, bndBx.Y2 + 1)))
+               Break
+            ; (a margin past the edge, so pixels that reached it fit this time)
+            Frame({ L: bndBx.X1 - 32, T: bndBx.Y1 - 32, R: bndBx.X2 + 33, B: bndBx.Y2 + 33 })
+            redraw(surfSource.G)
+            bndBx := surfSource.FindExtent(seed*)
          }
          ShapeObj.savePadding(bndBx.L, bndBx.T, bndBx.R, bndBx.B)
          ;----------------------------------------------------------------------
          ; Update the shape window with a portion of the DIB to reduce any padding
-         ; Can we use one updatelayer with optional offset (or retrieve the offset in the object)
          ;----------------------------------------------------------------------
-         surfSource.UpdateShapeWindow(ShapeObj.hwnd, bndBx.X1, bndBx.Y1, bndBx.W, bndBx.H, this.DIBPad)
+         surfSource.UpdateShapeWindow(ShapeObj.hwnd, bndBx.X1, bndBx.Y1, bndBx.W, bndBx.H)
          ShapeOnTop(ShapeObj)
          SnipObj.Dirty++
 
@@ -947,6 +978,39 @@ Class Shapes {
       canvasGui.Opt("-Owner")   ; not taken down with the snip
       return 1
 
+      /**
+       * Make the canvas cover an area (snip window coordinates), then clear it. It only
+       * grows during a draw. Each growth costs a slow frame (the window's first update at
+       * a new size), so it grows in big steps: on each side the area passed, by half the
+       * new width or height, but not much past the screen (the mouse can't go there),
+       * and always at least 128 px. A new size is a new, clear bitmap
+       * at a new origin, and the window takes position, size and pixels together in the
+       * next UpdateLayer (no flicker). Every frame draws the whole shape, so nothing has
+       * to be copied across.
+       * @param {Object} need - {L, T, R, B}
+       * @param {Integer} clear - false when the drawing clears it itself (freehand)
+       */
+      Frame(need, clear := true) {
+         S := surfSource
+         fresh := false
+         If NOT S.Covers(need.L, need.T, need.R, need.B) {
+            cL := S.OriginX, cT := S.OriginY, cR := S.OriginX + S.W, cB := S.OriginY + S.H
+            L := Min(need.L, cL), T := Min(need.T, cT), R := Max(need.R, cR), B := Max(need.B, cB)
+            spareX := Max(128, Round((R - L) / 2)), spareY := Max(128, Round((B - T) / 2))
+            ; Room only on the sides that grew: up to a little past the screen's edge (a
+            ; shape's pen and handles reach past the mouse), but always 128 px, or a shape
+            ; at the edge would grow the canvas every frame
+            nL := (need.L < cL) ? Min(L - 128, Max(L - spareX, vScr.L - 256)) : L
+            nT := (need.T < cT) ? Min(T - 128, Max(T - spareY, vScr.T - 256)) : T
+            nR := (need.R > cR) ? Max(R + 128, Min(R + spareX, vScr.R + 256)) : R
+            nB := (need.B > cB) ? Max(B + 128, Min(B + spareY, vScr.B + 256)) : B
+            fresh := S.Reframe(nL, nT, nR - nL, nB - nT)
+         }
+         ; A new bitmap is already clear: clearing it would write every page of fresh
+         ; memory (most of a growth frame's cost)
+         If (clear AND NOT fresh)
+            S.GraphicsClear(0)
+      }
       /**
        * Return a snap point for sister objects (closure)
        * @param {commonShape} ShapeObj

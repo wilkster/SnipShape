@@ -242,6 +242,21 @@ Class ObscureShape extends commonShape {
       }
       this.sCoord := { X1: X, X2: X + W, Y1: Y, Y2: Y + H, W: W, H: H, X: X, Y: Y }
    }
+   /**
+    * The area a draw can paint (commonShape): a magnifier's callout also reaches the
+    * outline around its tip
+    */
+   DrawReach(L, T, R, B, ends?) {
+      ; (reach, not r: AHK names ignore case, and R is a parameter)
+      reach := super.DrawReach(L, T, R, B)
+      If (this.Shape = Shapes.SHAPE_MAGNIFY
+         AND (geo := this._CalloutGeom(Min(L, R), Min(T, B), Abs(R - L), Abs(B - T)))) {
+         s := geo.Src, g := this._CalloutPad + Shapes.shapePad
+         reach.L := Min(reach.L, s.X - g), reach.T := Min(reach.T, s.Y - g)
+         reach.R := Max(reach.R, s.X + s.W + g), reach.B := Max(reach.B, s.Y + s.H + g)
+      }
+      Return reach
+   }
    ;----------------------------------------------------------------------
    ; Magnifier callout
    ; With no Tip the view enlarges the picture under its own middle. Dragging the tip
