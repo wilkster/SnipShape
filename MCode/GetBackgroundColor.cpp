@@ -107,6 +107,6 @@ uint32_t __stdcall GetBackgroundColor(const uint8_t *pixels, int width, int heig
    }
 
    free(table);
-   *ret_count = best_count;
+   *ret_count = best_count * step * step;
    return best_color;
 }

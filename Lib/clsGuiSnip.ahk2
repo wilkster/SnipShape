@@ -415,15 +415,15 @@ Class GuiSnip extends Gui {
    }
    /**
     * Where the last ColorPicker pick lands on this snip's picture, as the seed of a
-    * contiguous background change. No seed (global, every pixel of the color) when
-    * Shift was held at the pick or the color came from elsewhere on the screen.
+    * contiguous background change, when Shift was held at the pick. No seed (global,
+    * every pixel of the color) for a plain pick or a color from elsewhere on the screen.
     * @param {VarRef} seedX - master pixel X, or -1
     * @param {VarRef} seedY - master pixel Y, or -1
     * @returns {Integer} true if there is a seed
     */
    _PickSeed(&seedX, &seedY) {
       seedX := seedY := -1
-      If ColorPicker.shiftPicked
+      If ColorPicker.dontSeed
          Return false
       Return this.ScreenToBase(ColorPicker.lastX, ColorPicker.lastY, &seedX, &seedY)
    }
@@ -941,7 +941,7 @@ Class GuiSnip extends Gui {
     * @param {Integer} [extent=0] - Radius around the center point to extend the search matrix
     * @returns {String} Most common color in hex string format
     */
-   BackgroundPICColorFromXY(winX, winY, extent := 10) {
+   BackgroundPICColorFromXY(winX, winY, extent := 10, &hits?) {
       hBitmap := this.Handle
       ; Center of the region
       winX -= extent, winY -= extent
@@ -949,7 +949,7 @@ Class GuiSnip extends Gui {
       ; Keep box on the window
       winX := Max(0, winX), winY := Max(0, winY)
       picHBitmap := BitMap.CropHBITMAP(hBitmap, winX, winY, W, H, 1)
-      CC := BitMap.GetBackgroundColor(picHBitmap)
+      CC := BitMap.GetBackgroundColor(picHBitmap, &hits := 0)
       GDI.DeleteObject(picHBitmap)
       ; GDIp.DisposeImage(picPBitmap)
       Return hex(CC) ; return in hex string like PixelGetColor
@@ -1098,8 +1098,8 @@ Class GuiSnip extends Gui {
     * Replace the background color of the snip with the color under the cursor where the menu was launched
     * @param {Integer} X, Y - Coordinates to look for a color to replace
     * @param {Integer} radius - Radius to search for color
-    * Picked on the snip: only the background connected to the picked pixel changes
-    * (contiguous); Shift-click, or a color from elsewhere on the screen: every pixel of it.
+    * Shift-click on the snip: only the background connected to the picked pixel changes
+    * (contiguous); a plain click, or a color from elsewhere on the screen: every pixel of it.
     * A flat background (the connected area all within threshold) also takes the matches it
     * didn't reach, such as holes in letters.
     * @param {Integer} [threshold=8] - per-channel tolerance for the background color; the
@@ -1110,8 +1110,8 @@ Class GuiSnip extends Gui {
     */
    ReplaceSnipBGColor(X, Y, how:="dialog", radius := 8, threshold := 8, areaTh := 64, stepTh := 4) {
       ; We are launched from a menu, so the coordinates are where the menu was launched
-      ; fromRGB := this.BackgroundPICColorFromXY(X, Y, radius)
-      fromRGB := ColorPicker.Run("Pick Color to Replace (Shift: every match)")
+      ; fromRGB := this.BackgroundPICColorFromXY(X, Y, radius, hits)
+      fromRGB := ColorPicker.Run("Pick Color to Replace (Shift)")
       If (fromRGB < 0)
          Return
       ; Read the seed now: a second pick (how = "picker") replaces the picker's values
@@ -1131,6 +1131,7 @@ Class GuiSnip extends Gui {
          ; Background pixels (within threshold per channel, partly see-through ones included)
          ; become toRGB at their own alpha; anti-aliased edges keep their foreground share
          ; over the new color, so no fringe of the old background is left
+         debug("Seeded = " seeded)
          hits := seeded
             ? BitMap.ReplaceBackgroundColor(hBitmap, fromRGB, toRGB, areaTh, , seedX, seedY, stepTh, threshold)
             : BitMap.ReplaceBackgroundColor(hBitmap, fromRGB, toRGB, threshold)
@@ -1154,8 +1155,8 @@ Class GuiSnip extends Gui {
     * Transparent Background does. One undo step.
     * @param {Integer} X - window position the menu was opened at
     * @param {Integer} Y
-    * Picked on the snip: only the background connected to the picked pixel goes
-    * (contiguous); Shift-click, or a color from elsewhere on the screen: every pixel of it.
+    * Shift-click on the snip: only the background connected to the picked pixel goes
+    * (contiguous); a plain click, or a color from elsewhere on the screen: every pixel of it.
     * A flat background (the connected area all within threshold) also takes the matches it
     * didn't reach, such as holes in letters.
     * @param {Integer} [radius=8] - unused (was the area the color was sampled from)
@@ -1165,15 +1166,16 @@ Class GuiSnip extends Gui {
     * @returns {Integer} number of pixels made transparent
     */
    TransparentSnipBGColor(X, Y, radius := 8, threshold := 8, areaTh := 64, stepTh := 4) {
-      ; fromRGB := this.BackgroundPICColorFromXY(X, Y, radius)
-      fromRGB := ColorPicker.Run("Pick Color to Make Transparent (Shift: every match)")
+      fromRGB := ColorPicker.Run("Pick Transparent Color (Shift)")
       If (fromRGB < 0)
          Return 0
       seeded := this._PickSeed(&seedX, &seedY)
+      ; this.BackgroundPICColorFromXY(X, Y, radius, &hits:=0)
 
       hBitmap := GDI.CopyImage(this._base)
       ; Partly transparent pixels of the background color (anti-aliased edges, shadows) match
       ; too; matches become exactly 0x01000000 (clear, no leftover RGB glow, still clickable)
+      debug("Seeded = " seeded)
       hits := seeded
          ? BitMap.MakeColorTransparent(hBitmap, fromRGB, areaTh, , , seedX, seedY, stepTh, threshold)
          : BitMap.MakeColorTransparent(hBitmap, fromRGB, threshold)

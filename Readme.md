@@ -72,8 +72,8 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
 
 - Crop, slice, extend, zoom, change transparency, rotate by 90 or 45 degrees, flip.
 - Invert, grayscale, black and white, stretch contrast, replace the background color or make it transparent
-  (only the background connected to where you click, so the same color inside the subject is kept; Shift-click for
-  every match).
+  (every match of the picked color; Shift-click for only the background connected to where you click, so the same
+  color inside the subject is kept).
 - Full undo and redo.
 
 **Sharing and saving**
