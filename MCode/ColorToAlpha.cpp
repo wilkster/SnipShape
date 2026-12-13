@@ -10,7 +10,8 @@
    dst      pixels to change (the picture)
    src      an unchanged copy of the same pixels (same size and stride): neighbors
             are read from it, so results don't depend on the order pixels are done
-   map      scratch, width * height bytes (row stride = width)
+   map      scratch, width * height bytes (row stride = width); 2 * width * height
+            when seedX >= 0 (the second half holds the region flags)
    fromRGB  the background color (alpha bits ignored)
    toARGB   premultiplied value for background pixels, e.g. 0x01000000 (clear but
             still clickable)
@@ -27,12 +28,35 @@
             with its background share (alpha - new alpha) in the fill color: the edges
             of text blend into the new background with no fringe of the old one.
             Pixels already equal to toARGB (made transparent before) stay as they are.
+   seedX, seedY  -1: global, every pixel within th of fromRGB is background. A pixel
+            of the picture: contiguous, only the area connected to it (4 neighbors)
+            is background, so the same color inside the foreground (letter holes,
+            highlights) is kept. A pixel joins the area when it is within th of
+            fromRGB (the overall limit) and within localTh of the area pixel next to
+            it (the step limit), so the area follows gradients and noise but stops at
+            edges. If the seed itself is not within th of fromRGB nothing changes.
+   localTh  contiguous only: per-channel step limit on straight colors. It is also
+            the edge margin (in place of th), and an edge pixel is unmixed against
+            the straight color of the nearest area pixel (in place of fromRGB), so a
+            gradient background leaves no fringe. An edge pixel within haloTh (6 x
+            localTh, 12..64) of that color that holds under 15% of the foreground, or
+            none (lighter than the background next to a dark edge), becomes background:
+            the light rim sharpening leaves, haze, and noise the step limit stopped at.
+   flatTh   contiguous only, -1 = off: if the grown area is flat (at most 1% of it
+            further than flatTh from fromRGB), every other pixel within flatTh of
+            fromRGB is background too (holes in letters), as in global mode.
    Returns the number of pixels changed.
 
    Pass 1 fills map from src:
       0          background: within th of fromRGB
       1..254     straight distance from fromRGB (largest channel difference)
       255        skipped: clear (alpha 0) or already equal to toARGB
+   Pass 1 contiguous (seedX >= 0): map holds every pixel's distance (no 0 for
+   matches), and the flag plane holds CAND (within th) for each pixel. The area grows
+   from the seed by raster sweeps, forward then backward, until a sweep adds nothing
+   (no stack or heap needed). Then area pixels become 0 in map, and matches outside
+   the area at least 1 (left alone, never taken as foreground either), unless the
+   area is flat (flatTh): then pixels within flatTh of fromRGB become 0 as well.
    Pass 2:
       background pixels become toARGB.
       A pixel P that has a background pixel within radius, and a neighbor F within
@@ -53,20 +77,39 @@
    first in the file (compile with -fno-toplevel-reorder).
 */
 #define SKIP 255
+// Flag plane (contiguous mode)
+#define CAND 1   // within th of fromRGB
+#define AREA 2   // joined the area grown from the seed
 
 static inline int DivRound(int n, int d);
 static inline int Straight(int c, int a);
 static inline int MinAlpha(int u, int b, int a);
 static inline int SetBackground(uint8_t *q, int a, int fill, int dR, int dG, int dB,
                                 uint8_t tA, uint8_t tR, uint8_t tG, uint8_t tB);
+static void GrowArea(const uint8_t *src, uint8_t *flags, int width, int height, int stride,
+                     int lim2);
+static inline int TryJoin(const uint8_t *src, uint8_t *flags, int x, int y, int width,
+                          int height, int stride, int lim2);
+static inline int StepOK(const uint8_t *p, const uint8_t *q, int lim2);
 
 __stdcall int ColorToAlpha(uint8_t *dst, const uint8_t *src, uint8_t *map,
                            int width, int height, int stride,
-                           uint32_t fromRGB, uint32_t toARGB, int th, int radius, int fill)
+                           uint32_t fromRGB, uint32_t toARGB, int th, int radius, int fill,
+                           int seedX, int seedY, int localTh, int flatTh)
 {
    int changed = 0;
    if (width <= 0 || height <= 0 || !dst || !src || !map)
       return changed;
+   int seeded = seedX >= 0 && seedY >= 0;
+   if (seeded && (seedX >= width || seedY >= height))
+      return changed;
+   if (localTh < 0)
+      localTh = 0;
+   if (localTh > 254)
+      localTh = 254;
+   if (flatTh > 254)
+      flatTh = 254;
+   uint8_t *flags = map + (intptr_t)width * height;   // only used when seeded
    if (th < 0)
       th = 0;
    if (th > 254)
@@ -95,12 +138,15 @@ __stdcall int ColorToAlpha(uint8_t *dst, const uint8_t *src, uint8_t *map,
    {
       const uint8_t *p = src + (intptr_t)y * stride;
       uint8_t *m = map + (intptr_t)y * width;
+      uint8_t *fl = flags + (intptr_t)y * width;
       for (int x = 0; x < width; x++, p += 4)
       {
          int a = p[3];
          if (a == 0 || (a == tA && p[0] == tB && p[1] == tG && p[2] == tR))
          {
             m[x] = SKIP;
+            if (seeded)
+               fl[x] = 0;
             continue;
          }
          int d = (int)p[0] * 255 - bB * a;
@@ -116,6 +162,14 @@ __stdcall int ColorToAlpha(uint8_t *dst, const uint8_t *src, uint8_t *map,
             e = -e;
          if (e > d)
             d = e;
+         if (seeded)
+         {
+            // The distance of every pixel; matching is the flag's job
+            int s = (d + a / 2) / a;
+            m[x] = (uint8_t)(s > 254 ? 254 : s);
+            fl[x] = d <= th * a + 128 ? CAND : 0;
+            continue;
+         }
          if (d <= th * a + 128)
          {
             m[x] = 0;
@@ -130,8 +184,50 @@ __stdcall int ColorToAlpha(uint8_t *dst, const uint8_t *src, uint8_t *map,
       }
    }
 
+   if (seeded)
+   {
+      // Grow the area from the seed, then mark it as the background in map
+      intptr_t si = (intptr_t)seedY * width + seedX;
+      if (!(flags[si] & CAND))
+         return changed;
+      flags[si] = CAND | AREA;
+      GrowArea(src, flags, width, height, stride, 2 * localTh + 1);
+      intptr_t n = (intptr_t)width * height;
+      // Flat background: at most 1% of the area further than flatTh from fromRGB (a
+      // little noise allowed). Then the matches the area could not reach (holes in
+      // letters) are background too, as in global mode. A gradient or noisy background
+      // stays contiguous.
+      int flat = 0;
+      if (flatTh >= 0)
+      {
+         intptr_t inArea = 0, off = 0;
+         for (intptr_t i = 0; i < n; i++)
+         {
+            if (flags[i] & AREA)
+            {
+               inArea++;
+               if (map[i] > flatTh)
+                  off++;
+            }
+         }
+         flat = off * 100 <= inArea;
+      }
+      for (intptr_t i = 0; i < n; i++)
+      {
+         if (map[i] == SKIP)
+            continue;
+         if ((flags[i] & AREA) || (flat && map[i] <= flatTh))
+            map[i] = 0;
+         else if (map[i] == 0)
+            map[i] = 1;
+      }
+   }
+
    // Pass 2: write the background, unmix its edges
-   int margin = th > 4 ? th : 4;
+   int margin = seeded ? (localTh > 4 ? localTh : 4) : (th > 4 ? th : 4);
+   // Contiguous: how close to the nearest area pixel an edge pixel with little
+   // foreground in it must be to count as background (light halos, haze)
+   int haloTh = localTh * 6 < 12 ? 12 : localTh * 6 > 64 ? 64 : localTh * 6;
    for (int y = 0; y < height; y++)
    {
       const uint8_t *mrow = map + (intptr_t)y * width;
@@ -155,6 +251,7 @@ __stdcall int ColorToAlpha(uint8_t *dst, const uint8_t *src, uint8_t *map,
          int x0 = x - radius < 0 ? 0 : x - radius;
          int x1 = x + radius >= width ? width - 1 : x + radius;
          int hasBg = 0, best = 0, bx = 0, by = 0;
+         int nd = 99, gx = 0, gy = 0;   // nearest background pixel (contiguous)
          for (int ny = y0; ny <= y1; ny++)
          {
             const uint8_t *mr = map + (intptr_t)ny * width;
@@ -162,7 +259,16 @@ __stdcall int ColorToAlpha(uint8_t *dst, const uint8_t *src, uint8_t *map,
             {
                int v = mr[nx];
                if (v == 0)
+               {
                   hasBg = 1;
+                  int dd = (nx > x ? nx - x : x - nx) + (ny > y ? ny - y : y - ny);
+                  if (dd < nd)
+                  {
+                     nd = dd;
+                     gx = nx;
+                     gy = ny;
+                  }
+               }
                else if (v != SKIP && v > best)
                {
                   best = v;
@@ -171,29 +277,70 @@ __stdcall int ColorToAlpha(uint8_t *dst, const uint8_t *src, uint8_t *map,
                }
             }
          }
-         if (!hasBg || best <= self + margin)
+         if (!hasBg)
+            continue;
+         int strong = best > self + margin;   // a neighbor clearly further from it
+         if (!seeded && !strong)
             continue;
 
          const uint8_t *p = src + (intptr_t)y * stride + x * 4;
          const uint8_t *f = src + (intptr_t)by * stride + bx * 4;
          int a = p[3], fa = f[3];
+         // The background it is mixed with: fromRGB, or (contiguous) the nearest area
+         // pixel, so a gradient background is unmixed against its own local color
+         int kB = bB, kG = bG, kR = bR;
+         if (seeded)
+         {
+            const uint8_t *g = src + (intptr_t)gy * stride + gx * 4;
+            int ga = g[3];
+            kB = Straight(g[0], ga);
+            kG = Straight(g[1], ga);
+            kR = Straight(g[2], ga);
+         }
          // Straight colors of the pixel and of its foreground
          int pB = Straight(p[0], a), pG = Straight(p[1], a), pR = Straight(p[2], a);
+         int uB = pB - kB, uG = pG - kG, uR = pR - kR;
+         // Contiguous: a pixel close to the local background (within haloTh) that holds
+         // little or none of the foreground is background too: the light rim that
+         // sharpening leaves next to a dark edge, haze in the gaps, noise the step
+         // limit stopped at
+         int dk = 0;
+         if (seeded)
+         {
+            dk = uB < 0 ? -uB : uB;
+            int t = uG < 0 ? -uG : uG;
+            if (t > dk)
+               dk = t;
+            t = uR < 0 ? -uR : uR;
+            if (t > dk)
+               dk = t;
+            if (!strong)
+            {
+               if (dk <= haloTh)
+                  changed += SetBackground(q, a, fill, offR, offG, offB, tA, tR, tG, tB);
+               continue;
+            }
+         }
          int fB = Straight(f[0], fa), fG = Straight(f[1], fa), fR = Straight(f[2], fa);
-         int uB = pB - bB, uG = pG - bG, uR = pR - bR;
-         int vB = fB - bB, vG = fG - bG, vR = fR - bR;
+         int vB = fB - kB, vG = fG - kG, vR = fR - kR;
          int uv = uB * vB + uG * vG + uR * vR;
          int vv = vB * vB + vG * vG + vR * vR;
+         // (uv <= 15% of vv: under 15% of the way from the background to F, or away from F)
+         if (seeded && dk <= haloTh && uv * 100 <= vv * 15)
+         {
+            changed += SetBackground(q, a, fill, offR, offG, offB, tA, tR, tG, tB);
+            continue;
+         }
          if (uv <= 0 || vv == 0)
             continue;            // not between the background and F
          int na = (a * uv + vv / 2) / vv;
          // Never less than the least alpha that keeps C in 0..255 (P off the B-F
          // line): then C over B gives back P exactly
-         int lo = MinAlpha(uB, bB, a);
-         int lo2 = MinAlpha(uG, bG, a);
+         int lo = MinAlpha(uB, kB, a);
+         int lo2 = MinAlpha(uG, kG, a);
          if (lo2 > lo)
             lo = lo2;
-         lo2 = MinAlpha(uR, bR, a);
+         lo2 = MinAlpha(uR, kR, a);
          if (lo2 > lo)
             lo = lo2;
          if (na < lo)
@@ -206,9 +353,9 @@ __stdcall int ColorToAlpha(uint8_t *dst, const uint8_t *src, uint8_t *map,
             continue;
          }
          // C = B + (P - B) * a / na, then premultiply by na
-         int cB = bB + DivRound(uB * a, na);
-         int cG = bG + DivRound(uG * a, na);
-         int cR = bR + DivRound(uR * a, na);
+         int cB = kB + DivRound(uB * a, na);
+         int cG = kG + DivRound(uG * a, na);
+         int cR = kR + DivRound(uR * a, na);
          cB = cB < 0 ? 0 : cB > 255 ? 255 : cB;
          cG = cG < 0 ? 0 : cG > 255 ? 255 : cG;
          cR = cR < 0 ? 0 : cR > 255 ? 255 : cR;
@@ -295,4 +442,69 @@ static inline int MinAlpha(int u, int b, int a)
    if (room <= 0)
       return a;
    return (a * u + room - 1) / room;
+}
+
+/*
+   Contiguous mode: grow the area (AREA flags, the seed already set) over CAND pixels
+   by raster sweeps, forward then backward, until a sweep pair adds nothing. A pixel
+   joins when a 4-neighbor is in the area and within the step limit of it. Each sweep
+   carries the area along a whole row and down (or up) a column, so a plain background
+   takes a few sweeps; any shape ends, since the area only grows.
+*/
+static void GrowArea(const uint8_t *src, uint8_t *flags, int width, int height, int stride,
+                     int lim2)
+{
+   int grew;
+   do
+   {
+      grew = 0;
+      for (int y = 0; y < height; y++)
+         for (int x = 0; x < width; x++)
+            grew |= TryJoin(src, flags, x, y, width, height, stride, lim2);
+      for (int y = height - 1; y >= 0; y--)
+         for (int x = width - 1; x >= 0; x--)
+            grew |= TryJoin(src, flags, x, y, width, height, stride, lim2);
+   } while (grew);
+}
+
+/*
+   Add pixel x,y to the area if it is a candidate not in it yet, and a 4-neighbor in
+   the area is within the step limit of it. Returns 1 if it joined.
+*/
+static inline int TryJoin(const uint8_t *src, uint8_t *flags, int x, int y, int width,
+                          int height, int stride, int lim2)
+{
+   intptr_t i = (intptr_t)y * width + x;
+   if (flags[i] != CAND)
+      return 0;
+   const uint8_t *p = src + (intptr_t)y * stride + x * 4;
+   if ((x > 0 && (flags[i - 1] & AREA) && StepOK(p, p - 4, lim2)) ||
+       (y > 0 && (flags[i - width] & AREA) && StepOK(p, p - stride, lim2)) ||
+       (x < width - 1 && (flags[i + 1] & AREA) && StepOK(p, p + 4, lim2)) ||
+       (y < height - 1 && (flags[i + width] & AREA) && StepOK(p, p + stride, lim2)))
+   {
+      flags[i] = CAND | AREA;
+      return 1;
+   }
+   return 0;
+}
+
+/*
+   Straight colors of premultiplied pixels p and q (alpha > 0) within the step limit on
+   every channel, with no divides: |p/a - q/b| * 255 <= lim / 2 (lim2 = 2 * localTh + 1)
+   is |p*b - q*a| * 510 <= lim2 * a * b (at most 33.2M: fits an int)
+*/
+static inline int StepOK(const uint8_t *p, const uint8_t *q, int lim2)
+{
+   int a = p[3], b = q[3];
+   int lim = lim2 * a * b;
+   for (int c = 0; c < 3; c++)
+   {
+      int d = (int)p[c] * b - (int)q[c] * a;
+      if (d < 0)
+         d = -d;
+      if (d * 510 > lim)
+         return 0;
+   }
+   return 1;
 }

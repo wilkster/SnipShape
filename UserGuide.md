@@ -212,6 +212,20 @@ The anti-aliased edges next to it (text, lines, shapes drawn on that color) keep
 see-through pixels, so they blend onto whatever is behind the snip with no halo of the old color. Light areas that
 are not edges stay solid.
 
+For all three, where you click with the color picker decides which pixels change:
+
+- **Click on the snip:** only the background connected to the pixel you clicked changes. The same color inside the
+  subject (the white in a logo's letters, a highlight, the white head of a bird against a pale sky) is kept. The area
+  follows gradients, noise and soft lighting in the background (a sky that gets lighter toward the sun, water with
+  ripples) and stops at the subject's edges. A bright patch far from the picked color, such as a sun glare, stays; click
+  again inside it to change it too.
+
+  If the background you clicked is one flat color (a screenshot of text on a plain page, a logo on white), the holes in
+  letters such as o, e and A change too, even though they aren't connected. A background with a gradient or soft
+  lighting keeps the connected-only behavior, so a matching color inside the subject is safe there.
+- **Shift-click, or pick the color somewhere off the snip:** every pixel of that color in the snip changes, connected
+  or not.
+
 **Snip Effects** also rotates the snip picture by +90 / -90 or **+45 / -45** degrees, or flips it. A 45 degree
 turn grows the snip to fit the turned picture, with transparent corners, and keeps it centred where it was. Shapes are
 not turned or moved. Each is one undo step, and undo restores the picture and position exactly. Turning back with
