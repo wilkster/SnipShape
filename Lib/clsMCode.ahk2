@@ -93,7 +93,7 @@ Class MCode {
    }
 
    /**
-    * Grow a box outward to every connected pixel with alpha (MCode/findExtent.cpp)
+    * Grow a box outward to every connected pixel with alpha (MCode/findExtent.c)
     * @param {Integer} hBitmap 32 bpp DIB section (read with GetObject inside the routine)
     * @param {VarRef} x1, x2, y1, y2 Box in DIB coordinates, updated
     * @param {Integer} [topDown=0]
@@ -123,7 +123,7 @@ Class MCode {
       Return fn > 0 ? DllCall(fn, "UPtr", hBitmap, "uInt*", &x1, "uInt*", &x2, "uInt*", &y1, "Uint*", &y2, "Int", topDown, "Int") : ""
    }
    /**
-    * Shrink a box inward to the pixels with alpha (MCode/FindExtentInward.cpp)
+    * Shrink a box inward to the pixels with alpha (MCode/FindExtentInward.c)
     * @param {Integer} hBitmap 32 bpp DIB section (read with GetObject inside the routine)
     * @param {VarRef} x1, x2, y1, y2 Box in DIB coordinates, updated
     * @param {Integer} [topDown=0]
@@ -132,29 +132,43 @@ Class MCode {
    Static FindExtentInward(hBitmap, &x1, &x2, &y1, &y2, topDown := 0) {
       Static fn := 0
       If (fn = 0) {
-         ; same compiler settings as FindExtent
+         ; MCode/FindExtentInward.c, w64devkit gcc, compiled as C:
+         ; gcc -x c -m64 -O3 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns
+         ;     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic -c
          x64 := "
          (
-         QVdBVkFVQVRVV1ZTSIHsmAAAAEiJlCToAAAAi5wkCAEAALpoAAAATImEJPAAAABMjUQkIEyJjCT4AAAA/xUAAAAAQYnHhcB0FUiL
-         bCQ4RTH/SIXtdAhmg3wkTiB0F0iBxJgAAABEifhbXl9dQVxBXUFeQV/DSIu8JOgAAACLRCRERIsfRYXbD4j+AQAASIu8JPAAAACN
-         UP9BOcNED03aRIsvQTnFD4z3AQAARI1o/4tEJEhEi0wkSMH4H0ExwUEpwUiLhCT4AAAARIsgRYXkD4imAgAAQY1B/0U5zEQPTeBI
-         i4QkAAEAAESLAEU5yA+MdgIAAEWNQf9FMf9Ei1QkLEGD6QFEid5Bg8cBRTnrD41gAQAADx9AAEU5xA+P7wEAAI0EtQAAAABEieJI
-         mEiNTAUA6xAPH0AAg8IBQTnQD4zMAQAARInIKdCF2w9FwkEPr8JImPcEAQAAAP9020E580EPlMZBOfUPjhYCAABCjTytAAAAAESJ
-         6Uhj/0SJ4kyNXD0A6w8PHwCDwgFBOdAPjFwBAABEicgp0IXbD0XCQQ+vwkiYQfcEAwAAAP902kE5zQ+UwEEhxkU5xA+NagEAAEWJ
-         40xj7mYuDx+EAAAAAAA58Q+M4AAAAESJykyJ6EQp2oXbQQ9F00EPr9JIY9JIAerrEQ8fRAAASIPAATnBD4y0AAAA9wSCAAAA/3Tr
-         RInHRTnYfjBEicpMiegp+oXbD0XXQQ+v0khj0kgB6usOZpBIg8ABOcEPjJQAAAD3BIIAAAD/dOtFhPZ0DkU53HUJQTn4D4QKAQAA
-         QYn4RYncQYnzQYnNQYPHAUSJ3kU56w+MpP7//0SJ6UU5xA+NswAAAEG+AQAAAOk1////SIu8JPAAAABFMdtEiy9BOcUPjQn+//9F
-         he24AAAAAEQPSOjp/P3//w8fRAAAQYPDAUU52A+FC////0WJxOuUZg8fRAAAg+8BRDnfD4U5////QYn4QYn86Xf///9mDx+EAAAA
-         AACD6QFIg+8EOfEPhXz+//9FOcQPjVb///9FMfbpsP7//4PGAUE59Q+F/P3//4nxRTH2RTnED4yW/v//RYT2D4Qr////SIuEJOgA
-         AACJMEiLhCTwAAAAiQhIi4Qk+AAAAESJIEiLhCQAAQAARIkA6fz8//9BifhFidzryUWFwLgAAAAARA9IwOl9/f//RTHk6V39//9E
-         ienpLP7//5CQkJCQ|Gdi32:GetObjectA:62:4
+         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|Gdi32:GetObjectA:43:4
          )"
          fn := this.Load("FindExtentInward", x64)
       }
       Return fn > 0 ? DllCall(fn, "Ptr", hBitmap, "Int*", &x1, "Int*", &x2, "Int*", &y1, "Int*", &y2, "Int", topDown, "Int") : ""
    }
    /**
-    * Stretch contrast in place (MCode/ContrastStretch.cpp)
+    * Stretch contrast in place (MCode/ContrastStretch.c)
     * @param {Integer} ptr First pixel; w, h, stride the pixel layout
     * @param {Float} lowTH, highTH Dark / light threshold percents
     * @returns {Integer} Pixels changed, or "" if not loaded
@@ -194,7 +208,7 @@ Class MCode {
       Return fn > 0 ? DllCall(fn, "UPtr", ptr, "uInt", w, "Int", h, "uInt", stride, "Float", lowTH, "Float", highTH, "Uint") : ""
    }
    /**
-    * Background to alpha or to a fill color, with edge unmixing (MCode/ColorToAlpha.cpp).
+    * Background to alpha or to a fill color, with edge unmixing (MCode/ColorToAlpha.c).
     * Parameters are as BitMap.ColorToAlpha after it has prepared them.
     * @param {Integer} pBits First pixel row in memory (stride positive)
     * @param {Buffer} srcCopy Unchanged copy of the pixels (stride * h)
@@ -204,7 +218,7 @@ Class MCode {
    Static ColorToAlpha(pBits, srcCopy, scratch, w, h, stride, fromRGB, toARGB, threshold, radius, fillRGB, seedX, seedY, localTh, flatTh) {
       Static fn := 0
       If (fn = 0) {
-         ; MCode/ColorToAlpha.cpp, w64devkit gcc 16, compiled as C:
+         ; MCode/ColorToAlpha.c, w64devkit gcc 16, compiled as C:
          ; gcc -x c -O3 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns -fno-stack-protector
          ;     -fno-asynchronous-unwind-tables -fno-pic (-m64 / -m32) -c
          ; then objcopy -O binary -j .text, base64 -w 100 (no imports, entry at offset 0)
@@ -538,7 +552,7 @@ Class MCode {
          "Int", seedX, "Int", seedY, "Int", localTh, "Int", flatTh, "Int") : ""
    }
    /**
-    * Color replace modes in place (MCode/ReplaceBitmapColor.cpp, modes described there)
+    * Color replace modes in place (MCode/ReplaceBitmapColor.c, modes described there)
     * @param {Integer} ptr First pixel; w, h, stride the pixel layout
     * @returns {Integer} Pixels changed, or "" if not loaded
     */
@@ -624,7 +638,7 @@ Class MCode {
          "uint", fromARGB, "Uint", toARGB, "Int", mode, "Int", threshold, "Int", hue, "Int") : ""
    }
    /**
-    * Set every pixel's alpha in place (MCode/SetAlphaChannel.cpp)
+    * Set every pixel's alpha in place (MCode/SetAlphaChannel.c)
     * @param {Integer} ptr First pixel; w, h, stride the pixel layout
     * @returns {Integer} Pixels changed, or "" if not loaded
     */
@@ -642,7 +656,7 @@ Class MCode {
       Return fn > 0 ? DllCall(fn, "UPtr", ptr, "uInt", w, "Int", h, "uInt", stride, "uint", NewAlpha) : ""
    }
    /**
-    * Round a captured window's corners in place (MCode/RoundWindowCorners.cpp, no imports)
+    * Round a captured window's corners in place (MCode/RoundWindowCorners.c, no imports)
     * @param {Integer} ptr First pixel; w, h (positive), stride the pixel layout
     * @returns {Integer} Corner pixels changed, or "" if not loaded
     */
@@ -712,7 +726,7 @@ Class MCode {
       Return fn > 0 ? DllCall(fn, "Ptr", ptr, "Int", w, "Int", h, "Int", stride, "Int", radius, "Int") : ""
    }
    /**
-    * Premultiply / window alpha / normalize in place (MCode/PreMultiplyBitmap.cpp); NewAlpha as
+    * Premultiply / window alpha / normalize in place (MCode/PreMultiplyBitmap.c); NewAlpha as
     * BitMap.PreMultiplyBitmap
     * @param {Integer} ptr First pixel; w, h, stride the pixel layout
     * @returns {Integer} Pixels changed, or "" if not loaded
@@ -738,7 +752,7 @@ Class MCode {
       Return fn > 0 ? DllCall(fn, "UPtr", ptr, "uInt", w, "Int", h, "uInt", stride, "int", NewAlpha) : ""
    }
    /**
-    * Most common color of the pixels with alpha >= 0x0F (MCode/GetBackgroundColor.cpp)
+    * Most common color of the pixels with alpha >= 0x0F (MCode/GetBackgroundColor.c)
     * @param {Integer} ptr First pixel; w, h, stride the pixel layout
     * @param {VarRef} count Approximate number of pixels of that color
     * @returns {Integer} RGB, or "" if not loaded
@@ -770,7 +784,7 @@ Class MCode {
       Return fn > 0 ? DllCall(fn, "UPtr", ptr, "uInt", w, "Int", h, "uInt", stride, "uint*", &count) : ""
    }
    /**
-    * Pixelate src into dst (same size and stride; MCode/PixelateBitmapFastest.cpp)
+    * Pixelate src into dst (same size and stride; MCode/PixelateBitmapFastest.c)
     * @returns {Integer} Routine's exit code (unused), or "" if not loaded
     */
    Static PixelateBitmap(src, dst, w, h, stride, blockSize) {
@@ -790,7 +804,7 @@ Class MCode {
          i0QkFAF0JBg5RCQgD4XR/v//g0QkNAGLdCQ8i0QkNAF0JBw5RCQ4D4Vx/v//McCDxEhbXl9dwhgAuP/////r75CQkA==
          )"
          ; x64: -m64 -O3 -fPIC -fno-stack-protector -fno-plt -fno-asynchronous-unwind-tables
-         ;      PixelateBitmapFastest.cpp
+         ;      PixelateBitmapFastest.c
          x64 := "
          (
          VUiJ5UFXQVZBVUFUV1ZTSIPk8EiD7HBIiU0QSIlVGEiFyQ+EHQMAAEiF0g+EFAMAAEWFwESJwEEPnsBFhckPnsJBCNAPhfsCAACL
@@ -811,47 +825,49 @@ Class MCode {
       Return fn > 0 ? DllCall(fn, "Ptr", src, "Ptr", dst, "int", w, "int", h, "int", stride, "int", blockSize) : ""
    }
    /**
-    * Box blur src into dst (MCode/BoxBlurMultiPassRowMajor.cpp)
+    * Box blur src into dst (MCode/BoxBlurMultiPassRowMajor.c)
     * BoxBlurMultiPass(int passes, const uint8_t *src, uint8_t *dst, int stride, int w, int h, int radius, int horz_only)
     * @returns {Integer} Routine's result, or "" if not loaded
     */
    Static BoxBlurMultiPass(passes, src, dst, stride, w, h, radius, horzOnly) {
       Static fn := 0
       If (fn = 0) {
-         ; -m64 -O3 -fPIC -fno-stack-protector -fno-plt -fno-asynchronous-unwind-tables (O3 is bigger code)
+         ; use -O2, -O3 is much more code
          ; -fno-toplevel-reorder flag is required
+         ; -m64 -O2 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns -C
+         ; -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic
          x64 := "
          (
-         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
-         RYXbfh9EjUIBMcAPHwBBD7YMBEEPr8hBiQyCSIPAAUE5w3/qhdJ+JkuNDCxEjUoBQbgBAAAARYXbD4+LAAAAQYPAAUwB6UU5wXXr
-         Dx8ARYX2fkVIifhIiWwkMEmJ2I1qAUjB6CBMiXwkUEWNfBYBicFBjUb/RDn1iesPTdhFhdt/ZIPFAU0B6EE573XokEiLbCQwTIt8
-         JFBIi1wkGEiLdCQgSIt8JChMi2QkOEyLbCRATIt0JEhIg8RYww8fAEGDwAFMAelFOcF0hDHAZpAPtjQBQQE0gkiDwAFBOcN/7+vd
-         Dx9EAABBjUb/RIl8JAj32oneiUQkDIn/RI1MEv9EifNmkGZmLg8fhAAAAAAAQY0UKUhj9jHASQ+v9YXSD0jQMcBJD6/VTo00JkqN
-         NCJmLg8fhAAAAAAAZmYuDx+EAAAAAABmZi4PH4QAAAAAAEGLFIJJiddID6/XSNPqQYgUAEEPthQGRAH6RA+2PAZEKfpBiRSCSIPA
-         AUE5w3/Rg8UBO2wkCA+EBP///4t0JAxNAeg56w9P9elz////kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
-         kJCQkJCQkJCQkJCQ|msvcrt:malloc:334:4|msvcrt:malloc:569:4|msvcrt:free:518:4
+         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
+         kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJA=|msvcrt:malloc:317:4|msvcrt:malloc:553:4|msvcrt:free:502:4
          )"
+
          fn := this.Load("BoxBlurMultiPass", x64)
       }
       Return fn > 0 ? DllCall(fn, "Uint", passes, "UPtr", src, "UPtr", dst, "uInt", stride, "uint", w, "uint", h, "uInt", radius, "Uint", horzOnly) : ""

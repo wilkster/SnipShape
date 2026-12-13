@@ -6,7 +6,7 @@
    Returns the number of pixels changed. Called through the BitMap wrappers in
    clsBitmap.ahk2: SwapPixelValue (mode 1) and RecolorColor (mode 2). Any other mode
    changes nothing and returns 0. (Making a color transparent, the old mode 3, is
-   ColorToAlpha.cpp.)
+   ColorToAlpha.c.)
 
    mode = 1, swap an exact pixel value: pixels equal to fromARGB (all 32 bits) become
              toARGB. th and hue are ignored. Used for the alpha 0 <-> 1 swaps that

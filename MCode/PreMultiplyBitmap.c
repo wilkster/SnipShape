@@ -27,13 +27,13 @@
 
    No imports. Build (x64):
      gcc -m64 -O3 -fno-tree-vectorize -fno-tree-loop-distribute-patterns
-         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic -c ARGBtoPARGB.cpp
+         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic -c PreMultiplyBitmap.c
    (-fno-tree-vectorize: vectorized loops load constants from .rdata, which the
     MCode loader can't relocate)
 */
 #include <stdint.h>
 
-extern "C" __stdcall int ARGBtoPARGB(uint8_t *pixels, int width, int height, int stride, int replaceAlpha)
+__stdcall int ARGBtoPARGB(uint8_t *pixels, int width, int height, int stride, int replaceAlpha)
 {
    int converted = 0;
    if (!pixels || width <= 0 || height <= 0)

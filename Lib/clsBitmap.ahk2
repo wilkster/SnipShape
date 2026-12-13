@@ -719,16 +719,13 @@ Class BitMap {
       hSearch := BitMap.CropHBITMAP(hBitmap, 0, 0, W, H, 1)
       If (ignoreAlpha1)
          BitMap.SwapPixelValue(hSearch, 0x01000000, 0x00000000)
-      info := BitMap.GetDIBSectionInfo(hSearch)
       ; Start from the whole picture; the search moves each edge in to the first visible pixel
       x1 := 0, y1 := 0, x2 := W - 1, y2 := H - 1
       ; FindExtentInward(HBITMAP hBitmap, int *x1, int *x2, int *y1, int *y2, int topDown)
+      ; returns 0 if every pixel is clear (also when it collapses to one clear pixel)
       passes := MCode.FindExtentInward(hSearch, &x1, &x2, &y1, &y2, 0)
       If (passes = "")   ; not loaded
          passes := 0
-      ; Collapsed to one pixel: the embedded build doesn't check whether it is clear
-      If (passes > 0 AND x1 = x2 AND y1 = y2)
-         passes := (NumGet(info.ptr, (H - 1 - y1) * info.stride + x1 * 4, "UInt") >> 24) ? passes : 0
       GDI.DeleteObject(hSearch)
       If (passes <= 0 OR x2 < x1 OR y2 < y1)
          Return 0
@@ -740,7 +737,7 @@ Class BitMap {
     * @param lowTH Dark threshold % on how many levels to crush
     * @param highTH White threshold % on how many pixels to blowout
     * @returns {Integer} number of replaced pixels
-    * See MCode/ContrastStretch.cpp
+    * See MCode/ContrastStretch.c
     */
    Static ContrastStretch(uBitmap, lowTH :=0.5, highTH := 0.5) {
       replaced := 0
@@ -824,7 +821,7 @@ Class BitMap {
       Return BitMap.ColorToAlpha(uBitmap, fromRGB, threshold, 0x01000000, radius, Integer(toRGB) & 0xFFFFFF, seedX, seedY, localTh, flatTh)
    }
    /**
-    * The machine-code routine behind MakeColorTransparent (MCode/ColorToAlpha.cpp): call that.
+    * The machine-code routine behind MakeColorTransparent (MCode/ColorToAlpha.c): call that.
     * Background pixels become toARGB. A pixel within radius of the background and of a
     * neighbor that is clearly further from it is a mix of the two: it gets the share of that
     * neighbor's color it holds as its alpha, and the color that looks the same as before over
@@ -901,7 +898,7 @@ Class BitMap {
    /**
     * The machine-code color routine behind SwapPixelValue (mode 1) and RecolorColor (mode 2):
     * call those. Making a color transparent is ColorToAlpha. Pictures are premultiplied
-    * ARGB. Modes are described in MCode/ReplaceBitmapColor.cpp; any other mode changes nothing.
+    * ARGB. Modes are described in MCode/ReplaceBitmapColor.c; any other mode changes nothing.
     * @param uBitmap hBitmap or pBitmap
     * @returns {Integer} number of pixels changed
     */
@@ -952,7 +949,7 @@ Class BitMap {
     * unreliable). Output is premultiplied ARGB, which the PNG clipboard format
     * and layered windows expect. Apps that only read CF_DIB/CF_BITMAP ignore
     * alpha and show the corners as black.
-    * Source: MCode/RoundWindowCorners.cpp (no imports)
+    * Source: MCode/RoundWindowCorners.c (no imports)
     * @param {Integer} hBitmap 32bpp DIB section (e.g. from HBitmapFromHWNDPW), modified in place
     * @param {Integer} radius Corner radius in pixels, see WindowCornerRadius(); 0 = leave unchanged
     * @returns {Integer} Number of corner pixels changed, 0 if nothing to do, -1 on error
@@ -1010,7 +1007,7 @@ Class BitMap {
       Return BitMap.PreMultiplyBitmap(hBitmap, -2)
    }
    /**
-    * Alpha handling for a 32bpp bitmap, in place (MCode/PreMultiplyBitmap.cpp)
+    * Alpha handling for a 32bpp bitmap, in place (MCode/PreMultiplyBitmap.c)
     * @param uBitmap hBitmap (DIB section) or pBitmap
     * @param NewAlpha
     *   -1 (default) or 0: straight ARGB -> premultiplied, using each pixel's own alpha

@@ -22,7 +22,7 @@
    No imports. Build (x64):
      gcc -m64 -O3 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns
          -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic
-         -c RoundWindowCorners.cpp
+         -c RoundWindowCorners.c
 */
 #define SS 16   // subsamples per axis per pixel
 
@@ -41,7 +41,7 @@ static inline void ApplyCoverage(uint8_t *p, uint32_t cov)   // cov 0..255 (256 
    p[3] = (uint8_t)((255 * cov + 128) >> 8);
 }
 
-extern "C" int __stdcall RoundWindowCorners(uint8_t *bits, int w, int h, int stride, int radius)
+int __stdcall RoundWindowCorners(uint8_t *bits, int w, int h, int stride, int radius)
 {
    if (!bits || w <= 0 || h <= 0 || radius < 0 || radius > 4096)
       return -1;

@@ -20,20 +20,24 @@
    Averages use a 32x32->64 multiply and shift (no __int128), see MakeRecip.
 
    Imports: msvcrt malloc/free.
-   Build (x64):
-     gcc -m64 -O3 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns
+   Build (x64), the embedded blob (2048 bytes, byte-identical rebuild checked 2026-12-13;
+   -O3 is much more code):
+     gcc -x c -m64 -O2 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns
          -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic
-         -c BoxBlurMultiPassRowMajor.cpp
+         -c BoxBlurMultiPassRowMajor.c
+   Imports: |msvcrt:malloc:317:4|msvcrt:malloc:553:4|msvcrt:free:502:4
+   (Until 2026-12-13 the blob was a g++ -O2 build of the same source: 2112 bytes, only
+   register allocation differed, identical blur output.)
    Check BoxBlurMultiPass is at offset 0 (objdump -t) and the only
    relocations are malloc/free (objdump -r).
    -fno-toplevel-reorder flag is required
 */
 
-struct Recip
+typedef struct Recip
 {
    uint32_t m;
    uint32_t shift;
-};
+} Recip;
 
 /*
    m = floor(2^L / d) + 1 with L = 31 + floor(log2 d), so m < 2^32.
@@ -63,7 +67,10 @@ static void VPass(const uint8_t *in, uint8_t *out, intptr_t stride, int w, int h
 
 // Entry point is defined first so it lands at offset 0 of .text for MCode
 // (needs -fno-toplevel-reorder, otherwise GCC may emit the helpers first).
-extern "C" void __stdcall BoxBlurMultiPass(int passes, const uint8_t *src, uint8_t *dst,
+#ifdef __cplusplus
+extern "C"
+#endif
+void __stdcall BoxBlurMultiPass(int passes, const uint8_t *src, uint8_t *dst,
                                            int stride, int w, int h, int radius, int horz_only)
 {
    if (!src || !dst || w <= 0 || h <= 0 || radius <= 0 || passes <= 0)
