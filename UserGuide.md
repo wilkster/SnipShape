@@ -841,10 +841,6 @@ Opens after a color is picked with the Tool menu's **Pick Color...**. It shows t
 
 The history is kept in the settings file, `[Color Picker History]`.
 
-
-<img src="Snips/ColorPickerGui.png" alt="Color picker window" width="300">
-
-
 ### Drawing/Resizing Shapes
 
 - Extra padding is provided outside the snip surface to allow shapes to extend beyond the snip boundary.
