@@ -1668,13 +1668,19 @@ Class BitMap {
    }
 
    /**GetBackgroundColor
-    * Return the most common rgb value from a pBitmap, typically the background.
-    * Ignores pixels with alpha channel < 0x0F
-    * @param {Integer} pBitmap Handle to the source pBitmap
-    * @returns {Integer} RGB color value as R<<16 | G<<8 | B without alpha channel
-    * NOTE, could be adpted to use an hBitmap as well
+    * Return the most common rgb value from a pBitmap or 32bpp DIB section, typically the
+    * background. Ignores pixels with alpha channel < 0x0F. Searches the whole bitmap, or
+    * only the rectangle X, Y, W, H (bitmap pixels, clipped to it) in place, with no copy.
+    * @param {Integer} uBitmap Handle to the source pBitmap or hBitmap (DIB section)
+    * @param {VarRef} [ret_count] Approximate number of pixels of the returned color
+    * @param {Integer} [X=0] Left of the area to search
+    * @param {Integer} [Y=0] Top of the area to search
+    * @param {Integer} [W] Width of the area (default: to the right edge)
+    * @param {Integer} [H] Height of the area (default: to the bottom edge)
+    * @returns {Integer} RGB color value as R<<16 | G<<8 | B without alpha channel; 0 with
+    *   ret_count 0 if the area misses the bitmap
     */
-   Static GetBackgroundColor(uBitmap, &ret_count?) {
+   Static GetBackgroundColor(uBitmap, &ret_count?, X := 0, Y := 0, W?, H?) {
 
       Static mCodeFunc := 0
       If (mCodeFunc = 0) {
@@ -1709,18 +1715,26 @@ Class BitMap {
       }
       ; get dimensions and reference to first pixel in memory (iScan)
       If (mCodeFunc) {
-         r := 0
+         r := 0, return_count := 0
          Switch BitMap.getImageType(uBitmap) {
             Case "pBitmap":
-               GDIp.GetImageDimensions(uBitmap, &w, &h)
-               GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &iScan, &iData, 1) ; 1 is read only
-               ; FindBackgroundColor(const uint8_t *pixels, int width, int height, int stride) {
-               r := DllCall(mCodeFunc, "UPtr", iScan, "uInt", w, "Int", h, "uInt", stride, "uint*", &return_count:=0)
-               GDIp.UnlockBits(uBitmap, &iData)
+               GDIp.GetImageDimensions(uBitmap, &bW, &bH)
+               If (A := BitMap._ClipArea(bW, bH, X, Y, W?, H?)) {
+                  GDIp.LockBits(uBitmap, A.X, A.Y, A.W, A.H, &stride, &iScan, &iData, 1) ; 1 is read only
+                  r := DllCall(mCodeFunc, "UPtr", iScan, "uInt", A.W, "Int", A.H, "uInt", stride, "uint*", &return_count)
+                  GDIp.UnlockBits(uBitmap, &iData)
+               }
             Case "hBitmap":
                res := BitMap.GetDIBSectionInfo(uBitmap)
-               ; Doesn't matter of top/down or bottom up just looking for a background color
-               r := DllCall(mCodeFunc, "UPtr", res.ptr, "uInt", res.w, "Int", res.h, "uInt", res.stride, "uint*", &return_count:=0)
+               If (res.ptr AND (A := BitMap._ClipArea(res.w, res.h, X, Y, W?, H?))) {
+                  ; Point at the area's first row in memory: a bottom-up DIB stores the
+                  ; picture's last row first. Row order within the area doesn't matter for
+                  ; a count. (Only a part needs the orientation.)
+                  whole := A.W = res.w AND A.H = res.h
+                  memRow := (whole OR BitMap.IsDIBTopDown(uBitmap)) ? A.Y : res.h - A.Y - A.H
+                  ptr := res.ptr + memRow * res.stride + A.X * 4
+                  r := DllCall(mCodeFunc, "UPtr", ptr, "uInt", A.W, "Int", A.H, "uInt", res.stride, "uint*", &return_count)
+               }
             Default:
          }
          ret_count := return_count   ; harmless if the caller didn't pass one
@@ -1729,6 +1743,22 @@ Class BitMap {
          elog("Failed to compile MCode")
          Return uBitmap
       }
+   }
+   /**
+    * Clip an area to a bitmap of size bW x bH
+    * @param {Integer} bW - Bitmap width
+    * @param {Integer} bH - Bitmap height
+    * @param {Integer} X - Left of the area
+    * @param {Integer} Y - Top of the area
+    * @param {Integer} [W] - Width (default: to the right edge)
+    * @param {Integer} [H] - Height (default: to the bottom edge)
+    * @returns {Object|Integer} {X, Y, W, H} inside the bitmap, or 0 if nothing is left
+    */
+   Static _ClipArea(bW, bH, X, Y, W?, H?) {
+      X1 := Max(0, Round(X)), Y1 := Max(0, Round(Y))
+      X2 := Min(bW, IsSet(W) ? Round(X + W) : bW)
+      Y2 := Min(bH, IsSet(H) ? Round(Y + H) : bH)
+      Return (X2 > X1 AND Y2 > Y1) ? { X: X1, Y: Y1, W: X2 - X1, H: Y2 - Y1 } : 0
    }
 
    ;====================== DONE BACKGROUND STUFF ===========================

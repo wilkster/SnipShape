@@ -938,20 +938,15 @@ Class GuiSnip extends Gui {
     * Handles GDI+ startup/shutdown here.
     * @param {Integer} winX - Window-relative X coordinate of the center point
     * @param {Integer} winY - Window-relative Y coordinate of the center point
-    * @param {Integer} [extent=0] - Radius around the center point to extend the search matrix
+    * @param {Integer} [extent=10] - Radius around the center point to extend the search matrix
+    * @param {VarRef} [hits] - Approximate number of pixels of the returned color
     * @returns {String} Most common color in hex string format
     */
    BackgroundPICColorFromXY(winX, winY, extent := 10, &hits?) {
-      hBitmap := this.Handle
-      ; Center of the region
-      winX -= extent, winY -= extent
-      W := 2 * extent + 1, H := 2 * extent + 1
-      ; Keep box on the window
-      winX := Max(0, winX), winY := Max(0, winY)
-      picHBitmap := BitMap.CropHBITMAP(hBitmap, winX, winY, W, H, 1)
-      CC := BitMap.GetBackgroundColor(picHBitmap, &hits := 0)
-      GDI.DeleteObject(picHBitmap)
-      ; GDIp.DisposeImage(picPBitmap)
+      ; Window to display picture pixels (the border is drawn around the picture, not in
+      ; it); searched in place, clipped to the picture
+      BW := Settings.BorderWidth
+      CC := BitMap.GetBackgroundColor(this.Handle, &hits := 0, winX - BW - extent, winY - BW - extent, 2 * extent + 1, 2 * extent + 1)
       Return hex(CC) ; return in hex string like PixelGetColor
    }
 

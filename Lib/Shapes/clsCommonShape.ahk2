@@ -919,18 +919,27 @@ Class commonShape extends Gui.Pic {
     * @returns     - RGB color value (no alpha), or -1 on failure
     */
    ShapeBackgroundColor(pBit?) {
-      If (IsSet(pBit)) {
-         CC := BitMap.GetBackgroundColor(pBit)
-      } Else {
-         ; hbitmap is a bit more efficient
-         hBitmap := this.BitmapUnderShape()
-         If (hBitmap) {
-            CC := BitMap.GetBackgroundColor(hBitmap)
-            GDI.DeleteObject(hBitmap)
-         } else
-            CC := -1
-      }  
-      return CC
+      If (IsSet(pBit))
+         Return BitMap.GetBackgroundColor(pBit)
+      ; Searched in place in the snip's display picture: no copy
+      If ((hBitmap := this.GUI.handle) AND (A := this.PicAreaUnderShape()))
+         Return BitMap.GetBackgroundColor(hBitmap, , A.X, A.Y, A.W, A.H)
+      Return -1
+   }
+   /**
+    * The part of the snip's display picture (this.GUI.Handle) under this shape's bounding
+    * box, in picture pixels: shape coordinates are window coordinates, which include the
+    * snip border around the picture
+    * @returns {Object|Integer} {X, Y, W, H}, or 0 if the shape has no size or is off the picture
+    */
+   PicAreaUnderShape() {
+      C := this.sCoord
+      If (C.W <= 0 OR C.H <= 0)
+         Return 0
+      this.Gui.getPicPos(&pX1, &pY1, &pW, &pH) ; pX1/pY1 are the border offset
+      If NOT (iRect := IntersectRect(C.X1, C.Y1, C.X2, C.Y2, pX1, pY1, pX1 + pW, pY1 + pH))
+         Return 0
+      Return { X: iRect.l - pX1, Y: iRect.t - pY1, W: iRect.w, H: iRect.h }
    }
    /**
     * Capture and return a GDI+ pBitmap or GDI hBitmap of the snip area covered by this shape.
@@ -939,50 +948,47 @@ Class commonShape extends Gui.Pic {
     * @param Cin - Optional coordinate object {X1,Y1,X2,Y2,W,H} to use instead of the shape's own coordinates
     * @returns   - GDI+ pBitmap, or 0 on failure
     */
-   BitmapUnderShape(format := "hBitmap") {
-      ; Get the snips base snip handle
-      hBitmap := this.GUI.handle
-      If (hBitmap) {
-         C := this.sCoord
-         If (C.W > 0 AND C.H > 0) {
-            this.Gui.getPicPos(&pX1, &pY1, &pW, &pH) ; pX1/pY1 are at border offset, pW and pH are correct
-            ; C values may be wholly or partially off the picture
-            ; Get a cropped copy of the image under the shape (compensated by border offset)
-            If (iRect := IntersectRect(C.X1, C.Y1, C.X2, C.Y2, pX1, pY1, pW, pH)) {
-               picHBitmap := BitMap.CropHBITMAP(hBitmap, iRect.l, iRect.t, iRect.w, iRect.h, 1)
-
-               ; picHBitmap := BitMap.CropHBITMAP(hBitmap, C.X1 - pX1, C.Y1 - pY1, C.W, C.H, 1)
-               ; Get a pBitmap version for GDI+
-               If (picHBitmap) {
-                  Switch format, false {
-                     Case "hBitmap" :
-                        Return picHBitmap
-                     Case "pBitmap" :
-                        picPBitmap := GDIp.CreateARGBBitmapFromHBITMAP(picHBitmap)
-                        ; Done with picHBitmap
-                        GDI.DeleteObject(picHBitmap)
-                        Return picPBitmap
-                     Default :
-                        warning("Unknown format: " format)
-                        Return 0
-                  }
-               } Else {
-                  warning("Failed to return a cropped handle from snip picture")
-                  Return 0
-               }
-            } Else {
-               warning("Shape is entirely off the snip")
-               Return 0
-            }
-         } Else {
-            warning("Shape coordinates have no width/height specified")
-            Return 0
-         }
-      } Else {
-         warning("Failed to return a handle from snip picture")
-         Return 0
-      }
-   }
+   ; BitmapUnderShape(format := "hBitmap") {
+   ;    ; Get the snips base snip handle
+   ;    hBitmap := this.GUI.handle
+   ;    If (hBitmap) {
+   ;       C := this.sCoord
+   ;       If (C.W > 0 AND C.H > 0) {
+   ;          ; C values may be wholly or partially off the picture
+   ;          ; Get a cropped copy of the image under the shape (compensated by border offset)
+   ;          If (A := this.PicAreaUnderShape()) {
+   ;             picHBitmap := BitMap.CropHBITMAP(hBitmap, A.X, A.Y, A.W, A.H, 1)
+   ;             ; Get a pBitmap version for GDI+
+   ;             If (picHBitmap) {
+   ;                Switch format, false {
+   ;                   Case "hBitmap" :
+   ;                      Return picHBitmap
+   ;                   Case "pBitmap" :
+   ;                      picPBitmap := GDIp.CreateARGBBitmapFromHBITMAP(picHBitmap)
+   ;                      ; Done with picHBitmap
+   ;                      GDI.DeleteObject(picHBitmap)
+   ;                      Return picPBitmap
+   ;                   Default :
+   ;                      warning("Unknown format: " format)
+   ;                      Return 0
+   ;                }
+   ;             } Else {
+   ;                warning("Failed to return a cropped handle from snip picture")
+   ;                Return 0
+   ;             }
+   ;          } Else {
+   ;             warning("Shape is entirely off the snip")
+   ;             Return 0
+   ;          }
+   ;       } Else {
+   ;          warning("Shape coordinates have no width/height specified")
+   ;          Return 0
+   ;       }
+   ;    } Else {
+   ;       warning("Failed to return a handle from snip picture")
+   ;       Return 0
+   ;    }
+   ; }
 
    /**
     * Build a GDI+ texture brush from the full snip bitmap with a highlight
