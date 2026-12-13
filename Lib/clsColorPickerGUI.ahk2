@@ -1,0 +1,314 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description ColorPickerGUI: pick a color from the screen (ColorPicker) and show it in a
+ * small window with its HEX, RGB and HSL values and the last 16 colors picked.
+ * @file clsColorPickerGUI.ahk2
+ * @author Tom Wilkason
+ * @date 2026/12/13
+ *
+ * Copied from Tom\Lib\myColorPicker.ahk2 (ColorPickerGUI) and fitted to SnipShape:
+ *   - the screen picker is SnipShape's ColorPicker.Run (it slows the mouse itself)
+ *   - colors are changed with the color wheel (ColorWheel.Pick), not the Windows dialog
+ *   - the history is RecentColors (clsColorPicker.ahk2): the last 16 colors taken with the
+ *     screen picker or OK'd on the color wheel, kept in the settings file, and shown in the
+ *     wheel to use again
+ *   - light or dark like Windows (ControlThemes)
+ *   - the window is made when a color is picked and destroyed when it closes (nothing is
+ *     held while it isn't shown but the 16 history colors)
+ *
+ *   ColorPickerGUI.Show()   ; pick a color; if one was picked, show it (toolbar: Tool menu)
+ *
+ * In the window:
+ *   - left-click a history square or the large current color: change it with the color wheel
+ *   - right-click one: copy its hex value
+ *   - Clip beside HEX, RGB or HSL: copy that text
+ *   - Pick Another: pick again from the screen (the window stays)
+ *   - Close or Esc: close
+ * The mouse over a square shows its values in a tooltip.
+ ***********************************************************************/
+#include libMisc.ahk2
+#include Settings.ahk2
+#include Theming.ahk2
+#include clsColorPicker.ahk2
+#include clsColorWheel.ahk2
+Class ColorPickerGUI {
+   Static gui          := 0
+   Static themer       := 0
+   Static RGB          := 0        ; color shown (picked or changed last)
+   Static curIdx       := 1        ; history index of that color (the large square changes it; 0: none)
+   Static butArray     := 0        ; history squares
+   Static c1           := 0        ; large square of the current color
+   Static txt          := 0        ; "HEX"/"RGB"/"HSL" -> its text control
+   Static closeBtn     := 0
+   Static toolTips     := 0        ; control hWnd -> tooltip text
+   Static tipCtrl      := 0        ; control the tooltip is showing for
+   Static mouseFn      := 0        ; WM_MOUSEMOVE handler while the window exists
+   Static _tipTimer    := 0
+   Static lastPos      := 0        ; {hMon, X, Y}: where the window was when it closed
+   Static _picking     := false
+
+   /**
+    * Pick a color from the screen; if one was picked (not Esc, the picker has put it first in
+    * RecentColors) show the window
+    */
+   Static Show(*) {
+      If (this._picking)
+         Return
+      this._picking := true
+      Try
+         rgb := ColorPicker.Run("Pick a Color")
+      Finally
+         this._picking := false
+      If (rgb < 0)
+         Return
+      this.RGB := rgb, this.curIdx := 1
+      If NOT this.gui
+         this._Build()
+      this._Update()
+   }
+   /**
+    * Close the window and release everything it held
+    */
+   Static Close(*) {
+      If NOT this.gui
+         Return
+      this._HideTip()
+      WinGetPos(&x, &y, , , this.gui.hWnd)
+      this.lastPos := { hMon: windowMonArea(this.gui.hWnd).hnd, X: x, Y: y }
+      OnMessage(0x200, this.mouseFn, 0)   ; WM_MOUSEMOVE
+      RecentColors.OnChange := 0
+      this.mouseFn := 0
+      If this.themer
+         this.themer.Dispose()
+      this.themer := 0
+      g := this.gui
+      this.gui := 0
+      g.Destroy()
+      this.butArray := 0, this.c1 := 0, this.txt := 0, this.closeBtn := 0, this.toolTips := 0
+      ; The color wheel is kept for the snips; with none open, let it go
+      If NOT Snips.guiSnips.Count
+         ColorWheel.Release()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Window
+   ;----------------------------------------------------------------------
+   Static _Build() {
+      dark := GetWindowsTheme()
+      g := this.gui := Gui("+AlwaysOnTop +ToolWindow -MinimizeBox -MaximizeBox +DPIScale", "Color Picker")
+      g.MarginX := 10, g.MarginY := 10
+      g.SetFont("s12 w500" (dark ? " cE0E0E0" : ""), "Segoe UI Semibold")
+      g.OnEvent("Close", (*) => this.Close())
+      g.OnEvent("Escape", (*) => this.Close())
+      this.toolTips := Map(), this.butArray := []
+
+      ; Squares of the colors picked before (0x100 SS_NOTIFY: clicks and mouse moves)
+      pos := "xm y10"
+      Loop RecentColors.Count {
+         c := g.AddText(pos " w20 h20 +Border +0x100")
+         c.OnEvent("Click", this._EditColor.Bind(this, A_Index))
+         c.OnEvent("ContextMenu", this._ClipColor.Bind(this, A_Index))
+         this.butArray.Push(c)
+         pos := "x+2 yp"
+      }
+
+      b := g.AddButton("xm y+12 h35", "🔍 Pick Another")
+      b.OnEvent("Click", (*) => this.Show())
+      ; Large square of the current color (index 0: the one shown)
+      this.c1 := g.AddText("x300 yp w65 h35 +Border +0x100")
+      this.c1.OnEvent("Click", this._EditColor.Bind(this, 0))
+      this.c1.OnEvent("ContextMenu", this._ClipColor.Bind(this, 0))
+
+      ; HEX, RGB and HSL, each with a button to copy it
+      this.txt := Map()
+      For kind in ["HEX", "RGB", "HSL"] {
+         t := g.AddText("xm y+10 w280")
+         t.SetFont("s14 w700", "Consolas")
+         this.txt[kind] := t
+         g.AddButton("x300 yp-5 w65", "📋 Clip").OnEvent("Click", this._ClipText.Bind(this, kind))
+      }
+
+      g.AddText("xm y+12 w355 h2 +0x10")   ; SS_ETCHEDHORZ
+      this.closeBtn := g.AddButton("y+10 w100 Default", "Close")
+      this.closeBtn.OnEvent("Click", (*) => this.Close())
+      hint := g.AddText("xm y+8 w355", "Left-click a color to change it, right-click to copy it")
+      hint.SetFont("s9 w400", "Segoe UI")
+
+      this.themer := ControlThemes(g, dark)
+      this.mouseFn := this._MouseMove.Bind(this)
+      OnMessage(0x200, this.mouseFn)   ; WM_MOUSEMOVE: tooltips
+      ; The wheel or the picker (from elsewhere) added a color: show the new history
+      RecentColors.OnChange := this._HistoryChanged.Bind(this)
+      ; Size it to its contents while hidden, then centre the Close button
+      g.Show("AutoSize Hide")
+      g.GetClientPos(, , &gw)
+      this.closeBtn.GetPos(, , &cw)
+      this.closeBtn.Move((gw - cw) // 2)
+   }
+   /**
+    * Show the current color, its values and the history
+    * @param {Integer} [edited=false] - the color was changed with the wheel: mark the values ✎
+    */
+   Static _Update(edited := false) {
+      this._SetSwatch(this.c1, this.RGB)
+      mark := edited ? "✎ " : ""
+      For kind, t in this.txt
+         t.Text := mark kind " ⇨ " this._Text(kind)
+      this._ShowHistory()
+      If NOT IsWindowVisible(this.gui.hWnd)
+         this._Place()
+   }
+   Static _ShowHistory() {
+      list := RecentColors.List
+      For i, ctl in this.butArray
+         this._SetSwatch(ctl, list.Has(i) ? list[i] : -1)
+   }
+   ; RecentColors changed: the squares, and where the color shown now is in the list
+   Static _HistoryChanged() {
+      If NOT this.gui
+         Return
+      this.curIdx := 0
+      For i, c in RecentColors.List
+         If (c = this.RGB) {
+            this.curIdx := i
+            Break
+         }
+      this._ShowHistory()
+   }
+   ; Where it was last if the mouse is on that monitor, else centred on the mouse's monitor
+   Static _Place() {
+      hMon := getMonitorUnderMouse()
+      If (this.lastPos AND this.lastPos.hMon = hMon) {
+         this.gui.Show("x" this.lastPos.X " y" this.lastPos.Y)
+         Return
+      }
+      ; GetPos is in pixels, and Show's X and Y aren't DPI scaled (W and H would be)
+      mon := activeMonArea()
+      this.gui.GetPos(, , &gW, &gH)
+      this.gui.Show("x" (mon.X + (mon.W - gW) // 2) " y" (mon.Y + (mon.H - gH) // 2))
+   }
+   ; A square's color and tooltip (-1: an empty history slot)
+   Static _SetSwatch(ctl, color) {
+      If (color < 0) {
+         ctl.Opt("+BackgroundDefault")
+         If this.toolTips.Has(ctl.hWnd)
+            this.toolTips.Delete(ctl.hWnd)
+      } Else {
+         ctl.Opt("+Background" Format("{:06X}", color))
+         this.toolTips[ctl.hWnd] := "HEX = " this._Text("HEX", color) "`nRGB = " this._Text("RGB", color)
+            . "`nHSL = " this._Text("HSL", color)
+      }
+      ctl.Redraw()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Actions
+   ;----------------------------------------------------------------------
+   /**
+    * Change a color with the color wheel, shown below its square
+    * @param {Integer} index - history index; 0 = the large square (the color shown)
+    */
+   Static _EditColor(index, ctl, *) {
+      index := index || this.curIdx
+      If NOT RecentColors.List.Has(index)
+         Return
+      WinGetPos(&x, &y, , &h, ctl.hWnd)
+      ; Changed in place: not added to the front by the wheel
+      color := ColorWheel.Pick(RecentColors.List[index], x, y + h, this.gui.hWnd, false, false)
+      If (color < 0 OR NOT this.gui)
+         Return
+      this.RGB := color
+      RecentColors.Set(index, color)
+      this.curIdx := index
+      this._Update(true)
+   }
+   ; Copy a color's hex value (index 0: the color shown)
+   Static _ClipColor(index, *) {
+      If (index AND NOT RecentColors.List.Has(index))
+         Return
+      text := this._Text("HEX", index ? RecentColors.List[index] : this.RGB)
+      A_Clipboard := text
+      qToolTip("Copied " text)
+   }
+   ; Copy the HEX, RGB or HSL text of the color shown
+   Static _ClipText(kind, *) {
+      A_Clipboard := text := this._Text(kind)
+      qToolTip("Copied " text)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Tooltips
+   ;----------------------------------------------------------------------
+   ; WM_MOUSEMOVE comes for every window of the script: only this one's controls count
+   Static _MouseMove(wParam, lParam, msg, hWnd) {
+      If (NOT this.gui OR hWnd = this.tipCtrl OR GetRootWindow(hWnd) != this.gui.hWnd)
+         Return
+      If this.toolTips.Has(hWnd) {
+         ToolTip(this.toolTips[hWnd])
+         this.tipCtrl := hWnd
+         this._tipTimer := this._tipTimer || this._TipCheck.Bind(this)
+         SetTimer(this._tipTimer, 200)
+      } Else
+         this._HideTip()
+   }
+   ; The mouse left the square (perhaps the window too, which sends no message): hide it
+   Static _TipCheck() {
+      MouseGetPos(, , , &ctl, 2)
+      If (ctl != this.tipCtrl)
+         this._HideTip()
+   }
+   Static _HideTip() {
+      If this._tipTimer
+         SetTimer(this._tipTimer, 0)
+      If this.tipCtrl
+         ToolTip()
+      this.tipCtrl := 0
+   }
+
+   ;----------------------------------------------------------------------
+   ; Color text
+   ;----------------------------------------------------------------------
+   /**
+    * @param {String} kind - "HEX", "RGB" or "HSL"
+    * @param {Integer} [color] - default: the color shown
+    * @returns {String} e.g. "0xFF8800", "255, 136, 0", "32°, 100%, 50%"
+    */
+   Static _Text(kind, color?) {
+      color := color ?? this.RGB
+      Switch kind {
+         Case "HEX":
+            Return Format("0x{:06X}", color)
+         Case "RGB":
+            Return (color >> 16 & 0xFF) ", " (color >> 8 & 0xFF) ", " (color & 0xFF)
+         Default:
+            this._HSL(color, &hue, &sat, &lum)
+            Return hue "°, " sat "%, " lum "%"
+      }
+   }
+   /**
+    * HSL of an RGB color
+    * @param {Integer} color - 0xRRGGBB
+    * @param hue - 0..360
+    * @param sat - 0..100
+    * @param lum - 0..100
+    */
+   Static _HSL(color, &hue, &sat, &lum) {
+      r := (color >> 16 & 0xFF) / 255, gr := (color >> 8 & 0xFF) / 255, b := (color & 0xFF) / 255
+      mx := Max(r, gr, b), mn := Min(r, gr, b), d := mx - mn
+      lum := (mx + mn) / 2
+      If (d = 0) {
+         hue := sat := 0   ; gray
+      } Else {
+         sat := lum > 0.5 ? d / (2 - mx - mn) : d / (mx + mn)
+         If (mx = r)
+            hue := (gr - b) / d + (gr < b ? 6 : 0)
+         Else If (mx = gr)
+            hue := (b - r) / d + 2
+         Else
+            hue := (r - gr) / d + 4
+         hue /= 6
+      }
+      hue := Round(hue * 360), sat := Round(sat * 100), lum := Round(lum * 100)
+   }
+}
+dlog("Include File Loaded")

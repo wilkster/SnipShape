@@ -75,6 +75,8 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
   (every match of the picked color; Shift-click for only the background connected to where you click, so the same
   color inside the subject is kept).
 - Full undo and redo.
+- Pick a color from anywhere on the screen (Tool menu) and copy it as HEX, RGB or HSL. The last 16 colors picked or
+  mixed are offered again in the color wheel, for shapes and snip backgrounds.
 
 **Sharing and saving**
 

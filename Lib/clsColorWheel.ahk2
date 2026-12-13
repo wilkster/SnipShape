@@ -14,6 +14,8 @@
  *     digits (or 3 + Enter), Enter ends the entry, Esc undoes it, Backspace deletes, Ctrl+V
  *     pastes #RRGGBB / 0xRRGGBB / RRGGBB. A drawn field: a layered window can't show an
  *     Edit control, so the keys are hotkeys while the wheel is the active window.
+ *   - recent colors (two rows of 8 under the swatch, RecentColors, newest first): click one
+ *     to go to it. The color is added there when OK'd (and by the screen picker)
  *   - OK or Enter: take the color; Cancel, Esc or clicking elsewhere: cancel
  *   - Set Theme (only with Pick(..., theme := true), the color popup's rows): a menu of
  *     schemes; picking one takes the color and leaves the scheme in ColorWheel.ThemeScheme
@@ -26,6 +28,7 @@
  * destroyed by Release (the last snip closed).
  ***********************************************************************/
 #include clsDrawnBar.ahk2
+#include clsColorPicker.ahk2   ; RecentColors
 Class ColorWheel extends DrawnBar {
    Static gui       := 0
    Static hWnd      := 0
@@ -45,6 +48,7 @@ Class ColorWheel extends DrawnBar {
    Static _editing  := false   ; the hex box is taking keys
    Static _edit     := ""      ; hex digits typed so far
    Static _editHSV  := 0       ; color when the entry started (Esc goes back to it)
+   Static Recent    := []      ; squares of the recent colors: {X, Y, W, H}, by list position
 
    Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
 
@@ -54,9 +58,12 @@ Class ColorWheel extends DrawnBar {
     * @param {Integer} [X] - screen position of the window (default: at the mouse)
     * @param {Integer} [Y]
     * @param {Integer} [owner] - window to own it (stays above it)
+    * @param {Integer} [theme=false] - show Set Theme (the color popup's rows)
+    * @param {Integer} [remember=true] - add the color picked to the recent colors (the
+    *   Picked Color window changes its history in place instead)
     * @returns {Integer} RGB picked, -1 if cancelled (or already open)
     */
-   Static Pick(color, X?, Y?, owner := 0, theme := false) {
+   Static Pick(color, X?, Y?, owner := 0, theme := false, remember := true) {
       If (this.IsShown)
          Return -1
       ; Set Theme button (the color popup's rows): its scheme is in ThemeScheme afterwards
@@ -83,6 +90,8 @@ Class ColorWheel extends DrawnBar {
       While NOT this._done
          Sleep(15)
       this._Hide()
+      If (remember AND this._result >= 0)
+         RecentColors.Add(this._result)
       Return this._result
    }
    /**
@@ -134,11 +143,21 @@ Class ColorWheel extends DrawnBar {
       this.BarW := this.Slider.X + sw + m
       rowH := this._Px(28), gap := this._Px(8)
       y1 := m + D + this._Px(12)
+      ; Recent colors: two rows of 8 squares under the swatch, across the window
+      cols := 8, cell := this._Px(22), rGap := this._Px(4)
+      cGap := (this.BarW - 2 * m - cols * cell) / (cols - 1)
+      yR := y1 + rowH + gap
+      this.Recent := []
+      Loop RecentColors.Count {
+         col := Mod(A_Index - 1, cols), row := (A_Index - 1) // cols
+         this.Recent.Push({ X: Round(m + col * (cell + cGap)), Y: yR + row * (cell + rGap), W: cell, H: cell })
+      }
+      rowsH := (RecentColors.Count // cols) * (cell + rGap) - rGap
       ; Swatch: original | new, the hex value of the new one beside it
       half := this._Px(44)
       this.Swatch := { X: m, Y: y1, W: half * 2, H: rowH }
       this.HexBox := { X: m + half * 2 + gap, Y: y1, W: this.BarW - m - (m + half * 2 + gap), H: rowH }
-      y2 := y1 + rowH + gap
+      y2 := yR + rowsH + gap
       bw := this._Px(72)
       okX := this.BarW - m - bw
       this.Items := [
@@ -147,6 +166,12 @@ Class ColorWheel extends DrawnBar {
          { Kind: "OK",     X: okX,           Y: y2, W: bw,   H: rowH, Text: "OK" },
          { Kind: "Hex",    X: this.HexBox.X, Y: y1, W: this.HexBox.W, H: rowH, Tip: "Type a hex color (Enter ends, Esc undoes, Ctrl+V pastes)" }
       ]
+      ; A recent color is an item only where there is one (tooltip: its hex value)
+      For i, c in RecentColors.List {
+         sq := this.Recent[i]
+         this.Items.Push({ Kind: "Recent", Idx: i, X: sq.X, Y: sq.Y, W: sq.W, H: sq.H,
+            Tip: Format("#{:06X}  (click to use it)", c) })
+      }
       If (this._theme)
          this.Items.Push({ Kind: "Theme", X: m, Y: y2, W: bw, H: rowH, Text: "Set Theme",
             Tip: "Take this color and fill the rest of its row with colors that go with it" })
@@ -303,11 +328,11 @@ Class ColorWheel extends DrawnBar {
       over := (this.ItemAt(x, y) = idx)
       this._pressed := 0
       If (over)
-         this._Act(this.Items[idx].Kind)
+         this._Act(this.Items[idx].Kind, this.Items[idx])
       Else
          this.Redraw()
    }
-   Static _Act(kind) {
+   Static _Act(kind, item?) {
       Switch kind {
          Case "OK":     this._Finish(this.Color)
          Case "Cancel": this._Finish(-1)
@@ -315,6 +340,11 @@ Class ColorWheel extends DrawnBar {
          Case "Old":
             this._SetRGB(this.Old)
             this.Redraw()
+         Case "Recent":
+            If RecentColors.List.Has(item.Idx) {
+               this._SetRGB(RecentColors.List[item.Idx])
+               this.Redraw()
+            }
       }
    }
    /**
@@ -492,6 +522,22 @@ Class ColorWheel extends DrawnBar {
       If (this._hover AND this.Items[this._hover].Kind = "Old") {
          pen := GDIp.CreatePen(C.Value, this._Px(2))
          GDIp.DrawRectangle(G, pen, sw.X + 1, sw.Y + 1, half - 2, sw.H - 2)
+         GDIp.DeletePen(pen)
+      }
+      ; Recent colors (an empty place: a faint square), ringed under the mouse
+      hot := (this._hover AND this.Items[this._hover].Kind = "Recent") ? this.Items[this._hover].Idx : 0
+      list := RecentColors.List
+      brush := GDIp.BrushCreateSolid(C.Track)
+      For i, sq in this.Recent {
+         GDIp.SetBrushColor(brush, list.Has(i) ? 0xFF000000 | list[i] : C.Track)
+         GDIp.FillRectangle(G, brush, sq.X, sq.Y, sq.W, sq.H)
+         GDIp.DrawRectangle(G, edge, sq.X, sq.Y, sq.W, sq.H)
+      }
+      GDIp.DeleteBrush(brush)
+      If (hot) {
+         sq := this.Recent[hot]
+         pen := GDIp.CreatePen(C.Value, this._Px(2))
+         GDIp.DrawRectangle(G, pen, sq.X + 1, sq.Y + 1, sq.W - 2, sq.H - 2)
          GDIp.DeletePen(pen)
       }
       GDIp.DeletePen(edge)

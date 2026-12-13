@@ -51,6 +51,7 @@ requirements, see the [Readme](Readme.md).
       - [Color wheel](#color-wheel)
       - [Color Picker](#color-picker)
         - [Color Picker Hotkeys](#color-picker-hotkeys)
+      - [Picked Color window](#picked-color-window)
     - [Drawing/Resizing Shapes](#drawingresizing-shapes)
     - [Reshaping shapes (control points)](#reshaping-shapes-control-points)
   - [🎯 Hovering and Focus Rectangle](#-hovering-and-focus-rectangle)
@@ -755,6 +756,9 @@ color for new shapes, which is remembered.
 
 <img src="Snips/toolmenu.png" alt="Tool Menu" width="200">
 
+The last item, **Pick Color...** (eyedropper icon), is not a shape. It opens the [color picker](#color-picker) to
+pick a color from anywhere on the screen, then shows it in the [Picked Color window](#picked-color-window).
+
 #### Color chooser, LMB to select color, RMB to customize color
 
 <img src="Snips/colorchooser.png" alt="Color popup" width="200">
@@ -789,6 +793,10 @@ snip menu's **Replace Background Color**.
 - The slider on the right sets the brightness.
 - The swatch shows the color it started with on the left and the new one on the right, with its hex value. Click
   the left half to go back to the starting color.
+- **Recent colors**: the two rows of squares under the swatch are the last 16 colors used, newest first: every
+  color picked from the screen (the eyedropper, Pick Color, Replace Background Color...) and every color OK'd on the
+  wheel. Click one to go to it; hover to see its hex value. So a color sampled from a snip, or mixed for one shape,
+  can be used again for another shape or a snip background.
 - To enter a color by its hex value, click the hex box (or just start typing hex digits). The color changes as soon
   as six digits are in; three digits (`F80` = `FF8800`) apply on Enter. Enter ends the entry, Esc undoes it,
   Backspace deletes a digit, and Ctrl+V pastes a value copied as `#FF8800`, `0xFF8800` or `FF8800`.
@@ -813,6 +821,28 @@ background colors as well as the color chooser.
 | Ctrl-Wheel | Increase/Descrease size of grid |
 | Alt-Wheel | Zoom and Increase/Descrease size of grid |
 | [ or ] | Zoom and Increase/Descrease size of grid |
+
+#### Picked Color window
+
+<img src="Snips/ColorPickerGui.png" alt="Picked Color window" width="380">
+
+Opens after a color is picked with the Tool menu's **Pick Color...**. It shows the color with its HEX
+(`0xRRGGBB`), RGB and HSL values, and the last 16 colors used as small squares across the top, newest first
+(the same colors as the color wheel's recent colors: picked from the screen or OK'd on the wheel).
+
+- **📋 Clip** beside a value copies that text.
+- Left-click a square, or the large square of the current color, to change it with the [color wheel](#color-wheel).
+  The values then show ✎. The changed color stays in its place in the history.
+- Right-click a square to copy its hex value.
+- Hover over a square to see its HEX, RGB and HSL values.
+- **🔍 Pick Another** picks again from the screen. Picking a color that is already in the history moves it to the
+  front.
+- **Close** or Esc closes the window. It opens again where it was, or centred if the mouse is on another monitor.
+
+The history is kept in the settings file, `[Color Picker History]`.
+
+
+<img src="Snips/ColorPickerGui.png" alt="Color picker window" width="300">
 
 
 ### Drawing/Resizing Shapes
@@ -1116,6 +1146,8 @@ Choose `Settings...` from the tray menu to change SnipShape's settings without e
 - Most of the options are set via the Tray Menu, the Toolbar and the [Settings window](#️-settings-window). You can also edit the SnipShape.ini file directly from the tray icon menu `Edit Settings File`; a restart is required after editing the file (SnipShape writes its current settings back when it exits).
   - `[User Shape Color]`, the colors of the color popup, 1 through 34 (35 and 36 are the eyedropper and the color
     wheel; values saved for them are not used). Named colors or hex RGB (e.g. 0xCE1126) are allowed.
+  - `[Color Picker History]`, the recent colors (picked from the screen or OK'd on the color wheel), 1 (newest)
+    through 16. Shown in the color wheel and the Picked Color window.
   - `[User Snips]`, location of the program's pictures, saved snip files and the picture shapes (stickies).
     - `SnipPath` - default is user\Pictures\Screenshots folder
     - `IconPath` - default is Stickies subfolder of installation, these are small images that can be placed on a snip with the toolbar's [Picture Shapes](#-picture-shapes-stickies) button.

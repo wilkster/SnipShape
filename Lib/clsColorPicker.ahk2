@@ -155,7 +155,10 @@ class ColorPicker {
       IniWrite(this.captureSize, this.iniFile, this.viewMode, "captureSize")
       IniWrite(this.baseZoomFactor, this.iniFile, this.viewMode, "baseZoomFactor")
       IniWrite(this.stretchMode, this.iniFile, this.viewMode, "stretchMode")
-      Return (this.outType == "Exit" ? -1 : this.lastRGB)
+      If (this.outType == "Exit")
+         Return -1
+      RecentColors.Add(this.lastRGB)   ; the color wheel and the Picked Color window offer it again
+      Return this.lastRGB
    }
 
    ;======================================================================
@@ -464,5 +467,73 @@ class ColorPicker {
             DllCall("User32\SystemParametersInfo", "UInt", 0x57, "UInt", 0, "Ptr", 0, "UInt", 0)
             DllCall("User32\ShowCursor", "Int", 1)
       }
+   }
+}
+/**
+ * The last colors picked, newest first: every color taken with the screen picker
+ * (ColorPicker.Run) and every color OK'd on the color wheel (ColorWheel.Pick). The wheel
+ * shows them to use again, and the Picked Color window (ColorPickerGUI) is their history.
+ * A color already in the list moves to the front. Kept in the settings file,
+ * [Color Picker History] 1 (newest) to 16, read when first needed.
+ *   RecentColors.Add(0xFF8800)
+ *   For c in RecentColors.List ...
+ */
+Class RecentColors {
+   Static Count    := 16
+   Static Section  := "Color Picker History"
+   Static OnChange := 0       ; called with no parameters after a change (the Picked Color window while open)
+   Static _list    := 0
+
+   /**
+    * The colors, newest first (0xRRGGBB). Change them only with Add and Set.
+    * @returns {Array}
+    */
+   Static List {
+      get {
+         If NOT this._list {
+            this._list := []
+            Loop this.Count {
+               v := IniRead(Settings.File, this.Section, A_Index, "")
+               If (v != "" AND IsInteger(v))
+                  this._list.Push(Integer(v) & 0xFFFFFF)
+            }
+         }
+         Return this._list
+      }
+   }
+   /**
+    * Put a color first (moved there if it is already in the list)
+    * @param {Integer} color - 0xRRGGBB (alpha bits are dropped)
+    */
+   Static Add(color) {
+      color := Integer(color) & 0xFFFFFF
+      list := this.List
+      For i, c in list {
+         If (c = color) {
+            list.RemoveAt(i)
+            Break
+         }
+      }
+      list.InsertAt(1, color)
+      If (list.Length > this.Count)
+         list.Length := this.Count
+      this._Save()
+   }
+   /**
+    * Change the color at a place in the list (the Picked Color window edits in place)
+    * @param {Integer} index - 1 to List.Length
+    * @param {Integer} color - 0xRRGGBB
+    */
+   Static Set(index, color) {
+      If NOT this.List.Has(index)
+         Return
+      this.List[index] := Integer(color) & 0xFFFFFF
+      this._Save()
+   }
+   Static _Save() {
+      For i, c in this._list
+         IniWrite(Format("0x{:06X}", c), Settings.File, this.Section, i)
+      If (fn := this.OnChange)
+         fn()
    }
 }

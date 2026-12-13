@@ -15,6 +15,7 @@
 #include ColorPopDown.ahk2
 #include clsShapeBar.ahk2
 #include clsStickyBar.ahk2
+#include clsColorPickerGUI.ahk2
 /*
  * Button Bar (toolbar) to pick shapes and act on the snip.
  * Lives beside the active snip if it is enabled: vertical to the left of its top left
@@ -336,6 +337,11 @@ Class ButtonBar extends DrawnBar {
          If (icon := this.ShapeIcon(bn))
             this.MenuShapes.SetIcon(bn, "HICON:" icon, , 0)
       }
+      ; The Tool menu also has the color picker (not a shape: no shape number)
+      If (IsSet(cell) AND cell.HasOwnProp("Cat") AND cell.Cat = "Tool") {
+         this.MenuShapes.Add()
+         this.MenuShapes.AddEntry("Pick Color...", this._PickColor.Bind(this), "EyeDropper.ico")
+      }
       ; Beside its button (right of a vertical bar, below a horizontal one), so it doesn't
       ; cover the other buttons the mouse can slide onto; at the mouse without a cell
       If IsSet(cell) {
@@ -366,6 +372,13 @@ Class ButtonBar extends DrawnBar {
       ; The snip is still active (the toolbar doesn't take the focus): use the shape now
       ; rather than when the mouse is next over the snip (Cursor.WM_SETCURSOR)
       SetTimer(this._ApplyQueued.Bind(this), -1)
+   }
+   /**
+    * Tool menu: Pick Color. Pick a color from the screen and show it with its history
+    * (ColorPickerGUI), once the menu has closed and the snip is active again
+    */
+   Static _PickColor(*) {
+      SetTimer(ColorPickerGUI.Show.Bind(ColorPickerGUI), -10)
    }
    /**
     * Set the queued shape as the draw mode of the toolbar's snip, if it is still there
