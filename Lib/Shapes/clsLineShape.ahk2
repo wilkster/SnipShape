@@ -154,6 +154,13 @@ Class LineShape extends commonShape {
       ; Lines/arrows bent with the "Bend" control point are drawn as a curve through
       ; start, control point and end (_BendSegs); 0 = straight (the original drawing below)
       bend := this._BendPoints(X1, Y1, X2, Y2)
+      ; Short arrows (Scale Short Arrows): draw with a thinner pen so the head keeps its
+      ; proportions; the shape's own thickness is unchanged. Put back below.
+      penW := 0
+      If ((s := this._ShortArrowScale(X1, Y1, X2, Y2, bend)) < 1) {
+         penW := GDIp.GetPenWidth(this.pPrime)
+         GDIp.SetPenWidth(this.pPrime, penW * s)
+      }
       Switch this.shape {
          Case Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
             ; No outline to grab it by, or a dashed one with gaps: the grab strip of a
@@ -298,7 +305,42 @@ Class LineShape extends commonShape {
             }
 
       }
+      If (penW)
+         GDIp.SetPenWidth(this.pPrime, penW)
       this.shapeCoord := { X1: X1, X2: X2, Y1: Y1, Y2: Y2}
+   }
+
+   /**
+    * How much to thin a short arrow (Shapes.ScaleShortArrows): 1 = full size once the
+    * arrow is 2 head lengths long, less below that (down to 0.33), so a short arrow keeps
+    * its proportions and its head stays on the line. Arrow, outlined and tapered arrows.
+    * @param {Array|Integer} bend - curve points from _BendPoints, or 0
+    * @returns {Number} factor for the pen width
+    */
+   _ShortArrowScale(X1, Y1, X2, Y2, bend) {
+      If (NOT Shapes.ScaleShortArrows)
+         Return 1
+      ; Head lengths in pen widths: the filled head (CustomArrowCap 5 x 4), the open head,
+      ; the tapered arrow's head (2 pen widths); other ends count as 1
+      Static heads := Map("Arrow", 5, "Open Arrow", commonShape.OpenHeadH)
+      Switch this.Shape {
+         Case Shapes.SHAPE_ARROW:    hl := 5 + 1
+         Case Shapes.SHAPE_TAPARROW: hl := 2
+         Case Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
+            hl := heads.Get(this.ArrowEnd ?? "Arrow", 1)
+               + (this.Shape = Shapes.SHAPE_ODARROW ? 5 : heads.Get(this.ArrowStart ?? "Flat", 1))
+         Default: Return 1
+      }
+      ; NOTE: Adjust the constant below to determine when they hit their target size, smaller is sooner
+      full := 2 * hl * GDIp.GetPenWidth(this.pPrime)
+      ; Bent: the length through the bend point (a little more than the curve's)
+      If (bend)
+         L := Sqrt((bend[2][1] - bend[1][1]) ** 2 + (bend[2][2] - bend[1][2]) ** 2)
+            + Sqrt((bend[3][1] - bend[2][1]) ** 2 + (bend[3][2] - bend[2][2]) ** 2)
+      Else
+         L := Sqrt((X2 - X1) ** 2 + (Y2 - Y1) ** 2)
+      ; NOTE: Adjust the last constant below for the starting size factor
+      Return (full <= 0 OR L >= full) ? 1 : Max(L / full, 0.33)
    }
 
    /**
@@ -690,7 +732,7 @@ Class LineShape extends commonShape {
     * @param {Array|Integer} bend - curve points from _BendPoints, or 0
     */
    _OpenHeadTrim(&X1, &Y1, &X2, &Y2, bend) {
-      d := this.shapeThickness * commonShape.OpenHeadReach
+      d := GDIp.GetPenWidth(this.pPrime) * commonShape.OpenHeadReach   ; (thinner on a short arrow)
       ; A curve's end tangents point at the Bezier controls next to its ends
       segs := bend ? this._BendSegs(bend) : 0
       If ((this.ArrowEnd ?? "") = "Open Arrow") {

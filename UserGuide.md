@@ -575,6 +575,12 @@ they had, and arrows saved before End existed open with a filled head.
 stays whole and the outline goes around each dash. The tapered arrow is always solid. Shapes in older saved snips open
 solid.
 
+Short arrows are drawn thinner, so a very short arrow keeps its proportions and its head stays on the line. An Arrow
+or tapered arrow shorter than about two arrowhead lengths shrinks with its length, down to a third of its
+thickness; longer arrows are drawn at full thickness. The arrow's Thickness setting doesn't change, so a short arrow
+drawn out longer grows back to it. Turn this off with **Scale short arrows** on the Arrows page of the
+[Settings window](#️-settings-window) (`[Arrow Shape] Scale Short Arrows` in the ini file). Arc arrows are not scaled.
+
 The plain (never outlined) arrow that V used to draw and the double arrow that / drew are gone: use Arrow with an
 outline width of 0, or Start set to Arrow. Double arrows in saved snips open as Arrows with an arrow start (so Start
 can be changed); plain arrows still open and can be edited.
