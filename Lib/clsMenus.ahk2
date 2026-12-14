@@ -398,7 +398,9 @@ Class ShapeMenus {
       ; other shapes (or a group, from the group box's menu).
       If ShapeStyles.CanCopy(ShapeObj) {
          ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Copy Style", "colors.ico")
-         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Set Shape Defaults", "Reset.ico")
+         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Set Shape Defaults", "SetImage.ico")
+         If ShapeStyles.CanReset(ShapeObj)
+            ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Reset to Shape Defaults", "Reset.ico")
       }
       If ShapeStyles.CanPaste(ShapeObj)
          ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Paste Style (from " ShapeStyles.Copied.Name ")", "Paste.ico")
@@ -415,9 +417,10 @@ Class ShapeMenus {
     * the snip marked changed, the auto clipboard copy
     * @param {GuiSnip} snip
     * @param {Array} list - shapes on it
+    * @param {Object} [style] - style to paste (ShapeStyles.DefaultStyle); omit for the copied one
     */
-   Static PasteStyle(snip, list) {
-      If NOT ShapeStyles.PasteStyle(list)
+   Static PasteStyle(snip, list, style := 0) {
+      If NOT ShapeStyles.PasteStyle(list, style)
          Return
       If (ShapeGroup.Active AND ShapeGroup.SnipObj = snip) {
          ShapeGroup._Changed()
@@ -459,6 +462,8 @@ Class ShapeMenus {
             ShapeStyles.SetDefaultsFrom(shapeObj)
             ShapeBar.Redraw()   ; in a drawing mode it shows the defaults
             qToolTip("New " RegExReplace(shapeObj.ShapeName, "\s*-.*$") " shapes will look like this one")
+         Case ItemName = "Reset to Shape Defaults":
+            ShapeMenus.PasteStyle(shapeObj.Gui, [shapeObj], ShapeStyles.DefaultStyle(shapeObj))
          Default:
       }
       MyMenu.delete()

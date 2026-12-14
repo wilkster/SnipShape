@@ -332,11 +332,33 @@ Class ShapeStyles {
       Return this._PastePlan(ShapeObj, &color).Length > 0 OR color
    }
    /**
-    * What a paste changes on a shape: [{Prop, Value, Apply}]; color: paste the color too
+    * The current defaults for new shapes of a shape's type, as a style like Copied (shape
+    * right-click menu, Reset to Shape Defaults: paste it with PasteStyle)
+    * @param {commonShape} ShapeObj
+    * @returns {Object} {Name, Color, Values}
+    */
+   Static DefaultStyle(ShapeObj) {
+      vals := Map()
+      For d in this._StyleDefs(ShapeObj.Shape)
+         Try vals[d.Param] := this.GetDefault(d.Key)
+      Return {
+         Name:   RegExReplace(ShapeObj.ShapeName, "\s*-.*$") " defaults",
+         Color:  ShapeGroup._HasColor(ShapeObj) ? RGBval(Shapes.DefaultColor(ShapeObj.Shape)) : -1,
+         Values: vals
+      }
+   }
+   /**
+    * True if resetting a shape to the defaults of its type would change something
     * @param {commonShape} ShapeObj
     */
-   Static _PastePlan(ShapeObj, &color) {
-      c := this.Copied, plan := [], color := false
+   Static CanReset(ShapeObj) => this._PastePlan(ShapeObj, &color, this.DefaultStyle(ShapeObj)).Length > 0 OR color
+   /**
+    * What a paste changes on a shape: [{Prop, Value, Apply}]; color: paste the color too
+    * @param {commonShape} ShapeObj
+    * @param {Object} [style] - style to paste (as Copied); omit for the copied one
+    */
+   Static _PastePlan(ShapeObj, &color, style := 0) {
+      c := style || this.Copied, plan := [], color := false
       If NOT c
          Return plan
       For d in this._StyleDefs(ShapeObj.Shape) {
@@ -359,14 +381,15 @@ Class ShapeStyles {
     * Give shapes the copied style: every property they share with it (matched by Param, as
     * the group bar matches them: arrow and line thickness...) and its color. One undo step.
     * @param {Array} list - shapes (one snip)
+    * @param {Object} [source] - style to paste (as Copied, DefaultStyle); omit for the copied one
     * @returns {Integer} number of shapes changed
     */
-   Static PasteStyle(list) {
-      If NOT this.Copied
+   Static PasteStyle(list, source := 0) {
+      If NOT (source := source || this.Copied)
          Return 0
       tag := UnDo.NewTag("PasteStyle"), changed := 0
       For ShapeObj in list {
-         plan := this._PastePlan(ShapeObj, &color)
+         plan := this._PastePlan(ShapeObj, &color, source)
          If NOT (plan.Length OR color)
             Continue
          style := false, text := false
@@ -386,7 +409,7 @@ Class ShapeStyles {
          For p in plan
             ShapeObj.SetStyle(p.Prop, p.Value)
          If (color)
-            ShapeObj.Color := this.Copied.Color
+            ShapeObj.Color := source.Color
          ShapeObj.Refresh()
          changed++
       }
