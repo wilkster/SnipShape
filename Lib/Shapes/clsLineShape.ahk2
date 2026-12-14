@@ -34,6 +34,7 @@ Class LineShape extends commonShape {
          Case Shapes.SHAPE_TAPARROW:
             this.shapeOpacity := Shapes.arrowOpacity
             this.shapeThickness := Shapes.arrowLineThickness * this.Factor * this.DPIFactor * 2
+            this.TailFactor := Shapes.TailFactor
          Case Shapes.SHAPE_ARROW, Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
             this.shapeOpacity := Shapes.arrowOpacity
             this.shapeThickness := Shapes.arrowLineThickness * this.Factor * this.DPIFactor
@@ -198,9 +199,11 @@ Class LineShape extends commonShape {
             W := T * 2 ; width of tip (Y dimension)
             H := T * 2 ; length of tip (X dimension)
             I := T * 0.25 ; Inset of tip from length (X dimension)
+            ; Flat tail (Tail Factor): its width, % of the shaft width T at the head's base
+            F := T * Min(Max(this.TailFactor ?? 0, 0), 100) / 100
             L := Sqrt((X1 - X2) ** 2 + (Y1 - Y2) ** 2)
             ; Bent: the same outline built along the curve, already in place
-            pArray := bend ? this._TaperCurvePolygon(bend, T, W, H, I) : 0
+            pArray := bend ? this._TaperCurvePolygon(bend, T, W, H, I, F) : 0
             oPath := GDIp.Path(G)
             If (pArray) {
                oPath.SetPathFillMode(1)   ; winding: a tight bend folds the inner side over itself
@@ -208,7 +211,7 @@ Class LineShape extends commonShape {
                oPath.ClosePathFigure()
             } Else {
                ; Coordinates of the tapered arrow
-               pArray := [[0, 0], [L - H + I, T / 2], [L - H, W / 2], [L, 0], [L - H, -W / 2], [L - H + I, -T / 2]]
+               pArray := [[0, F / 2], [L - H + I, T / 2], [L - H, W / 2], [L, 0], [L - H, -W / 2], [L - H + I, -T / 2], [0, -F / 2]]
                oPath.AddPathArray(pArray, 1)
                oPath.ClosePathFigure()
                ; Compute the rotation angle and rotate the arrow (around graphics origin), then translate to the start point
@@ -612,13 +615,13 @@ Class LineShape extends commonShape {
    /**
     * Outline of a bent tapered arrow: the straight version's shape laid along the
     * bent line's curve (_BendSegs, the same one _DrawCurve draws). The shaft widens
-    * from 0 at the start to T where it meets the head; the head (base width W, length H,
-    * shaft joins I in front of the base) points from the curve point H before the end
-    * to the end.
+    * from tailW at the start (a flat tail, Tail Factor; 0 = a point) to T where it meets the
+    * head; the head (base width W, length H, shaft joins I in front of the base) points
+    * from the curve point H before the end to the end.
     * @param {Array} pts - [[start], [control point], [end]]
     * @returns {Array|Integer} polygon points, or 0 if the curve is too short for a head
     */
-   _TaperCurvePolygon(pts, T, W, H, I) {
+   _TaperCurvePolygon(pts, T, W, H, I, tailW := 0) {
       P0 := pts[1], P2 := pts[3]
       ; (AHK names are case-insensitive: no t/n/i locals, they would be T/N/I)
       segs := this._BendSegs(pts)
@@ -651,7 +654,7 @@ Class LineShape extends commonShape {
       If (hl < 1)
          Return 0
       ux := (P2[1] - bx) / hl, uy := (P2[2] - by) / hl
-      ; Shaft half width grows linearly to T/2 where it meets the head
+      ; Shaft half width grows linearly from tailW/2 (the tail) to T/2 where it meets the head
       span := sb + I
       left := [], right := []
       Loop j {
@@ -661,7 +664,7 @@ Class LineShape extends commonShape {
          dl := Sqrt(dx * dx + dy * dy)
          If (dl < 1e-9)
             Continue
-         hw := (T / 2) * sl[ix] / span
+         hw := tailW / 2 + (T / 2 - tailW / 2) * sl[ix] / span
          nx := -dy / dl * hw, ny := dx / dl * hw
          left.Push([sx[ix] + nx, sy[ix] + ny])
          right.Push([sx[ix] - nx, sy[ix] - ny])
