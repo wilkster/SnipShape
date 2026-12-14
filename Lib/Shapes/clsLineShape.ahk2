@@ -19,7 +19,7 @@
 Class LineShape extends commonShape {
    ; Tension of the cardinal curve of bent lines when "Use Bezier curve" is off
    ; (0 = two straight segments, 0.5 = GDI+ default); see _BendSegs
-   Static CurveTension := 0.6
+   Static CurveTension := 0.60
 
    /**
     * Initializes the LineShape instance with default values based on the specific shape type
@@ -611,6 +611,11 @@ Class LineShape extends commonShape {
     * (Shapes.BendBezier): one segment (_BendBezier), or the cardinal curve through start,
     * Bend handle and end at LineShape.CurveTension: two segments, the same ones GDI+
     * draws for AddPathCurve2 (controls tension/3 along the neighbouring chords).
+    * The two handles at the Bend point keep the cardinal direction (P2 - P0) but are
+    * sized by their own segment's length (2 d0/(d0+d1) and 2 d1/(d0+d1) of the cardinal
+    * length): with the handle off-centre, the short side gets a short handle, so the
+    * curve no longer overshoots the near end and hooks back into it. A centred handle
+    * (d0 = d1) gives exactly the cardinal curve.
     * Everything that draws or measures the curve uses this, so they always match.
     * @param {Array} pts - [[start], [Bend handle], [end]] from _BendPoints
     * @returns {Array} of [[start], [control 1], [control 2], [end]]
@@ -620,9 +625,14 @@ Class LineShape extends commonShape {
          Return [this._BendBezier(pts)]
       k := LineShape.CurveTension / 3
       P0 := pts[1], P1 := pts[2], P2 := pts[3]
+      d0 := Sqrt((P1[1] - P0[1]) ** 2 + (P1[2] - P0[2]) ** 2)
+      d1 := Sqrt((P2[1] - P1[1]) ** 2 + (P2[2] - P1[2]) ** 2)
+      k0 := k1 := k
+      If (d0 + d1 > 0)
+         k0 := 2 * k * d0 / (d0 + d1), k1 := 2 * k * d1 / (d0 + d1)
       Return [[P0, [P0[1] + k * (P1[1] - P0[1]), P0[2] + k * (P1[2] - P0[2])]
-                 , [P1[1] - k * (P2[1] - P0[1]), P1[2] - k * (P2[2] - P0[2])], P1]
-            , [P1, [P1[1] + k * (P2[1] - P0[1]), P1[2] + k * (P2[2] - P0[2])]
+                 , [P1[1] - k0 * (P2[1] - P0[1]), P1[2] - k0 * (P2[2] - P0[2])], P1]
+            , [P1, [P1[1] + k1 * (P2[1] - P0[1]), P1[2] + k1 * (P2[2] - P0[2])]
                  , [P2[1] + k * (P1[1] - P2[1]), P2[2] + k * (P1[2] - P2[2])], P2]]
    }
 
