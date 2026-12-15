@@ -39,7 +39,7 @@ Class ColorPopDown extends DrawnBar {
    Static _pos             := 0       ; where it was last shown {X, Y}
    Static _parent          := 0       ; owner window it was shown for
    Static __New() {
-      fontSize := IniReadValue("User Button Bar", "Font Size", 8)
+      fontSize := IniReadValue("Button Bar", "Font Size", 8)
       ; Scale circle size with the size of the font/buttons for the button bar
       this.circleSize := round(this.DPIFactor * (FontSize / 0.36))
       this.Scale      := this.DPIFactor
@@ -52,11 +52,12 @@ Class ColorPopDown extends DrawnBar {
     */
    Static _LoadColors() {
       Loop this.MaxIndex {
-         ColorName := IniReadValue("User Shape Color", "Color " A_Index, 123)
-         If ColorName = 123 {
-            Color := 0x808080
-            ColorName := hex(Color)
-            IniWrite(hex(Color), SETTINGS.File, "User Shape Color", "Color " A_Index)
+         ColorName := IniReadValue("Color Popup", "Color " A_Index, 123)
+         If ColorName = 123 {   ; not in the file: the default (gray for the eyedropper and wheel)
+            defs := Shapes.DefaultColorNames
+            ColorName := (A_Index <= defs.Length) ? defs[A_Index] : "0x808080"
+            Color := RGBval(ColorName)
+            IniWrite(ColorName, SETTINGS.File, "Color Popup", "Color " A_Index)
          } Else {
             Color := RGBval(ColorName)
          }
@@ -243,7 +244,7 @@ Class ColorPopDown extends DrawnBar {
    ; Replace a saved color and write it to the INI file
    Static _SetSaved(Index, color) {
       this.colorNameArray[Index] := "Set " hex(color) . (Index < 10 ? " color (" . Index . ")" :  " color " Index)
-      IniWrite(hex(color), Settings.File, "User Shape Color", "Color " Index)
+      IniWrite(hex(color), Settings.File, "Color Popup", "Color " Index)
       this.colorValArray[Index] := color
    }
 

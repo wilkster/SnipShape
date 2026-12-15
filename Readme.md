@@ -56,7 +56,7 @@ See [Snipping Overview](UserGuide.md#-snipping-overview).
 
 - Arrows (outlined, tapered, arc, with many end styles), lines, connectors, brackets, rectangles and ellipses, with
   dashed and dotted line types.
-- Freehand pens and markers, with smoothing and snap to line, rectangle or ellipse.
+- Freehand pens and markers, with smoothing and convert to line, rectangle or ellipse.
 - Highlighters that adapt to light and dark backgrounds, and a magnifier with an optional callout.
 - Redact, pixelate, blur, Gaussian blur, smudge and white out.
 - Text, outline text, fill text, arrow text and numbered tags, with callouts.

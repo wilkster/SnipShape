@@ -10,37 +10,37 @@ Class Settings {
    Static Path                   := A_AppData . "\SnipShape"
    Static File                   := Settings.Path . "\SnipShape.ini"
    ; Program pictures: assets\icons (.ico), assets\cursors (.cur), assets\buttons (.png). Asset() picks the folder.
-   Static AssetPath              := RTrim(IniReadValue("User Snips", "AssetPath", GetFullPathName('.\assets\')), "\") "\"
+   Static AssetPath              := RTrim(IniReadValue("Snips", "AssetPath", GetFullPathName('.\assets\')), "\") "\"
    Static CursorPath             := Settings.AssetPath . "cursors\"
-   Static SavePath_Image         := IniReadValue("User Snips", "SnipPath", GetFullPathName(A_MyDocuments . "\..\Pictures\Screenshots\"))
+   Static SavePath_Image         := IniReadValue("Snips", "SnipPath", GetFullPathName(A_MyDocuments . "\..\Pictures\Screenshots\"))
    Static SavePath_Image_Ext     := 'PNG' ; BMP|DIB|RLE|JPG|JPEG|JPE|JFIF|GIF|TIF|TIFF|PNG
-   Static SavePath_Icons         := IniReadValue("User Snips", "IconPath", GetFullPathName('.\Stickies\'))
+   Static SavePath_Icons         := IniReadValue("Snips", "IconPath", GetFullPathName('.\Stickies\'))
    ; Snip history (clsHistory): folder, and days kept (0 = no history)
-   Static HistoryPath            := IniReadValue("User Snips", "HistoryPath", Settings.Path . "\History\")
-   Static HistoryDays            := Integer(IniReadValue("User Snips", "History Days", 0))
-   ; Not read by drawing any more (the canvas sizes itself, 2026-12-13); kept for Shapes.DIBPad
-   Static DIBPad                 := Integer(IniReadValue("User Shapes", "Padding", 450))
-   Static Scale_Freehand         := IniReadValue("User Shapes", "ScaleFreehand", 0)
-   Static rawBorderWidth         := IniReadValue("User Snips", "Border Width",2)
-   Static rawSnippingBorderWidth := IniReadValue("User Snips", "Snipping Border Width",2)
+   Static HistoryPath            := IniReadValue("Snips", "HistoryPath", Settings.Path . "\History\")
+   Static HistoryDays            := Integer(IniReadValue("Snips", "History Days", 0))
+   ; Not a setting any more (the draw canvas sizes itself, 2026-12-13); kept for Shapes.DIBPad
+   Static DIBPad                 := 450
+   Static Scale_Freehand         := IniReadValue("Common Shape", "Scale Line Width", 0)
+   Static rawBorderWidth         := IniReadValue("Snips", "Border Width",2)
+   Static rawSnippingBorderWidth := IniReadValue("Snips", "Snipping Border Width",2)
    ; Corner radius of new snips in pixels at 96 DPI (0 = square); window snips use the window's
-   Static rawCornerRadius        := IniReadValue("User Snips", "Rounded Corner", 0)
+   Static rawCornerRadius        := IniReadValue("Snips", "Rounded Corner", 0)
    Static focusRectangle         := True ; IniReadValue("Snips","Focus Rectangle", true), always leave true for now as it is integral
-   Static ActiveSnipBorderColor  := IniReadValue("User Snips", "Active Snip Border Color", "0x00d120")
-   Static SnipBorderColor        := IniReadValue("User Snips", "Snip Border Color", "0xf89b06")
-   Static ClipBorderColor        := IniReadValue("User Snips", "Clip Border Color", "0xf00a0a")
-   Static OCRBorderColor         := IniReadValue("User Snips", "OCR Border Color", "0xaecff4")
+   Static ActiveSnipBorderColor  := IniReadValue("Snips", "Active Snip Border Color", "0x00d120")
+   Static SnipBorderColor        := IniReadValue("Snips", "Snip Border Color", "0xf89b06")
+   Static ClipBorderColor        := IniReadValue("Snips", "Clip Border Color", "0xf00a0a")
+   Static OCRBorderColor         := IniReadValue("Snips", "OCR Border Color", "0xaecff4")
    ; Export edge (copy, save, drag, upload): Border and Shadow look, sizes in pixels at 96 DPI.
    ; Which edge a snip gets is Snips.ExportEdge (tray default) or the snip's own choice.
-   Static EdgeBorderColor        := IniReadValue("User Snips", "Edge Border Color", "0x808080")
-   Static EdgeBorderOpacity      := IniReadValue("User Snips", "Edge Border Opacity", 255)
-   Static rawEdgeBorderWidth     := IniReadValue("User Snips", "Edge Border Width", 1)
-   Static rawEdgeShadowBlur      := IniReadValue("User Snips", "Edge Shadow Blur", 14)
-   Static EdgeShadowOpacity      := IniReadValue("User Snips", "Edge Shadow Opacity", 110)
-   Static rawEdgeShadowOffset    := IniReadValue("User Snips", "Edge Shadow Offset", 8)
+   Static EdgeBorderColor        := IniReadValue("Snips", "Edge Border Color", "0x808080")
+   Static EdgeBorderOpacity      := IniReadValue("Snips", "Edge Border Opacity", 255)
+   Static rawEdgeBorderWidth     := IniReadValue("Snips", "Edge Border Width", 1)
+   Static rawEdgeShadowBlur      := IniReadValue("Snips", "Edge Shadow Blur", 14)
+   Static EdgeShadowOpacity      := IniReadValue("Snips", "Edge Shadow Opacity", 110)
+   Static rawEdgeShadowOffset    := IniReadValue("Snips", "Edge Shadow Offset", 8)
    ; Blank: the shadow's margin is transparent. An RGB color (e.g. 0xFFFFFF) fills it, for
    ; apps that show transparent pixels as black (e.g. OneNote)
-   Static EdgeShadowBackground   := IniReadValue("User Snips", "Edge Shadow Background", "")
+   Static EdgeShadowBackground   := IniReadValue("Snips", "Edge Shadow Background", "")
    Static __New() {
       If !FileExist(Settings.Path)
          DirCreate(Settings.Path)
@@ -64,7 +64,7 @@ Class Settings {
       set => rawBorderWidth := round(Value / activeMonDPIFactor(1))
    }
    /**
-    * Corner radius for a new snip taken at a screen point: [User Snips] Rounded Corner
+    * Corner radius for a new snip taken at a screen point: [Snips] Rounded Corner
     * scaled to that monitor's DPI (0 if not set or not a number)
     */
    Static CornerRadiusAt(x, y) {
@@ -150,25 +150,22 @@ SaveSettings() {
    ; Save Settings, IniWriteIfBlank means it only comes from settings file
    ;----------------------------------------------------------------------
    ; Snips
-   IniWriteIfBlank(SETTINGS.rawBorderWidth, "User Snips", "Border Width")
-   IniWriteIfBlank(SETTINGS.rawCornerRadius, "User Snips", "Rounded Corner")
-   IniWriteIfBlank(SETTINGS.SavePath_Icons, "User Snips", "IconPath")
-   IniWriteIfBlank(SETTINGS.SavePath_Image, "User Snips", "SnipPath")
-   IniWriteIfBlank(SETTINGS.AssetPath, "User Snips", "AssetPath")
-   Try IniDelete(SETTINGS.File, "User Snips", "CursorPath")   ; before 2.0: the Cursors folder
-   IniWriteIfBlank(SETTINGS.Scale_Freehand, "User Shapes", "ScaleFreehand")
-   Try IniDelete(SETTINGS.File, "User Shapes", "Padding")   ; unused since the draw canvas sizes itself (2026-12-13)
-   IniWriteIfBlank(Snips.vertSync, "User Snips", "Vertical Sync on Select")
-   IniWriteIfBlank(SETTINGS.SnipBorderColor, "User Snips", "Snip Border Color")
-   IniWriteIfBlank(SETTINGS.ClipBorderColor, "User Snips", "Clip Border Color")
-   IniWriteIfBlank(SETTINGS.OCRBorderColor, "User Snips", "OCR Border Color")
-   IniWriteIfBlank(SETTINGS.EdgeBorderColor, "User Snips", "Edge Border Color")
-   IniWriteIfBlank(SETTINGS.EdgeBorderOpacity, "User Snips", "Edge Border Opacity")
-   IniWriteIfBlank(SETTINGS.rawEdgeBorderWidth, "User Snips", "Edge Border Width")
-   IniWriteIfBlank(SETTINGS.rawEdgeShadowBlur, "User Snips", "Edge Shadow Blur")
-   IniWriteIfBlank(SETTINGS.EdgeShadowOpacity, "User Snips", "Edge Shadow Opacity")
-   IniWriteIfBlank(SETTINGS.rawEdgeShadowOffset, "User Snips", "Edge Shadow Offset")
-   IniWriteIfBlank(SETTINGS.EdgeShadowBackground, "User Snips", "Edge Shadow Background")
+   IniWriteIfBlank(SETTINGS.rawBorderWidth, "Snips", "Border Width")
+   IniWriteIfBlank(SETTINGS.rawCornerRadius, "Snips", "Rounded Corner")
+   IniWriteIfBlank(SETTINGS.SavePath_Icons, "Snips", "IconPath")
+   IniWriteIfBlank(SETTINGS.SavePath_Image, "Snips", "SnipPath")
+   IniWriteIfBlank(SETTINGS.AssetPath, "Snips", "AssetPath")
+   IniWriteIfBlank(SETTINGS.Scale_Freehand, "Common Shape", "Scale Line Width")
+   IniWriteIfBlank(SETTINGS.SnipBorderColor, "Snips", "Snip Border Color")
+   IniWriteIfBlank(SETTINGS.ClipBorderColor, "Snips", "Clip Border Color")
+   IniWriteIfBlank(SETTINGS.OCRBorderColor, "Snips", "OCR Border Color")
+   IniWriteIfBlank(SETTINGS.EdgeBorderColor, "Snips", "Edge Border Color")
+   IniWriteIfBlank(SETTINGS.EdgeBorderOpacity, "Snips", "Edge Border Opacity")
+   IniWriteIfBlank(SETTINGS.rawEdgeBorderWidth, "Snips", "Edge Border Width")
+   IniWriteIfBlank(SETTINGS.rawEdgeShadowBlur, "Snips", "Edge Shadow Blur")
+   IniWriteIfBlank(SETTINGS.EdgeShadowOpacity, "Snips", "Edge Shadow Opacity")
+   IniWriteIfBlank(SETTINGS.rawEdgeShadowOffset, "Snips", "Edge Shadow Offset")
+   IniWriteIfBlank(SETTINGS.EdgeShadowBackground, "Snips", "Edge Shadow Background")
 
    IniWriteValue(Snips.UpdateClipboard,  "Snips", "Auto Update Clipboard")
    IniWriteValue(Snips.noBitmapClip,  "Snips", "Include Metafile in Clipboard")
@@ -184,19 +181,19 @@ SaveSettings() {
    IniWriteValue(Snips.snipGuides,  "Snips", "Snip Guides When Selecting") 
    IniWriteValue(Snips.captureStatic,  "Snips", "Capture Static Screen")
    IniWriteValue(Snips.topMost,  "Snips", "Keep Snip Always On Top")
-   IniWriteValue(Snips.SaveSidecar,  "Snips", "Allow edits to saved Snips")
+   IniWriteValue(Snips.SaveSidecar,  "Snips", "Allow Edits to Shapes on Saved Snips")
    ; Snip dock (its place is written when it is moved)
    IniWriteValue(SnipDock.Enabled,  "Snip Dock", "Enabled")
    IniWriteIfBlank(SnipDock.ThumbW,  "Snip Dock", "Thumbnail Width")
 
 
    ;Button Bar   
-   IniWriteIfBlank(ButtonBar.FontSize,  "User Button Bar", "Font Size")
-   IniWriteIfBlank(ButtonBar.Vertical ? "Vertical" : "Horizontal",  "User Button Bar", "Orientation")
+   IniWriteIfBlank(ButtonBar.FontSize,  "Button Bar", "Font Size")
+   IniWriteIfBlank(ButtonBar.Vertical ? "Vertical" : "Horizontal",  "Button Bar", "Orientation")
    IniWriteValue(ButtonBar.Enabled,  "Button Bar", "Enabled")
 
    ; Common Shapes
-   IniWriteIfBlank(hex(Shapes.outlineColor), "User Shape Color", "Outline Color")
+   IniWriteIfBlank(hex(Shapes.outlineColor), "Common Shape", "Outline Color")
    IniWriteValue(Shapes.outlineOpacity, "Common Shape", "Outline Opacity")
    IniWriteValue(Shapes.rawLineThickness, "Common Shape", "Line Thickness")
    IniWriteValue(Shapes.outlineThickFactor, "Common Shape", "Outline Thickness Factor")
@@ -226,7 +223,7 @@ SaveSettings() {
    IniWriteValue(Shapes.widePenThickness, "Freehand Shape", "Wide Pen Thickness")
    IniWriteValue(Shapes.penOpacity, "Freehand Shape", "Pen Opacity")
    IniWriteValue(Shapes.PenSmoothFactor, "Freehand Shape", "Pen Smoothing Factor")
-   IniWriteValue(Shapes.PenSnapShape, "Freehand Shape", "Pen Snap To Shape")
+   IniWriteValue(Shapes.PenSnapShape, "Freehand Shape", "Pen Convert To Shape")
    ; Highlighters / Redact
    IniWriteValue(Shapes.highLightThickness, "Highlight Shape", "Highlight/Whiteout Factor")
    IniWriteValue(Shapes.HighlightSmoothFactor, "Highlight Shape", "Highlight/Whiteout Smoothing Factor")
@@ -253,7 +250,7 @@ SaveSettings() {
    IniWriteValue(TextShape.FillAlignment, "Text", "Fill Text Alignment")
    IniWriteValue(TextShape.FillFontSize, "Text", "Fill Font Size")
    IniWriteValue(TextShape.FTOpacity, "Text", "Fill Text Opacity")
-   IniWriteValue(TextShape.FTOLOpacity, "Text", "Outline Opacity")
+   IniWriteValue(TextShape.FTOLOpacity, "Text", "Fill Text Border Opacity")
    IniWriteValue(TextShape.FillOutline, "Text", "Rectangle Around Text")
    IniWriteValue(TextShape.FTOLFactor, "Text", "Fill Text Border Percent")
    IniWriteValue(TextShape.FTPadding, "Text", "Fill Text Padding Percent")

@@ -47,7 +47,6 @@ Class Snips {
    Static __New() {
       logGDI("Building Snip Menus")
 
-      this.vertSync        := IniReadValue("User Snips", "Vertical Sync on Select", false)
       this.autoSaveToFile  := IniReadValue("Snips", "Auto Save Clips to File", false)
       this.minimizeOnSnip  := IniReadValue("Snips", "Minimize On Snip to File", false)
       this.confirmClose    := IniReadValue("Snips", "Confirm Snip Close if it has Shapes", true)
@@ -56,10 +55,10 @@ Class Snips {
       this.captureStatic   := IniReadValue("Snips", "Capture Static Screen", false)
       this.topMost         := IniReadValue("Snips", "Keep Snip Always On Top", true)
       this.updateInterval  := 10
-      this.SaveSidecar     := IniReadValue("Snips", "Allow edits to saved Snips", true)
+      this.SaveSidecar     := IniReadValue("Snips", "Allow Edits to Shapes on Saved Snips", true)
 
       this.UpdateClipboard := IniReadValue("Snips", "Auto Update Clipboard", false)
-      this.noBitmapClip    := IniReadValue("Snips", "Include Metafile in Clipboard", true)
+      this.noBitmapClip    := IniReadValue("Snips", "Include Metafile in Clipboard", false)
       ; Edge added to exported pictures (copy, save, drag, upload) of snips without their
       ; own choice (GuiSnip.ExportEdge): None, Border or Shadow
       this.ExportEdge      := this.ValidEdge(IniReadValue("Snips", "Export Edge", "None")) || "None"
@@ -109,7 +108,7 @@ Class Snips {
       this.AddMenuCheck("Snips Always On Top", "topMost", this.SnipMenu)
       this.AddMenuCheck("Minimize Snip After Capture", "minimizeOnSnip", this.SnipMenu)
       this.AddMenuCheck("Auto Save Snips to File", "autoSaveToFile", this.SnipMenu)
-      this.AddMenuCheck("Allow Edits to Saved Snips", "SaveSidecar", this.SnipMenu)
+      this.AddMenuCheck("Allow Edits to Shapes on Saved Snips", "SaveSidecar", this.SnipMenu)
       this.AddMenuCheck("Confirm Snip Close if it has Shapes", "confirmClose", this.SnipMenu)
       this.AddMenuCheck("Explorer Menu: Edit in SnipShape", "ExplorerMenu", this.SnipMenu)
       ; this.AddMenuCheck("Show Focus Rectangle", "focusRectangle", this.SnipMenu)
@@ -759,7 +758,7 @@ Class Snips {
          - Modify update layered code to pass in the offset of the window x/y to update on each pass
          */
          ; Windows 11: one update per composed frame, the mouse read just after the tick
-         ; (GDI.WaitFrame). Older Windows: Sleep / Vertical Sync on Select as before.
+         ; (GDI.WaitFrame). Older Windows: DwmFlush, which waits for the vertical sync.
 
          Loop {
             GDI.WaitFrame()
@@ -930,7 +929,7 @@ Class Snips {
 
             SnipObj.Show('x' Area.X - BW ' y' Area.Y - BW) ; NA -> want active
             ; Rounded corners, before any save or copy: a window's own radius (window snips
-            ; pass it, 0 = square), else the default [User Snips] Rounded Corner
+            ; pass it, 0 = square), else the default [Snips] Rounded Corner
             radius := Radius ?? Settings.CornerRadiusAt(Area.X + Area.W // 2, Area.Y + Area.H // 2)
             If (radius > 0)
                SnipObj.RoundSnipCorners(radius)

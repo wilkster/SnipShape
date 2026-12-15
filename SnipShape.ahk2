@@ -358,8 +358,7 @@ HotIf((*) => NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class Auto
    /**
     * Registers shape letter/name hotkeys and color hotkeys for the active snip window.
     * Shape hotkeys are derived from the second segment of each shape's name (split on "-").
-    * Color hotkeys 1–9 are mapped to user-configurable color names read from the INI file,
-    * writing defaults back when no user override is present.
+    * Color hotkeys 1–9 are mapped to the first 9 colors of the color popup ([Color Popup]).
     */
    shapeColorHotKeys()
    shapeColorHotKeys() {
@@ -368,15 +367,11 @@ HotIf((*) => NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class Auto
          If (_key != "")   ; a retired shape has no hotkey
             Hotkey(_key, Snips.SetDrawModeKey.Bind(Snips, _idx))
       }
-      ; Color HotKeys, can be overridden by the INI file
-      for _idx, _defColor in Shapes.DefaultColorNames {
-         _cName := IniReadValue("User Shape Color", "Color " _idx, 123)
-         if _cName = 123 
-            IniWrite(_defColor, SETTINGS.File, "User Shape Color", "Color " _idx)
-         else
-            _defColor := _cName
-         if _idx < 10
-            Hotkey(_idx, Shapes.setShapeColor.Bind(Shapes, _defColor)) ; bind calls in the context of Shapes class
+      ; Color HotKeys 1-9: the first 9 colors of the color popup ([Color Popup], which
+      ; ColorPopDown fills with Shapes.DefaultColorNames where a color is missing)
+      Loop 9 {
+         _cName := IniReadValue("Color Popup", "Color " A_Index, Shapes.DefaultColorNames[A_Index])
+         Hotkey(A_Index, Shapes.setShapeColor.Bind(Shapes, _cName)) ; bind calls in the context of Shapes class
       }
    }
 HotIf()

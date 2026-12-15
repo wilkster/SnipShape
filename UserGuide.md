@@ -649,7 +649,7 @@ are drawn. At **Extreme** the finished stroke is smoothed again when the button 
 the hand. The Arc Arrow uses this setting by default. With Shift held, straight lines are drawn, and a pause marks a 
 corner exactly where the mouse stopped.
 
-**Snap to shape** (the circle-and-square button on the Pen and Wide Pen shape bar) turns rough shapes into neat ones.
+**Convert to shape** (the circle-and-square button on the Pen and Wide Pen shape bar) turns rough shapes into neat ones.
 While it is on, a stroke that looks like a straight line, a rectangle or an ellipse is replaced by one when you
 release the button, with the same color, thickness and opacity:
 
@@ -810,7 +810,7 @@ shape, or the selected group (see [🌈 Colors](#-colors)).
 - The last two cells are the **eyedropper** (pick a color from anywhere on the screen) and the **color wheel** (any
   color, see below).
 - Right-click a color to change it with the color wheel, or Ctrl+right-click to pick the new color from the screen.
-  The 34 colors are kept in the settings file (`[User Shape Color]`).
+  The 34 colors are kept in the settings file (`[Color Popup]`).
 - **Themes**: for a color in the first five rows the color wheel also has **Set Theme**. It takes the color and fills
   the other five colors of that row with ones that go with it, from a menu of schemes: **Analogous + Accent**
   (neighbouring hues and the opposite one), **Triadic + Tints**, **Split Complementary + Tints**, **Monochrome**
@@ -907,7 +907,7 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 
 | Shape                                   | Control point                    | Dragging it                                                                                     |
 | --------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Line, Arrow, Tapered Arrow             | Middle of the line               | Bends the line into a smooth curve through that point. Drag it back near the straight line, or double-click the line, to straighten it again. Arrowheads follow the curve. **Use Bezier curve** (Shapes page of the [Settings window](#️-settings-window)) picks the curve's shape: a single even arc (on, the default) or a fuller curve (off). |
+| Line, Arrow, Tapered Arrow             | Middle of the line               | Bends the line into a smooth curve through that point. Drag it back near the straight line, or double-click the line, to straighten it again. Arrowheads follow the curve. **Use Bezier curve** (Shapes: General page of the [Settings window](#️-settings-window)) picks the curve's shape: a single even arc (on, the default) or a fuller curve (off). |
 | Bracket                                 | Tip of the center triangle       | Along the bracket moves the triangle; away from or towards the bracket makes it deeper or shallower. |
 | Connector                               | Middle of the center segment     | Slides the middle segment left/right (or up/down), between the two ends.                        |
 | Text shapes                             | Callout tip                      | See [💬 Callouts](#-callouts).                                                                       |
@@ -1138,7 +1138,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
   - Snips Always On Top
   - Minimize Snip After Capture
   - Auto Save Snips to File: saves to the screenshot folder on snip
-  - Allow Edits to Saved Snips: saves the shapes with the PNG so a reopened snip can still be edited
+  - Allow Edits to Shapes on Saved Snips: saves the shapes with the PNG so a reopened snip can still be edited
   - Confirm Snip Close if it has Shapes
   - Explorer Menu: Edit in SnipShape: adds "Edit in SnipShape" to the right-click menu of picture files and a
     Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))
@@ -1159,8 +1159,8 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 
 Choose `Settings...` from the tray menu to change SnipShape's settings without editing `SnipShape.ini`.
 
-- Pick a category on the left: General, Capture, Snip Window, Clipboard & Export, Uploads, Hotkeys, Shapes,
-  Default Colors, Arrows, Pens & Highlighters, Obscure & Magnify, Text: Fill, Text: Outline & Tags.
+- Pick a category on the left: General, Toolbar, Capture, Snip Window, Clipboard & Saving, Export Edge, Uploads, Hotkeys,
+  Shapes: General, Default Colors, Arrows, Pens & Highlighters, Obscure & Magnify, Text: Fill, Text: Outline, Text: Tags.
 - Point at a setting to see what it does, its range, its default and where it is kept in the file
   (`[Section] Key`), on the line below the settings.
 - Settings marked ⟳ are read when SnipShape starts: they take effect after a restart. All others take effect at
@@ -1181,11 +1181,12 @@ Choose `Settings...` from the tray menu to change SnipShape's settings without e
 
 - By default a configuration file called SnipShape.ini is created in your local AppData folder.
 - Most of the options are set via the Tray Menu, the Toolbar and the [Settings window](#️-settings-window). You can also edit the SnipShape.ini file directly from the tray icon menu `Edit Settings File`; a restart is required after editing the file (SnipShape writes its current settings back when it exits).
-  - `[User Shape Color]`, the colors of the color popup, 1 through 34 (35 and 36 are the eyedropper and the color
+  - `[Color Popup]`, the colors of the color popup, 1 through 34 (35 and 36 are the eyedropper and the color
     wheel; values saved for them are not used). Named colors or hex RGB (e.g. 0xCE1126) are allowed.
   - `[Color Picker History]`, the recent colors (picked from the screen or OK'd on the color wheel), 1 (newest)
     through 16. Shown in the color wheel and the Picked Color window.
-  - `[User Snips]`, location of the program's pictures, saved snip files and the picture shapes (stickies).
+  - `[Snips]`, snip settings, including the location of the program's pictures, saved snip files and the picture
+    shapes (stickies).
     - `SnipPath` - default is user\Pictures\Screenshots folder
     - `IconPath` - default is Stickies subfolder of installation, these are small images that can be placed on a snip with the toolbar's [Picture Shapes](#-picture-shapes-stickies) button.
     - `AssetPath` - default is the assets subfolder of the installation. It holds the program's own pictures:
@@ -1201,16 +1202,13 @@ Choose `Settings...` from the tray menu to change SnipShape's settings without e
       like a CSS box-shadow's; the image grows by about 1.5 x the blur on each side.
     - `Edge Shadow Background` - blank (default) leaves the shadow's margin transparent; an RGB color such as
       0xFFFFFF fills it, for apps that show transparency as black.
-    - `Vertical Sync on Select` - Set to 1 to prevent rectangle artifacts when drawing. Only needed if they appear on your system. Default is 0.
-      Windows 11 ignores it: there the selection, and shape drawing and dragging, update once per screen refresh
-      (they follow the display's own frame clock, including high and variable refresh rates).
-  - `[User Shapes]`, Shape related settings.
-    - `ScaleFreehand` - Set to 1 to also scale line width when scaling a line based shape. Default is 0 for no scaling.
-    - `Padding` - Amount of padding in pixels outside the snip to allow shapes to be drawn. Default is 450 pixels.
+  - `[Common Shape]`, settings shared by the shapes.
+    - `Scale Line Width` - Set to 1 to also scale line width when scaling a line based shape. Default is 0 for no scaling.
+    - `Outline Color` - outline of outlined arrows and of shapes with an outline. Default is Silver.
   - `[Sticky Shape]`, picture shapes (stickies)
     - `Scale` - size a picture is placed at, percent of its own size: 100, 75, 50, 33 or 25. Default is 100. Set from
       the right-click menu of the toolbar's [Picture Shapes](#-picture-shapes-stickies) button.
-  - `[User Button Bar]`, size and placement of the button bar
+  - `[Button Bar]`, size and placement of the button bar
     - `Font Size` - increase or decrease to change the size of the toolbar, the shape bar and the color popup together. Default is 8.0. Fractional sizes are allowed.
     - `Orientation` - `Vertical` (left of the snip) or `Horizontal` (above the snip). Default is Vertical.
   - `[Uploads]`, sites for the snip menu's [Upload Snip](#️-uploading-a-snip). Not in the file unless you add them.

@@ -28,8 +28,15 @@ Class Shapes {
    Static DrawActive := false
    Static ColorQueue := Array()
 
+   ; Default colors of the color popup, [Color Popup] Color 1-34 (1-9 are also the color keys).
+   ; 35 (eyedropper) and 36 (color wheel) have no color of their own.
    Static DefaultColorNames := [
-      "Red", "Blue","Yellow", "Lime", "Aqua","Fuchsia", "Orange", "Black", "White"
+      "0xE33A09", "Blue",     "Yellow",   "0x00FF00", "0x00FFFF", "Fuchsia",
+      "0xC50000", "0xA83B66", "0x9A5300", "0x007969", "0x007684", "0x016FA3",
+      "0x1FFF00", "0xD8DF00", "0x00F6C7", "0xD4CCFF", "0xF6BBFF", "0xFFBED9",
+      "0xDE4D06", "0x009D65", "0x7170F3", "0xFF9F7F", "0x00DE91", "0xADB4FF",
+      "0xFFFFFF", "0x2E2E2E", "0x4E4E4E", "0x717171", "0x969696", "0xBCBCBC",
+      "0x000000", "0xFFFFFF", "0x0073E6", "0xE217E8"
    ]
 
    ; List of all installed fonts
@@ -137,7 +144,7 @@ Class Shapes {
       ; Read Ini settings
       ;----------------------------------------------------------------------
       ;Common Shapes
-      this.outlineColor          := RGBval(IniReadValue("User Shape Color", "Outline Color", "Silver")) ; Not currently set by menu
+      this.outlineColor          := RGBval(IniReadValue("Common Shape", "Outline Color", "Silver")) ; Not currently set by menu
       this.outlineOpacity        := IniReadValue("Common Shape", "Outline Opacity", 160)
       this.rawLineThickness      := IniReadValue("Common Shape", "Line Thickness", 3)
       this.outlineThickFactor    := IniReadValue("Common Shape", "Outline Thickness Factor", 3)
@@ -180,8 +187,8 @@ Class Shapes {
       this.widePenThickness      := IniReadValue("Freehand Shape", "Wide Pen Thickness", 14)
       this.penOpacity            := IniReadValue("Freehand Shape", "Pen Opacity", 0xFF)
       this.PenSmoothFactor       := IniReadValue("Freehand Shape", "Pen Smoothing Factor", "Low")
-      ; Snap to shape: a pen stroke that looks like a line, rectangle or ellipse becomes one
-      this.PenSnapShape          := IniReadValue("Freehand Shape", "Pen Snap To Shape", 0) ? 1 : 0
+      ; Convert to shape: a pen stroke that looks like a line, rectangle or ellipse becomes one
+      this.PenSnapShape          := IniReadValue("Freehand Shape", "Pen Convert To Shape", 0) ? 1 : 0
       ; Highlighters / Redact
       this.highLightThickness    := IniReadValue("Highlight Shape", "Highlight/Whiteout Factor", 18)
       this.HighlightSmoothFactor := IniReadValue("Highlight Shape", "Highlight/Whiteout Smoothing Factor", "High")
@@ -942,7 +949,7 @@ Class Shapes {
                ShapeObj.Close(true)
                SnipObj.OCRShape(ShapeObj)
             Default:
-               ; Snap to shape (pens): a stroke that looks like a line, a rectangle or an
+               ; Convert to shape (pens): a stroke that looks like a line, a rectangle or an
                ; ellipse is replaced by one, which gets the undo entry below
                If (newShape AND this.PenSnapShape AND ShapeObj.HasMethod("SnipPoints")
                   AND (body := this.PenToShape(ShapeObj))) {
@@ -1364,7 +1371,7 @@ Class Shapes {
    }
 
    /**
-    * Snap to shape: make the line, rectangle or ellipse a pen stroke looks like (ShapeFit),
+    * Convert to shape: make the line, rectangle or ellipse a pen stroke looks like (ShapeFit),
     * in the stroke's place in the z-order, with its color, thickness and opacity (boxes:
     * no fill and no outline). The stroke is left as it is (the caller closes it) and no
     * undo is posted.
@@ -1402,7 +1409,7 @@ Class Shapes {
    }
 
    /**
-    * Snap to shape for pen strokes already drawn (shape bar button): each stroke that
+    * Convert to shape for pen strokes already drawn (shape bar button): each stroke that
     * looks like a line, a rectangle or an ellipse is replaced by one. One undo step for all.
     * @param {Array} list - shapes (those that aren't pens are skipped)
     * @returns {Map} stroke -> the shape that replaced it
