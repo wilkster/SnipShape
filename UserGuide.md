@@ -213,10 +213,11 @@ still has its taskbar button and Alt-Tab entry, as before.
   snips are minimized. The dock is not always on top: other windows can cover it. **Left-click** the tray icon to
   bring a covered dock to the front, hide a dock that is in plain view, or show a hidden one. **Right-click** it for
   the same dock menu. Minimizing another snip shows the dock in front again.
-- **Earlier snips from today:** when [snip history](#-snip-history) is on too, SnipShape lists today's history
-  snips in the dock a few seconds after it starts, below any minimized snips, with their label in **blue** (they
-  are only on disk, not open). A snip you close while SnipShape runs joins them as the newest history entry (if its
-  history file was written today). Click one to open it as a snip; its **X** (or a middle click) only takes it out
+- **Earlier snips:** when [snip history](#-snip-history) is on too, SnipShape lists recent history snips in the
+  dock a few seconds after it starts, below any minimized snips, with their label in **blue** (they are only on
+  disk, not open). **Dock history days** sets how far back: 1 (the default) is today only, 2 is today and
+  yesterday, and so on; a snip from an earlier day has its date in its label. A snip you close while SnipShape runs
+  joins them as the newest history entry. Click one to open it as a snip; its **X** (or a middle click) only takes it out
   of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, and **Remove from
   History**, which also deletes the history file (to the Recycle Bin); **Delete** with the mouse over a history
   thumbnail does the same. **Remove Earlier Snips from Dock** takes them all out
@@ -230,7 +231,7 @@ still has its taskbar button and Alt-Tab entry, as before.
   and **Remove from History** unpin it. History never deletes a pinned file, however old. Pins are kept in
   `[Snip Dock Pins]` in the ini file; a pinned file that no longer exists is dropped at startup.
 - The dock never appears in your own screen captures.
-- **Dock minimized snips** (on/off) and **Dock thumbnail width** are on the Snip Window page of the
+- **Dock minimized snips** (on/off), **Dock thumbnail width** and **Dock history days** are on the Snip Window page of the
   [Settings window](#️-settings-window) (`[Snip Dock]` in the ini file, with the dock's edge and position).
   The on/off switch is also in the tray menu's Snip Settings submenu (**Dock Minimized Snips**).
 

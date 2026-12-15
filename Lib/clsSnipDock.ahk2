@@ -19,7 +19,8 @@
  *   - Tray icon: left click shows/hides the dock, right click = menu. A snip minimized while
  *     the dock is hidden shows it again.
  *   - Never in screen captures (WDA_EXCLUDEFROMCAPTURE).
- *   - At startup, with history on too (LoadHistory): today's history files that aren't open
+ *   - At startup, with history on too (LoadHistory): history files from the last HistDays
+ *     days ([Snip Dock] History Days, 1 = today) that aren't open
  *     are listed below the minimized snips (Disk entries, blue label). Not opened: a click
  *     opens one (Snips.CreateSnipFromFile), its X only takes it out of the dock. Their
  *     thumbnails are made only while in view (_QueueShown) and freed when scrolled out.
@@ -48,6 +49,8 @@ Class SnipDock extends DrawnBar {
    Static Entries  := []
    Static Enabled  := Integer(IniReadValue("Snip Dock", "Enabled", 1))
    Static ThumbW   := Integer(IniReadValue("Snip Dock", "Thumbnail Width", 160))   ; px at 96 DPI
+   ; History files listed: modified in the last N days (1 = today, 2 = today or yesterday...)
+   Static HistDays := Max(1, Integer(IniReadValue("Snip Dock", "History Days", 1)))
    Static Edge     := IniReadValue("Snip Dock", "Edge", "Right")                   ; Left/Right
    ; A point on the dock's monitor ("" = the monitor under the mouse when it first shows)
    Static MonX     := IniReadValue("Snip Dock", "Monitor X", "")
@@ -291,23 +294,30 @@ Class SnipDock extends DrawnBar {
    }
 
    ;----------------------------------------------------------------------
-   ; Today's history at startup: thumbnails only, opened when clicked
+   ; Recent history at startup: thumbnails only, opened when clicked
    ;----------------------------------------------------------------------
    /**
-    * Put today's history snips (with history on) and the pinned snips (from any day) that
-    * aren't open in the dock, newest first, below the minimized snips. A pinned file that is
-    * gone is unpinned. Called at startup and when the dock is turned on (SettingsChanged).
+    * A file time is within the dock's history days (1 = today, 2 = today or yesterday...)
+    * @param {String} time - YYYYMMDDHH24MISS
+    */
+   Static _Recent(time) => DateDiff(SubStr(A_Now, 1, 8), SubStr(time, 1, 8), "Days") < this.HistDays
+   ; "earlier today", or "earlier" when the dock lists more than today
+   Static _EarlierText => this.HistDays = 1 ? "earlier today" : "earlier"
+   /**
+    * Put the recent history snips (with history on; History Days) and the pinned snips (from
+    * any day) that aren't open in the dock, newest first, below the minimized snips. A pinned
+    * file that is gone is unpinned. Called at startup and when the dock settings change
+    * (SettingsChanged).
     */
    Static LoadHistory(*) {
       If NOT this.Enabled
          Return
-      today := SubStr(A_Now, 1, 8)
       found := []
       seen := History._NoCaseMap()
       If (History.Enabled) {
          Try {
             Loop Files History.Folder "*.png" {
-               If (SubStr(A_LoopFileTimeModified, 1, 8) != today OR this._FileOpen(A_LoopFileFullPath)
+               If (NOT this._Recent(A_LoopFileTimeModified) OR this._FileOpen(A_LoopFileFullPath)
                   OR this._IsPinCopy(A_LoopFileFullPath))
                   Continue
                found.Push({ File: A_LoopFileFullPath, Time: A_LoopFileTimeModified })
@@ -330,7 +340,7 @@ Class SnipDock extends DrawnBar {
       }
       If NOT found.Length
          Return
-      ; newest first (insertion sort: a day's files)
+      ; newest first (insertion sort: a few days' files)
       sorted := []
       For f in found {
          i := 1
@@ -369,15 +379,15 @@ Class SnipDock extends DrawnBar {
          SetTimer(this.AddHistoryFile.Bind(this, file), -50)
    }
    /**
-    * Add a history file from today, or a pinned file from any day, as the newest history
-    * entry (below the minimized snips). Not if it's open or already listed.
+    * Add a recent history file (History Days), or a pinned file from any day, as the newest
+    * history entry (below the minimized snips). Not if it's open or already listed.
     * @param {String} file
     */
    Static AddHistoryFile(file) {
       If NOT (this.Enabled AND FileExist(file))
          Return
       If NOT this.IsPinned(file) {
-         If ((NOT History.Enabled) OR SubStr(FileGetTime(file, "M"), 1, 8) != SubStr(A_Now, 1, 8))
+         If ((NOT History.Enabled) OR NOT this._Recent(FileGetTime(file, "M")))
             Return
       }
       If (this._FindFile(file) OR this._FileOpen(file) OR this._IsPinCopy(file))
@@ -423,14 +433,16 @@ Class SnipDock extends DrawnBar {
       SetTimer(Snips.CreateSnipFromFile.Bind(Snips, file), -1)
    }
    /**
-    * Enabled or Thumbnail Width changed (Settings window): start over from the snips that
-    * are minimized now
+    * Enabled, Thumbnail Width or History Days changed (Settings window): start over from the
+    * snips that are minimized now
     */
    Static SettingsChanged(*) {
-      keep := []   ; history entries stay while the dock is on (thumbnails made again in view)
+      ; history entries stay while the dock is on (thumbnails made again in view): pinned
+      ; ones, and the others still within History Days
+      keep := []
       For e in this.Entries {
          this._FreeThumb(e)
-         If (e.Disk AND this.Enabled)
+         If (e.Disk AND this.Enabled AND (this._Pinned(e) OR (FileExist(e.File) AND this._Recent(FileGetTime(e.File, "M")))))
             keep.Push(e)
          Else
             e.Snip := 0, e.File := ""
@@ -441,7 +453,7 @@ Class SnipDock extends DrawnBar {
          For hWnd, SnipObj in Snips.guiSnips
             If (WinGetMinMax(hWnd) = -1)
                this.Add(SnipObj)
-         this.LoadHistory()   ; turned back on: today's history and pins (skips ones present)
+         this.LoadHistory()   ; turned back on or more days: recent history and pins (skips ones present)
       }
       this._Changed()
    }
@@ -479,7 +491,7 @@ Class SnipDock extends DrawnBar {
             e.Label := (m[1] != FormatTime(, "yyyy-MM-dd") ? m[2] " " : "") m[3] ":" m[4] " " m[5]
          Else
             e.Label := base
-         e.Tip := base "`n" (this.IsPinned(e.File) ? "Pinned" : "Earlier today (history)") ": click to open"
+         e.Tip := base "`n" (this.IsPinned(e.File) ? "Pinned" : (this.HistDays = 1 ? "Earlier today" : "Earlier") " (history)") ": click to open"
          Return
       }
       SnipObj := e.Snip
@@ -762,7 +774,7 @@ Class SnipDock extends DrawnBar {
       ; Title strip: count, and which ones show when they don't all fit
       n := this.Entries.Length
       this._Counts(&live, &disk)
-      title := (live AND disk) ? live " minimized, " disk " earlier" : live ? live " minimized" : disk " earlier today"
+      title := (live AND disk) ? live " minimized, " disk " earlier" : live ? live " minimized" : disk " " this._EarlierText
       If (n > this._fit)
          title .= "  " this._first "-" Min(n, this._first + this._fit - 1)
       For item in this.Items
@@ -1149,7 +1161,7 @@ Class SnipDock extends DrawnBar {
       this._Counts(&live, &disk)
       tip := "SnipShape: " live " minimized snip" (live = 1 ? "" : "s")
       If (disk)
-         tip .= ", " disk " earlier today"
+         tip .= ", " disk " " this._EarlierText
       tip .= "`nClick: show/hide the dock"
       If (this._tray) {
          this._tray.Tip := tip
