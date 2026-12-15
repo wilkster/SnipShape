@@ -158,7 +158,8 @@ and joins the pieces into one tall snip.
    Other keys, and Space with the mouse outside the area, still go to the app, so you can scroll with the keyboard.
    - **Overlap meter:** while the view is away from the last grab, the bar shows how much of the last grab is still
      on screen, and the ring takes the same color: **green** is safe, **amber** is getting low (it may still match),
-     **red** has no overlap (scroll back). Once a grab is taken the ring goes back to its usual color.
+     **red** has no overlap (scroll back). Once a grab is taken the ring goes back to its usual color and the meter
+     says **Ready**: scroll on.
    - **Down** (the usual way): the line that was at the bottom of the area when you last grabbed should not go above
      the upper ticks on the ring's sides.
    - **Up** (start at the end of a page or chat and work back): the line that was at the top should not go below the
@@ -167,6 +168,10 @@ and joins the pieces into one tall snip.
      into the part that scrolls, so after the first grab they move to allow for a fixed header or footer.
 4. Press **Done** (or Enter) to make the snip. **Cancel** (or Esc) throws it away. If a little too much was grabbed at
    the end, crop it off the snip.
+
+**Redo** starts over in the same area without selecting it again, for example after a scroll that was too fast to
+match or one that went the wrong way. Scroll to where the picture should start, then press Redo: everything grabbed
+so far is dropped, the direction is forgotten, and the view on screen becomes the first grab.
 
 The bar shows the height so far and what the last grab did:
 

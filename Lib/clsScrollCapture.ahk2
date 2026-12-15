@@ -8,7 +8,7 @@
  * Started from the tray (Scrolling Capture) or the [HotKey] ScrollCapture key: the drag
  * selection with SnipMode 20 calls Begin(Area). While it runs (Active):
  *   - a click-through ring just outside the region (never in captures) shows what is grabbed
- *   - a control bar (DrawnBar, never takes the focus) beside it: Grab, Done, Cancel, the
+ *   - a control bar (DrawnBar, never takes the focus) beside it: Grab, Auto, Redo (start over in the region), Done, Cancel, the
  *     height so far and what the last grab did
  *   - keys (SnipShape.ahk2, #HotIf ScrollCapture.Active): Enter = Done, Esc = Cancel,
  *     right-click or Space inside the region = Grab
@@ -61,7 +61,7 @@ Class ScrollCapture extends DrawnBar {
    ; Auto grab on at the start ([Snips] Scroll Capture Auto Grab; the bar's Auto button
    ; switches it for this capture only)
    Static AutoGrab   := Integer(IniReadValue("Snips", "Scroll Capture Auto Grab", 1))
-   Static PollMs     := 80      ; poll timer period
+   Static PollMs     := 50      ; poll timer period
    Static SettlePolls := 2      ; equal polls in a row = the view stopped moving
    Static SettleShifts := 3     ; or: the same shift this many polls in a row (an animation
                                 ; or a blinking caret in view keeps the pixels changing)
@@ -127,6 +127,58 @@ Class ScrollCapture extends DrawnBar {
       this.Active    := true
       this._strips   := []
       this._total    := 0
+      this._prev     := 0
+      this._poll     := 0
+      this._auto     := this.AutoGrab
+      this._scratch  := Buffer(BitMap.ScrollMatchScratch(Area.W, Area.H))
+      Try this._source := History.SourceAt(Area.X + Area.W // 2, Area.Y + Area.H // 2)
+      Catch
+         this._source := ""
+      this.Scale := MonDPIatPoint(Area.X + Area.W // 2, Area.Y + Area.H // 2) / 96
+      this._Restart()     ; first frame (before the ring and bar: nothing of ours on screen)
+      this._ticks := ""   ; a new ring window: draw it
+      this._ShowRing()
+      this._InitBar(true)
+      ; A tool, not content: never in screen captures
+      DllCall("User32\SetWindowDisplayAffinity", "Ptr", this.hWnd, "UInt", 0x11, "Int")
+      this._msg := this._StartMsg()
+      this._Layout()
+      this._Place()
+      this._timer := this._Tick.Bind(this)
+      SetTimer(this._timer, this.PollMs)
+   }
+   /**
+    * Bar's Redo button: start over in the same region. What was grabbed is dropped (the
+    * direction too) and the view now is the first frame; the ring, bar and Auto stay.
+    */
+   Static Redo(*) {
+      If NOT this.Active OR this._busy
+         Return
+      this._busy := true
+      Try {
+         this._Restart()
+         this._msg := "Started over from this view"
+      } Catch as e {
+         elog(e, "ScrollCapture.Redo")
+         this._msg := "Redo failed"
+      }
+      this._busy := false
+      this._DrawRing()   ; ticks back to both directions, border color without the meter
+      this.Redraw()
+   }
+   /**
+    * Free the frames and strips, clear what the grabs found (direction, header/footer,
+    * limit, poll state) and grab the view now as the first frame. Begin and Redo.
+    */
+   Static _Restart() {
+      If (this._prev)
+         GDI.DeleteObject(this._prev)
+      If (this._poll)
+         GDI.DeleteObject(this._poll)
+      For strip In this._strips
+         GDI.DeleteObject(strip.hBmp)
+      this._strips   := []
+      this._total    := 0
       this._dir      := 0
       this._oEnd     := 0
       this._oTop     := 0
@@ -134,11 +186,8 @@ Class ScrollCapture extends DrawnBar {
       this._header   := 0
       this._hdr      := -1
       this._ftr      := -1
-      this._ticks    := ""
       this._cut      := false
       this._halfCarry := 0
-      this._grabs    := 0
-      this._auto     := this.AutoGrab
       this._poll     := 0
       this._live     := 0
       this._stable   := 0
@@ -146,22 +195,8 @@ Class ScrollCapture extends DrawnBar {
       this._handled  := true
       this._pending  := false
       this._meter    := ""
-      this._scratch  := Buffer(BitMap.ScrollMatchScratch(Area.W, Area.H))
-      Try this._source := History.SourceAt(Area.X + Area.W // 2, Area.Y + Area.H // 2)
-      Catch
-         this._source := ""
-      this.Scale := MonDPIatPoint(Area.X + Area.W // 2, Area.Y + Area.H // 2) / 96
-      this._ShowRing()
-      this._InitBar(true)
-      ; A tool, not content: never in screen captures
-      DllCall("User32\SetWindowDisplayAffinity", "Ptr", this.hWnd, "UInt", 0x11, "Int")
-      this._prev  := BitMap.HBitmapFromScreen(this.Region)
-      this._grabs := 1
-      this._msg   := this._StartMsg()
-      this._Layout()
-      this._Place()
-      this._timer := this._Tick.Bind(this)
-      SetTimer(this._timer, this.PollMs)
+      this._prev     := BitMap.HBitmapFromScreen(this.Region)
+      this._grabs    := 1
    }
    /**
     * Bar text at the start, for the Auto state
@@ -688,6 +723,7 @@ Class ScrollCapture extends DrawnBar {
       x := pad
       For btn In [["Grab", 56, "Grab a frame (right-click or Space in the area)"],
                   ["Auto", 56, "Grab by itself when the view stops moving (on/off)"],
+                  ["Redo", 56, "Start over from the view now (scroll to where it should start first)"],
                   ["Done", 56, "Make the snip (Enter)"], ["Cancel", 60, "Stop without a snip (Esc)"]] {
          w := this._Px(btn[2])
          this.Items.Push({ Kind: btn[1], X: x, Y: pad, W: w, H: bh, Tip: btn[3] })
@@ -755,15 +791,17 @@ Class ScrollCapture extends DrawnBar {
       tw := this._Px(64)
       GDIp.CreateRectF(&rc, this._textX, 0, tw, this.BarH)
       GDIpText.DrawString(G, text, fontB, fmtL, bValue, &rc)
-      ; Overlap meter: a colored pill while the view is away from the last grab
+      ; Overlap meter: a colored pill while the view is away from the last grab, else
+      ; "Ready" on the bar's background (nothing moved: scroll on)
       mx := this._textX + tw, mw := this._Px(86)
+      pad := this._Px(6)
+      GDIp.CreateRectF(&rc, mx, pad, mw, this.BarH - 2 * pad)
       If IsObject(this._meter) {
-         pad := this._Px(6)
          bMeter := brushes.Add(this._meter.Color)
          GDIp.FillRoundedRectangle(G, bMeter, mx, pad, mw, this.BarH - 2 * pad, this._Px(4))
-         GDIp.CreateRectF(&rc, mx, pad, mw, this.BarH - 2 * pad)
          GDIpText.DrawString(G, this._meter.Text, fontB, fmtC, brushes.Add(0xFFFFFFFF), &rc)
-      }
+      } Else
+         GDIpText.DrawString(G, "Ready", fontB, fmtC, bValue, &rc)
       mx += mw + this._Px(8)
       GDIp.CreateRectF(&rc, mx, 0, this.BarW - mx - this._Px(6), this.BarH)
       GDIpText.DrawString(G, this._msg, font, fmtL, bTitle, &rc)
@@ -790,6 +828,7 @@ Class ScrollCapture extends DrawnBar {
       Switch this.Items[idx].Kind {
          Case "Grab":   this.Grab()
          Case "Auto":   this.ToggleAuto()
+         Case "Redo":   this.Redo()
          Case "Done":   this.Done()
          Case "Cancel": this.Cancel()
       }
