@@ -12,7 +12,8 @@
  *   - Thumbnail: made once, after the snip is minimized (RenderBitmap: picture + shapes,
  *     scaled down; the full size copy is freed at once), one per timer pass so Minimize All
  *     doesn't stall. About ThumbW x 0.75 ThumbW x 4 bytes each, freed on restore/close.
- *   - Mouse: click a thumbnail = restore that snip; its X or a middle click = close it; right
+ *   - Mouse: click a thumbnail = restore that snip; its X or a middle click = close it; its
+ *     Recycle button (left of the X) or Delete = close it and recycle its history file; right
  *     click = menu; wheel = scroll when they don't all fit; drag the title strip (or any
  *     space) to move it: on release it snaps to the nearer left/right edge of that monitor
  *     (saved: [Snip Dock] Edge, Monitor X/Y, Top).
@@ -397,22 +398,33 @@ Class SnipDock extends DrawnBar {
       this._Changed()
    }
    /**
-    * The history entry under the mouse, if the dock is shown (Delete hotkey)
+    * The entry under the mouse that Delete acts on, if the dock is shown (Delete hotkey)
     * @returns {Object|Integer} entry, or 0
     */
-   Static HistoryUnderMouse() {
+   Static DeletableUnderMouse() {
       If NOT (this.hWnd AND IsWindowVisible(this.hWnd))
          Return 0
       idx := this._MouseItem(&x, &y)
-      If (idx AND this.Items[idx].HasOwnProp("Entry") AND this.Items[idx].Entry.Disk)
-         Return this.Items[idx].Entry
+      If (idx AND this.Items[idx].HasOwnProp("Entry") AND this._CanDelete(e := this.Items[idx].Entry))
+         Return e
       Return 0
    }
-   ; Delete key over a history thumbnail: remove it from history (Recycle Bin). Not a
-   ; pinned saved snip outside the history folder: that file is the user's own.
+   ; Delete applies: a minimized snip, or a history file. Not a pinned saved snip outside
+   ; the history folder: that file is the user's own.
+   Static _CanDelete(e) => e.Disk ? History.IsHistoryFile(e.File) : (e.Snip != 0)
+   ; Delete key (or the Recycle button) over a thumbnail: a history file goes to the Recycle
+   ; Bin; a minimized snip is closed and its history file goes to the Recycle Bin
    Static DeleteKey(*) {
-      If ((e := this.HistoryUnderMouse()) AND History.IsHistoryFile(e.File))
+      If (e := this.DeletableUnderMouse())
+         this.DeleteEntry(e)
+   }
+   Static DeleteEntry(e) {
+      If NOT this._CanDelete(e)
+         Return
+      If (e.Disk)
          this.DeleteHistory(e)
+      Else
+         this.DeleteSnip(e)
    }
    ; Index of a history file's entry, 0 if none
    Static _FindFile(file) {
@@ -727,6 +739,8 @@ Class SnipDock extends DrawnBar {
          e := this.Entries[this._first + A_Index - 1]
          cells.Push({ Kind: "Thumb", Entry: e, X: pad, Y: y, W: boxW, H: cellH, Tip: e.Tip })
          closes.Push({ Kind: "Close", Entry: e, X: pad + boxW - sz - this._Px(3), Y: y + this._Px(3), W: sz, H: sz, Tip: e.Disk ? "Remove from dock (the file stays)" : "Close" })
+         If this._CanDelete(e)   ; Recycle button left of the X
+            closes.Push({ Kind: "Delete", Entry: e, X: pad + boxW - 2 * sz - this._Px(7), Y: y + this._Px(3), W: sz, H: sz, Tip: e.Disk ? "Remove from history (Recycle Bin) - Del" : "Close and remove from history (Recycle Bin) - Del" })
          y += cellH + gap
       }
       ; _hover is an index into the old Items: let the next mouse move find it again
@@ -830,8 +844,13 @@ Class SnipDock extends DrawnBar {
          GDIp.FillEllipse(G, bPin, px, py, sz, sz)
          this._DrawPicture(Surf, "Pin.ico", px + inset, py + inset, sz - 2 * inset)
       }
-      ; Close button on the thumbnail under the mouse
+      ; Close and Recycle buttons on the thumbnail under the mouse
       For item in this.Items {
+         If (item.Kind = "Delete" AND item.Entry = hvE) {
+            GDIp.FillEllipse(G, brushes.Add(hv = item ? 0xFFE81123 : 0xC0303030), item.X, item.Y, item.W, item.H)
+            this._DrawPicture(Surf, "Recycle.ico", item.X + inset, item.Y + inset, item.W - 2 * inset)
+            Continue
+         }
          If (item.Kind != "Close" OR item.Entry != hvE)
             Continue
          bClose := brushes.Add(hv = item ? 0xFFE81123 : 0xC0303030)
@@ -864,6 +883,10 @@ Class SnipDock extends DrawnBar {
          KeyWait("LButton")   ; Snips.Close skips a close while the button is down
          If (this._MouseItem(&x, &y) = idx)   ; released on the button
             this.CloseSnip(item.Entry)
+      } Else If (item AND item.Kind = "Delete") {
+         KeyWait("LButton")
+         If (this._MouseItem(&x, &y) = idx)
+            this.DeleteEntry(item.Entry)
       } Else {
          this._DragBar()
          this._Snap()
@@ -923,7 +946,7 @@ Class SnipDock extends DrawnBar {
          m.AddEntry("Show in Folder", (*) => Run('explorer.exe /select,"' file '"'), "History.ico")
          m.AddEntry("Remove from Dock", (*) => this.RemoveFromDock(e), "Close.ico")
          If History.IsHistoryFile(file)   ; not a pinned snip's own saved file
-            m.AddEntry("Remove from History (to the Recycle Bin)", (*) => this.DeleteHistory(e), "Clear.ico")
+            m.AddEntry("Remove from History (to the Recycle Bin)`tDel", (*) => this.DeleteHistory(e), "Recycle.ico")
          m.Add()
       } Else If (e) {
          m.AddEntry("Restore", (*) => this.RestoreSnip(e), "Restore.ico")
@@ -931,6 +954,7 @@ Class SnipDock extends DrawnBar {
          m.AddEntry("Copy to Clipboard", (*) => this._SnipDo(e, "Copy"), "Clipboard.ico")
          m.AddEntry("Save", (*) => this._SnipDo(e, "Save"), "SaveAs.ico")
          m.AddEntry("Close", (*) => this.CloseSnip(e), "Close.ico")
+         m.AddEntry("Close and Remove from History (to the Recycle Bin)`tDel", (*) => this.DeleteSnip(e), "Recycle.ico")
          m.Add()
       }
       this._AddDockItems(m)
@@ -1044,6 +1068,37 @@ Class SnipDock extends DrawnBar {
       If NOT (e.Disk AND (file := e.File) AND History.IsHistoryFile(file))
          Return
       this.RemoveFromDock(e)
+      this._RecycleHistory(file)
+   }
+   /**
+    * Close a minimized snip without keeping it in history: its history file (if written)
+    * goes to the Recycle Bin and it doesn't come back as a history entry. Its own saved
+    * file stays; it is unpinned. One with unsaved changes is restored and asked about first.
+    * @param {Object} e - entry
+    */
+   Static DeleteSnip(e) {
+      If (e.Disk OR NOT (SnipObj := e.Snip) OR NOT IsWindow(e.hWnd))
+         Return
+      If (SnipObj.Dirty AND Snips.confirmClose) {
+         this.RestoreSnip(e)
+         hook := PreDialog(SnipObj)   ; owns the MsgBox
+         ans := MsgBox("Snip has unsaved changes. Close it and remove it from history anyway?", "Confirm Delete", 0x4|0x30)
+         hook := unset
+         If (ans != "Yes")
+            Return
+      }
+      this.Unpin(e)
+      file := SnipObj.HistoryFile
+      ; History.Closing skips it (no write); HistoryClosed gets no file to list again
+      SnipObj.HistoryDone := 1
+      SnipObj.HistoryFile := ""
+      SnipObj.Dirty := 0   ; Snips.Close doesn't ask again
+      If (file != "" AND History.IsHistoryFile(file))
+         this._RecycleHistory(file)
+      Snips.Close(SnipObj, 0)
+   }
+   ; A history PNG and a sidecar .json of the same name (as History.Prune) to the Recycle Bin
+   Static _RecycleHistory(file) {
       SplitPath(file, , &dir, , &base)
       For f in [file, dir "\" base ".json"] {
          If NOT FileExist(f)

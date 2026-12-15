@@ -252,7 +252,11 @@ still has its taskbar button and Alt-Tab entry, as before.
 
 - **Click** a thumbnail to restore that snip where it was.
 - **Close** a snip with the **X** on its thumbnail (shown when the mouse is over it) or a **middle click**.
-- **Right-click** a thumbnail for Restore, Pin to Dock, Copy to Clipboard, Save and Close, plus Restore All Minimized, Close All
+- **Delete** a snip with the **Recycle** button left of the X, or press **Delete** with the mouse over its
+  thumbnail: the snip closes without being kept in [snip history](#-snip-history), and its history file (if it was
+  written) goes to the Recycle Bin. A snip with unsaved changes asks first. A file you saved it to yourself stays.
+- **Right-click** a thumbnail for Restore, Pin to Dock, Copy to Clipboard, Save, Close and Close and Remove from
+  History, plus Restore All Minimized, Close All
   Minimized, Dock on Left / Dock on Right and Hide Dock.
 - When the thumbnails don't all fit on the screen, **arrows** appear above and below them: click one to scroll (hold
   it to keep scrolling), or use the **mouse wheel**. The title shows which ones are in view, for example
@@ -269,8 +273,8 @@ still has its taskbar button and Alt-Tab entry, as before.
   yesterday, and so on; a snip from an earlier day has its date in its label. A snip you close while SnipShape runs
   joins them as the newest history entry. Click one to open it as a snip; its **X** (or a middle click) only takes it out
   of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, and **Remove from
-  History**, which also deletes the history file (to the Recycle Bin); **Delete** with the mouse over a history
-  thumbnail does the same. **Remove Earlier Snips from Dock** takes them all out
+  History**, which also deletes the history file (to the Recycle Bin); its **Recycle** button, or **Delete** with
+  the mouse over a history thumbnail, does the same. **Remove Earlier Snips from Dock** takes them all out
   of the dock, except pinned ones. Their thumbnails are made only while they are in view.
 - **Pinned snips:** right-click a thumbnail and choose **Pin to Dock** to keep that snip in the dock after today and
   the next time SnipShape starts. A pin shows at the top left of its thumbnail, and a pinned snip from an earlier
