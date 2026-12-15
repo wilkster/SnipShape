@@ -412,9 +412,10 @@ Class SnipDock extends DrawnBar {
          Return e
       Return 0
    }
-   ; Delete applies: a minimized snip, or a history file. Not a pinned saved snip outside
-   ; the history folder: that file is the user's own.
-   Static _CanDelete(e) => e.Disk ? History.IsHistoryFile(e.File) : (e.Snip != 0)
+   ; Delete applies: a history file, or a minimized snip with a history file (a capture, or
+   ; opened from history). Not a snip's own saved file outside the history folder: that file
+   ; is the user's own, and a snip opened from one has nothing to remove from history.
+   Static _CanDelete(e) => e.Disk ? History.IsHistoryFile(e.File) : (e.Snip AND e.Snip.HistoryFile != "")
    ; Delete key (or the Recycle button) over a thumbnail: a history file goes to the Recycle
    ; Bin; a minimized snip is closed and its history file goes to the Recycle Bin
    Static DeleteKey(*) {
@@ -576,6 +577,8 @@ Class SnipDock extends DrawnBar {
       }
       If NOT this.gui {
          this._InitBar(true, "-AlwaysOnTop")   ; not topmost (user, 2026-12-14): the tray icon brings it forward
+         ; Label of a snip's own saved file (not history): orange, darker on a light theme
+         this.Colors.Own := GetWindowsTheme() ? 0xFFFD5D00 : 0xFFC84A00
          this.gui.OnMessage(0x207, this.WM_MBUTTONDOWN.Bind(this))   ; middle click: close
          this.gui.OnMessage(0x20A, this.WM_MOUSEWHEEL.Bind(this))
          ; A tool, not content: never in screen captures (WDA_EXCLUDEFROMCAPTURE)
@@ -777,6 +780,22 @@ Class SnipDock extends DrawnBar {
       this.Items.Push({ Kind: "Grip", X: 0, Y: 0, W: this.BarW, H: gripH })
       this._QueueShown()
    }
+   /**
+    * Right edge: end the tooltip just left of the dock. One wider than the guess in _TipPos
+    * would cover the dock (Windows only keeps it on the screen); with the mouse on it the dock
+    * loses the hover, hides it, gets the mouse back and shows it again: it flashes.
+    * @param {Integer} hTip - the tooltip's window
+    */
+   Static _TipShown(hTip) {
+      If (this.Edge = "Left")
+         Return
+      WinGetPos(&wX, , , , this.hWnd)
+      WinGetPos(&tX, &tY, &tW, , hTip)
+      mon := this._Area()
+      x := Max(mon.X, wX - this._Px(4) - tW)
+      If (x != tX)
+         WinMove(x, tY, , , hTip)
+   }
    ; Tooltip beside the dock (away from the screen edge), level with the cell
    Static _TipPos(item) {
       WinGetPos(&wX, &wY, &wW, , this.hWnd)
@@ -797,7 +816,10 @@ Class SnipDock extends DrawnBar {
       this._DrawBack(G, this._Px(6))
       brushes := GDIp.Brushes()
       bHover := brushes.Add(C.Hover), bTitle := brushes.Add(C.Title)
-      bDisk  := brushes.Add(C.Accent)   ; label of a history file (not open, on disk only)
+      ; Label color = where the snip is: minimized (Title), a history file (Accent), its own
+      ; saved file (Own). The pin mark shows pinned or not.
+      bDisk  := brushes.Add(C.Accent)
+      bOwn   := brushes.Add(C.Own)
       bBox   := brushes.Add((C.Track & 0xFFFFFF) | 0x50000000)
       family := GDIpText.FontFamilyCreate("Segoe UI")
       font   := GDIpText.FontCreate(family, this._Px(11), 0, 2)   ; pixels
@@ -828,7 +850,7 @@ Class SnipDock extends DrawnBar {
             GDIp.FillRoundedRectangle(G, bHover, item.X - this._Px(3), item.Y - this._Px(3), item.W + this._Px(6), item.H + this._Px(3), this._Px(4))
          GDIp.FillRectangle(G, bBox, item.X, item.Y, box.W, box.H)
          GDIp.CreateRectF(&rc, item.X, item.Y + box.H, item.W, box.LabH)
-         GDIpText.DrawString(G, item.Entry.Label, font, fmtC, item.Entry.Disk ? bDisk : bTitle, &rc)
+         GDIpText.DrawString(G, item.Entry.Label, font, fmtC, NOT item.Entry.Disk ? bTitle : History.IsHistoryFile(item.Entry.File) ? bDisk : bOwn, &rc)
       }
       ; Scroll arrows (only when they don't all fit): faded at the end of the list
       For item in this.Items {
@@ -978,7 +1000,8 @@ Class SnipDock extends DrawnBar {
          m.AddEntry("Copy to Clipboard", (*) => this._SnipDo(e, "Copy"), "Clipboard.ico")
          m.AddEntry("Save", (*) => this._SnipDo(e, "Save"), "SaveAs.ico")
          m.AddEntry("Close", (*) => this.CloseSnip(e), "Close.ico")
-         m.AddEntry("Close and Remove from History (to the Recycle Bin)`tDel", (*) => this.DeleteSnip(e), "Recycle.ico")
+         If this._CanDelete(e)
+            m.AddEntry("Close and Remove from History (to the Recycle Bin)`tDel", (*) => this.DeleteSnip(e), "Recycle.ico")
          m.Add()
       }
       this._AddDockItems(m)

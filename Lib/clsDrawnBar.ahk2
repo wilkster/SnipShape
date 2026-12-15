@@ -100,6 +100,12 @@ Class DrawnBar {
    ; Right button released on the window (ContextMenu event)
    Static RightClick() {
    }
+   /**
+    * A cell's tooltip is shown (subclass hook: move it once its size is known). Nothing by default.
+    * @param {Integer} hTip - the tooltip's window
+    */
+   Static _TipShown(hTip) {
+   }
    ; Where a cell's tooltip goes (screen): under the cell
    Static _TipPos(item) {
       WinGetPos(&wX, &wY,,, this.hWnd)
@@ -161,7 +167,8 @@ Class DrawnBar {
       ; while the color popup is open, which has a tip of its own (Color Picker)
       If (item AND item.HasOwnProp("Tip") AND item.Tip != "" AND NOT WinExist("ahk_class #32768")) {
          pos := this._TipPos(item)
-         qToolTip(" " item.Tip " ", 1500, pos.X, pos.Y)
+         If (hTip := qToolTip(" " item.Tip " ", 1500, pos.X, pos.Y))
+            this._TipShown(hTip)
       } Else
          ToolTip
    }

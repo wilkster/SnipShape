@@ -255,11 +255,16 @@ When you minimize a snip (toolbar button, Ctrl-Down, the snip menu or the taskba
 dock at the right edge of the screen. The dock is there only while at least one snip is minimized. A minimized snip
 still has its taskbar button and Alt-Tab entry, as before.
 
+A thumbnail's label color says where the snip is: **gray** for a minimized (open) snip, **blue** for a snip in
+history, **orange** for a pinned snip's own saved file outside history. The pin mark at its top left shows that
+it is pinned.
+
 - **Click** a thumbnail to restore that snip where it was.
 - **Close** a snip with the **X** on its thumbnail (shown when the mouse is over it) or a **middle click**.
 - **Delete** a snip with the **Recycle** button left of the X, or press **Delete** with the mouse over its
   thumbnail: the snip closes without being kept in [snip history](#-snip-history), and its history file (if it was
-  written) goes to the Recycle Bin. A snip with unsaved changes asks first, and so does a pinned snip. A file you saved it to yourself stays.
+  written) goes to the Recycle Bin. A snip with unsaved changes asks first, and so does a pinned snip. A file you saved it to yourself stays. A snip
+  opened from your own folder (not history) has no Recycle button: close it with the X.
 - **Right-click** a thumbnail for Restore, Pin to Dock, Copy to Clipboard, Save, Close and Close and Remove from
   History, plus Restore All Minimized, Close All
   Minimized, Dock on Left / Dock on Right and Hide Dock.
