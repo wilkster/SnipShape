@@ -35,6 +35,9 @@
  *
  * Memory: nothing is held while it isn't running; the frames, strips, scratch, ring and bar
  * are made by Begin and freed by Done/Cancel.
+ * @file clsScrollCapture.ahk2
+ * @author Tom Wilkason
+ * @date 2026-12-15
  ***********************************************************************/
 #include libMisc.ahk2
 #include clsGDIp.ahk2
@@ -160,6 +163,10 @@ Class ScrollCapture extends DrawnBar {
       this._timer := this._Tick.Bind(this)
       SetTimer(this._timer, this.PollMs)
    }
+   /**
+    * Bar text at the start, for the Auto state
+    * @returns {String}
+    */
    Static _StartMsg() => this._auto ? "Scroll: frames are grabbed when the view stops"
                                     : "Scroll, then Grab (or right-click / Space in the area)"
    /**
@@ -197,6 +204,7 @@ Class ScrollCapture extends DrawnBar {
    }
    /**
     * Match a frame with the last accepted one, in the capture's direction
+    * @param {Integer} hCur - the new frame (hBitmap)
     * @returns {Object} BitMap.ScrollMatch result plus Up (matched with the frames swapped:
     *   Shift = how far the content moved down), or "" if the matcher isn't loaded
     */
@@ -214,6 +222,8 @@ Class ScrollCapture extends DrawnBar {
    }
    /**
     * Act on a match: stitch the frame or say why not. A kept frame becomes _prev.
+    * @param {Integer} hCur - the new frame (hBitmap)
+    * @param {Object|String} r - _Match result ("" = the matcher isn't loaded)
     * @returns {Integer} true if hCur was kept (else the caller frees it)
     */
    Static _Accept(hCur, r) {
@@ -394,7 +404,9 @@ Class ScrollCapture extends DrawnBar {
          Return
       this._End()
    }
-   ; Free the frames, strips, scratch, ring and bar
+   /**
+    * Free the frames, strips, scratch, ring and bar
+    */
    Static _End() {
       this.Active := false
       If (this._timer)
@@ -506,6 +518,7 @@ Class ScrollCapture extends DrawnBar {
    /**
     * Note the fixed header and footer a match found (the least seen: blank page can add to
     * a run, never take from it) and move the ticks if they changed
+    * @param {Object} r - BitMap.ScrollMatch result (an accepted match)
     */
    Static _Edges(r) {
       hdr := Max(r.TopRun, r.Top), ftr := Max(r.BottomRun, r.Bottom)
@@ -513,7 +526,11 @@ Class ScrollCapture extends DrawnBar {
       this._ftr := this._ftr < 0 ? ftr : Min(this._ftr, ftr)
       this._DrawRing()
    }
-   ; EdgeMargin in pixels, less than a quarter of the band
+   /**
+    * EdgeMargin in pixels, less than a quarter of the band
+    * @param {Object} r - BitMap.ScrollMatch result (its fixed header and footer rows)
+    * @returns {Integer} rows
+    */
    Static _Margin(r) {
       band := this.Region.H - Max(r.TopRun, r.Top) - Max(r.BottomRun, r.Bottom)
       Return Max(0, Min(Round(this.EdgeMargin * this.Scale), band // 4))
@@ -521,6 +538,9 @@ Class ScrollCapture extends DrawnBar {
    /**
     * Keep rows of a frame as a strip, within MaxHeight (the footer, or scrolling up the
     * header, still to come counted in). Sets _cut when the limit stops it.
+    * @param {Integer} hFrame - frame (hBitmap) to take the rows from
+    * @param {Integer} y - first row
+    * @param {Integer} n - rows wanted
     * @param {Integer} rest - rows that Done adds at the far end at the limit
     * @param {Integer} front - add the strip at the top (scrolling up); a cut keeps the
     *   rows next to the picture
@@ -539,6 +559,13 @@ Class ScrollCapture extends DrawnBar {
          this._AddStrip(hFrame, y, n, front)
       Return n
    }
+   /**
+    * Keep rows of a frame as a strip (no MaxHeight check: _AddRows does that)
+    * @param {Integer} hFrame - frame (hBitmap) to take the rows from
+    * @param {Integer} y - first row
+    * @param {Integer} n - rows
+    * @param {Integer} [front=false] - add the strip at the top (scrolling up)
+    */
    Static _AddStrip(hFrame, y, n, front := false) {
       strip := { hBmp: BitMap.CropHBITMAP(hFrame, 0, y, this.Region.W, n, 1), H: n }
       If (front)
@@ -547,7 +574,10 @@ Class ScrollCapture extends DrawnBar {
          this._strips.Push(strip)
       this._total += n
    }
-   ; One DIB with every strip, top to bottom (the strips are freed by _End)
+   /**
+    * One DIB with every strip, top to bottom (the strips are freed by _End)
+    * @returns {Integer} hBitmap (the caller owns it)
+    */
    Static _Join() {
       W := this.Region.W
       hOut := GDI.CreateDIBSection(W, this._total)
@@ -568,6 +598,9 @@ Class ScrollCapture extends DrawnBar {
    ;----------------------------------------------------------------------
    ; Ring around the region
    ;----------------------------------------------------------------------
+   /**
+    * Make and show the ring window just outside the region
+    */
    Static _ShowRing() {
       t := Max(2, Round(3 * this.Scale))
       R := this.Region
@@ -592,7 +625,9 @@ Class ScrollCapture extends DrawnBar {
          rows.Push(H - ftr - inset)
       Return rows
    }
-   ; Draw the ring and its ticks (again only when the ticks moved)
+   /**
+    * Draw the ring and its ticks (again only when the ticks or the color changed)
+    */
    Static _DrawRing() {
       If NOT this._ring
          Return
@@ -644,6 +679,9 @@ Class ScrollCapture extends DrawnBar {
    ;----------------------------------------------------------------------
    ; Control bar
    ;----------------------------------------------------------------------
+   /**
+    * Bar buttons (Items) and size (BarW, BarH); the text starts at _textX
+    */
    Static _Layout() {
       pad := this._Px(6), bh := this._Px(26)
       this.Items := []
@@ -659,7 +697,10 @@ Class ScrollCapture extends DrawnBar {
       this.BarW := this._textX + this._Px(390)
       this.BarH := bh + 2 * pad
    }
-   ; Below the region, else above it, else inside its bottom edge; on the region's monitor
+   /**
+    * Show the bar below the region, else above it, else inside its bottom edge; on the
+    * region's monitor
+    */
    Static _Place() {
       R := this.Region, t := Max(2, Round(3 * this.Scale)), gap := this._Px(6)
       rc := Buffer(16)
@@ -675,6 +716,10 @@ Class ScrollCapture extends DrawnBar {
       X := Max(wa.x1, Min(R.X - t, wa.x2 - this.BarW))
       this._Render(X, Y, true)
    }
+   /**
+    * Draw the bar (DrawnBar calls it): buttons, height so far, overlap meter, last message
+    * @returns {DIBSurface} the drawn surface (DrawnBar puts it on the window)
+    */
    Static Draw() {
       C    := this.Colors
       Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
@@ -730,7 +775,9 @@ Class ScrollCapture extends DrawnBar {
       GDIpText.DeleteFontFamily(family)
       Return Surf
    }
-   ; Left button (Snips.WM_LBUTTONDOWN): a button on release over it, else drag the bar
+   /**
+    * Left button (Snips.WM_LBUTTONDOWN): a button on release over it, else drag the bar
+    */
    Static Click() {
       idx := this._MouseItem(&x, &y)
       If NOT idx {
