@@ -11,6 +11,7 @@ requirements, see the [Readme](Readme.md).
     - [🪟 Snip a window or control by pointing at it](#-snip-a-window-or-control-by-pointing-at-it)
     - [🔁 Snip the last area again](#-snip-the-last-area-again)
     - [⏳ Delayed capture](#-delayed-capture)
+    - [📜 Scrolling capture](#-scrolling-capture)
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
     - [📂 Open pictures from Explorer](#-open-pictures-from-explorer)
     - [🕘 Snip history](#-snip-history)
@@ -141,6 +142,55 @@ and Windows flyouts (Start, Quick Settings) that close when a key is pressed or 
   then you drag the area as usual.
 - Choosing it again, or pressing the hotkey again, cancels the countdown. Starting a selection by hand
   (e.g. Win-S) also cancels it.
+
+### 📜 Scrolling capture
+
+Choose `Scrolling Capture` from the tray menu (or set the `ScrollCapture` hotkey) to capture something taller than
+the screen: a long web page, document or list. You scroll by hand; SnipShape grabs the view each time it stops moving
+and joins the pieces into one tall snip.
+
+1. Drag the area to capture: the part of the window that scrolls, with or without its fixed header and footer.
+2. A ring marks the area and a small bar appears under it (above it, or inside it, when there is no room). The ring
+   and bar are never in the picture. Drag the bar by its text to move it.
+3. Scroll, keeping part of the last view on screen, and pause. With **Auto** on (the button on the bar, on by
+   default) the view is grabbed by itself once it stops moving; moves of a few pixels are not grabbed. You can also
+   grab by hand at any time with **Grab** (or right-click or press Space with the mouse inside the area). Repeat.
+   Other keys, and Space with the mouse outside the area, still go to the app, so you can scroll with the keyboard.
+   - **Overlap meter:** while the view is away from the last grab, the bar shows how much of the last grab is still
+     on screen, and the ring takes the same color: **green** is safe, **amber** is getting low (it may still match),
+     **red** has no overlap (scroll back). Once a grab is taken the ring goes back to its usual color.
+   - **Down** (the usual way): the line that was at the bottom of the area when you last grabbed should not go above
+     the upper ticks on the ring's sides.
+   - **Up** (start at the end of a page or chat and work back): the line that was at the top should not go below the
+     lower ticks.
+   - The first grab that matches sets the direction; only that pair of ticks stays. They sit a quarter of the way
+     into the part that scrolls, so after the first grab they move to allow for a fixed header or footer.
+4. Press **Done** (or Enter) to make the snip. **Cancel** (or Esc) throws it away. If a little too much was grabbed at
+   the end, crop it off the snip.
+
+The bar shows the height so far and what the last grab did:
+
+| Message                     | Meaning                                                                                      |
+| --------------------------- | -------------------------------------------------------------------------------------------- |
+| Added N px                  | The new part was joined. "(close match)" means the page moved by a fraction of a pixel (smooth scrolling, zoom) and it was joined to within half a pixel. |
+| No change: scroll first     | Nothing moved since the last grab.                                                           |
+| Scrolled up / down N px     | You scrolled the other way from the capture's direction. Scroll back to where you were and grab again. |
+| No match: scroll less       | Nothing in common with the last grab was found. Scroll back so part of the last view is still showing (up to the ticks). |
+| Not sure (repeating content) | The content repeats (identical rows or list items), so the distance can't be told. Scroll by a different amount. |
+| Scrolled too far            | The new view doesn't reach the picture so far. Scroll back a little and grab again.         |
+| Reached / At the N px limit | The picture is as tall as it can be: press Done.                                             |
+
+- Headers, footers and toolbars that don't scroll are kept once: the header at the top, the footer at the bottom
+  (scrolling up too).
+- The picture is at most 16384 pixels tall. That is the largest snip window SnipShape can show.
+- Whether Auto starts on is **Scrolling capture: grab automatically** on the Capture page of the
+  [Settings window](#️-settings-window). The Auto button changes it for the current capture only.
+- With Auto on, wait for the grab (the bar says "Added N px") before scrolling on. Content that keeps moving by itself
+  (a video, an animation) still settles once the scroll position has held for a few polls.
+- Animations, videos, blinking cursors and pop-ups that move as you scroll can stop a grab from matching. Pause them or
+  pick an area without them.
+- Scroll with the mouse wheel or the scroll bar, a few notches at a time. Page Down usually works too, unless it moves
+  the whole view.
 
 ### Other snipping actions that don't use the mouse
 

@@ -115,6 +115,7 @@ SETTINGS.SnipShapeIcon := Settings.Asset("SnipShape.ico")
 #include clsSnipDrag.ahk2
 #include clsWindowPick.ahk2
 #include clsSnips.ahk2
+#include clsScrollCapture.ahk2
 #include clsSnipDock.ahk2
 #include OCR.ahk2
 
@@ -334,6 +335,8 @@ HotKeys.Register("SnipDelayed", (*) => isRepeat(300) || (Snips.StartDelayed(Inte
 ; Snip history (clsHistory): the file dialog on the history folder, and the snip closed last; no default keys
 HotKeys.Register("OpenHistory", (*) => isRepeat(300) || Snips.OpenHistoryDialog())
 HotKeys.Register("ReopenLastClosed", (*) => isRepeat(300) || (History.ReopenLast() ?? 0))
+; Scrolling capture (clsScrollCapture): drag a region, scroll and grab; no default key
+HotKeys.Register("ScrollCapture", (*) => isRepeat(300) || (ScrollCapture.Start() ?? 0))
 
 /**
  * Tray icon tip: the one step capture keys, as set in [HotKey]. A key that is not set
@@ -375,6 +378,17 @@ HotIf((*) => NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class Auto
       }
    }
 HotIf()
+; Scrolling capture running: Enter makes the snip, Esc stops, right-click or Space with the
+; mouse in the area grabs (Space elsewhere still goes to the app).
+; First, so these win over every other variant of the keys while it runs.
+#HotIf ScrollCapture.Active
+   Enter:: ScrollCapture.Done()
+   NumpadEnter:: ScrollCapture.Done()
+   Esc:: ScrollCapture.Cancel()
+#HotIf ScrollCapture.MouseInRegion
+   RButton:: ScrollCapture.Grab()
+   Space:: isRepeat(300) || (ScrollCapture.Grab() ?? 0)
+#HotIf
 ; Wheel over the shape bar changes the property under the mouse. Defined first, so it
 ; wins over the shape and group wheel hotkeys below.
 #HotIf NOT ColorPicker.block AND ShapeBar.MouseOver

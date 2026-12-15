@@ -872,5 +872,123 @@ Class MCode {
       }
       Return fn > 0 ? DllCall(fn, "Uint", passes, "UPtr", src, "UPtr", dst, "uInt", stride, "uint", w, "uint", h, "uInt", radius, "Uint", horzOnly) : ""
    }
+   /**
+    * Scroll shift between two captures of one region (MCode/ScrollMatch.c). BitMap.ScrollMatch
+    * fills ctx and reads the answer back: call that.
+    * @param {ScrollMatchCtx} ctx In: frames, sizes, scratch, options. Out: shift, score, bands
+    * @returns {Integer} Status (1 EXACT, 2 FUZZY, 0 NOCHANGE, -1 NOMATCH, -2 AMBIGUOUS,
+    *   -3 BADARGS, -4 UP), or "" if not loaded (x64 only)
+    */
+   Static ScrollMatch(ctx) {
+      Static fn := 0
+      If (fn = 0) {
+         ; MCode/ScrollMatch.c, w64devkit gcc 16, compiled as C:
+         ; gcc -x c -m64 -O2 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns -fno-stack-protector
+         ;     -fno-asynchronous-unwind-tables -fno-pic -fno-tree-vectorize -c
+         ; then objcopy -O binary -j .text, base64 -w 100 (no imports, entry at offset 0)
+         ; -fno-tree-vectorize: GCC's own vectorizing adds .rdata tables; the hot loops are SSE2 by hand
+         x64 := "
+         (
+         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
+         )"
+         fn := this.Load("ScrollMatch", x64)
+      }
+      Return fn > 0 ? DllCall(fn, "Ptr", ctx.Ptr, "Int") : ""
+   }
+}
+/**
+ * ScrollMatch's context (ScrollCtx in MCode/ScrollMatch.c): the In fields are set by
+ * BitMap.ScrollMatch, the Out fields are written by the routine
+ */
+Struct ScrollMatchCtx {
+   prev       : IntPtr   ; In: top row of the last accepted frame
+   cur        : IntPtr   ; In: top row of the new frame
+   scratch    : IntPtr   ; In: BitMap.ScrollMatchScratch bytes
+   width      : Int32
+   height     : Int32
+   stride     : Int32    ; bytes to the row below (negative: bottom-up DIB)
+   strips     : Int32    ; vertical strips that vote, 0 = 4
+   minOverlap : Int32    ; least shared rows, 0 = band / 8
+   scratchSize: Int32
+   fuzzyLimit : Int32    ; largest fuzzy diff (x100), 0 = 300
+   shift      : Int32    ; Out: cur row y = prev row y + shift (+ half / 2)
+   score      : Int32    ; exact: per mille of informative strip rows that match
+   shift2     : Int32    ; best shift away from shift
+   score2     : Int32
+   top        : Int32    ; static rows at the top (header)
+   bottom     : Int32    ; static rows at the bottom (footer)
+   diff       : Int32    ; fuzzy: mean luma difference per pixel x 100
+   diff2      : Int32
+   votes      : Int32    ; exact: matching strip rows
+   half       : Int32    ; fuzzy: 1 = the content moved half a row more than shift
+   topRun     : Int32    ; static rows at the top before the cut back (header + padding)
+   bottomRun  : Int32    ; the same at the bottom: stitch new rows above this line
 }
 dlog("Include File Loaded")

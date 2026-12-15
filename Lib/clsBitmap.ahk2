@@ -1984,6 +1984,90 @@ Class BitMap {
       GDIp.DisposeImage(TpBitmapIn)
       Return pBitmapOut
    }
+
+   /**
+    * Bytes of scratch ScrollMatch needs for frames of w x h. Keep one Buffer for a run of
+    * calls on frames of one size, and free it when the run ends.
+    * @param {Integer} w Frame width
+    * @param {Integer} h Frame height
+    * @param {Integer} [strips=4] As ScrollMatch
+    * @returns {Integer} Bytes
+    */
+   Static ScrollMatchScratch(w, h, strips := 4) => h * (16 * strips + 4 * ((w + 15) // 16) + 24) + 64
+   /**
+    * Whether two DIB sections of the same size and layout have the same bits (alpha too)
+    * @param {Integer} h1 - DIB section
+    * @param {Integer} h2 - DIB section
+    * @returns {Integer} true if every byte is equal; false if not, or the sizes differ
+    */
+   Static SameDIB(h1, h2) {
+      If NOT (h1 AND h2)
+         Return false
+      a := BitMap.GetDIBSectionInfo(h1), b := BitMap.GetDIBSectionInfo(h2)
+      If (a.w != b.w OR a.h != b.h OR a.stride != b.stride OR a.dh != b.dh OR NOT (a.ptr AND b.ptr))
+         Return false
+      bytes := Abs(a.stride) * a.h
+      Return DllCall("ntdll\RtlCompareMemory", "Ptr", a.ptr, "Ptr", b.ptr, "UPtr", bytes, "UPtr") = bytes
+   }
+
+   /**
+    * How far the content scrolled between two captures of one screen region (scrolling
+    * capture; MCode/ScrollMatch.c). Rows equal at the same place at the top and bottom of
+    * both frames are a sticky header and footer (Top, Bottom rows), left out of the match.
+    * Rows are hashed in vertical strips that vote, so a scrollbar thumb, caret or hover
+    * highlight costs only its own rows; when nothing matches exactly (text drawn again at
+    * a fractional offset), 16 pixel block luma sums are compared instead, in half-row steps
+    * (FUZZY). Repeating content (identical list rows, an empty grid) can fit a whole period
+    * away: Shift2 is the runner-up, so a caller can check a result against the last step.
+    * @param {Integer} hPrev Last accepted frame: 32 bpp DIB section
+    * @param {Integer} hCur New frame: 32 bpp DIB section of the same size
+    * @param {Buffer} [scratch] ScrollMatchScratch(w, h, strips) bytes or more; omitted, one is
+    *   made for this call
+    * @param {Integer} [strips=4] Vertical strips that vote (1..16)
+    * @param {Integer} [minOverlap=0] Least rows the frames must share, 0 = an eighth of the band
+    * @param {Integer} [fuzzyLimit=0] Largest FUZZY diff accepted (mean luma difference x 100),
+    *   0 = 300 (right answers measured up to 140, wrong ones from 478)
+    * @returns {Object} {Status, Shift, Half, Score, Votes, Shift2, Score2, Diff, Diff2, Top,
+    *   Bottom, TopRun, BottomRun}. Cur row y shows what prev row y + Shift (+ Half / 2) showed.
+    *   Top/Bottom: the static header/footer rows the match left out, cut back to their last
+    *   row with content; TopRun/BottomRun: before that cut (with the flat padding), the line
+    *   to stitch new rows above. Status:
+    *   1 EXACT (Score: per mille of informative rows that match), 2 FUZZY (Diff; Half = 1: half
+    *   a row more), the content moved up by Shift (the user scrolled down); 0 NOCHANGE; -1 NOMATCH (too far, or
+    *   another page); -2 AMBIGUOUS (repeating content or a blank band: Shift and Shift2 both
+    *   fit); -3 BADARGS (not DIB sections, sizes differ, scratch too small); -4 UP (scrolled
+    *   up by -Shift); "" if the routine could not be loaded.
+    */
+   Static ScrollMatch(hPrev, hCur, scratch?, strips := 4, minOverlap := 0, fuzzyLimit := 0) {
+      res := {Status: -3, Shift: 0, Half: 0, Score: 0, Votes: 0, Shift2: 0, Score2: 0, Diff: 0, Diff2: 0,
+         Top: 0, Bottom: 0, TopRun: 0, BottomRun: 0}
+      If NOT (hPrev AND hCur)
+         Return res
+      a := BitMap.GetDIBSectionInfo(hPrev), b := BitMap.GetDIBSectionInfo(hCur)
+      If NOT (a.ptr AND b.ptr) OR a.w != b.w OR a.h != b.h OR a.stride != b.stride
+         Return res
+      ; Pointers to the top rows: a bottom-up DIB starts with its bottom row in memory
+      pA := a.ptr, pB := b.ptr, stride := a.stride
+      upA := NOT BitMap.IsDIBTopDown(hPrev), upB := NOT BitMap.IsDIBTopDown(hCur)
+      If (upA != upB)
+         Return res
+      If (upA)
+         pA += (a.h - 1) * stride, pB += (a.h - 1) * stride, stride := -stride
+      need := BitMap.ScrollMatchScratch(a.w, a.h, strips)
+      If NOT IsSet(scratch) OR scratch.Size < need
+         scratch := Buffer(need)
+      ctx := ScrollMatchCtx()
+      ctx.prev := pA, ctx.cur := pB, ctx.scratch := scratch.Ptr, ctx.scratchSize := scratch.Size
+      ctx.width := a.w, ctx.height := a.h, ctx.stride := stride
+      ctx.strips := strips, ctx.minOverlap := minOverlap, ctx.fuzzyLimit := fuzzyLimit
+      status := MCode.ScrollMatch(ctx)
+      If (status = "")
+         Return ""
+      res.Status := status, res.Shift := ctx.shift, res.Half := ctx.half, res.Score := ctx.score, res.Votes := ctx.votes
+      res.Shift2 := ctx.shift2, res.Score2 := ctx.score2, res.Diff := ctx.diff, res.Diff2 := ctx.diff2
+      res.Top := ctx.top, res.Bottom := ctx.bottom, res.TopRun := ctx.topRun, res.BottomRun := ctx.bottomRun
+      Return res
+   }
 }
 /* https://learn.microsoft.com/en-us/troubleshoot/windows/win32/mix-gdi-and-gdi-plus-drawing
 Using GDI+ on a GDI memory HBITMAP The GDI+ Bitmap constructor that takes an

@@ -79,6 +79,7 @@ Class Snips {
       this.TrayMenu.AddEntry(HotKeys.Label("Clipboard Selection ({ClipArea2Step})"), this.StartClipboard.bind(this), "Clipboard.ico")
       this.TrayMenu.AddEntry(HotKeys.Label("Snip Window or Control ({SnipWindowPick})"), WindowPick.Start.Bind(WindowPick), "screenshot.ico")
       this.TrayMenu.AddEntry(HotKeys.Label("Snip Last Area ({SnipLastArea})"), this.SnipLastArea.Bind(this), "SnipShape.ico")
+      this.TrayMenu.AddEntry(HotKeys.Label("Scrolling Capture ({ScrollCapture})"), ScrollCapture.Start.Bind(ScrollCapture), "screenshot.ico")
       ; Delayed capture: count down, then freeze the screen and select
       this.DelayMenu := Menu()
       this.TrayMenu.AddEntry("Delayed Capture", this.DelayMenu, "screenshot.ico")
@@ -644,7 +645,8 @@ Class Snips {
     * @param {String} key - Mouse button name to track for release (typically 'LButton')
     * @param {String} [BorderColor="Orange"] - Color to draw for the selection border rectangle
     * @param {Integer} [pushClipboard=false] - Set in stage 1 to automatically push the snip to the clipboard after capture
-    * @param {Integer} [SnipMode=false] - Set in stage 1 to create a static GUI snip; values 11+ activate OCR modes
+    * @param {Integer} [SnipMode=false] - Set in stage 1 to create a static GUI snip; values 11-15 activate OCR
+    *   modes, 20 starts a scrolling capture (ScrollCapture.Begin)
     * @param {Integer} [captureStatic=false] - Freeze a static copy of the screen before showing the selection overlay
     * @param {Integer} [dimScreen=false] - Apply a darkening overlay to the screen during selection
     * @param {Object} [start] - Mode 3: {X, Y} screen point the selection starts from, in place of the
@@ -864,6 +866,9 @@ Class Snips {
                Case 11,12,13,14,15:
                   ; OCR Text                  
                   Snips.OCRSnipToClipboard(Area, this.SnipMode)
+               Case 20:
+                  ; Scrolling capture: starts once the selection window is hidden (below)
+                  SetTimer(ScrollCapture.Begin.Bind(ScrollCapture, Area), -30)
                Default:
             }
          }
