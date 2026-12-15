@@ -26,7 +26,9 @@
  *   - Pinned (right-click menu): the snip's file (its history file, else its saved file)
  *     stays in the dock across days and restarts, with a pin at the top left of its
  *     thumbnail, and History.Prune keeps it. Opening or closing it doesn't unpin it; Unpin,
- *     Remove from Dock (or its X) and deleting it do. Saved in [Snip Dock Pins].
+ *     Remove from Dock (or its X) and deleting it do. Saved in [Snip Dock Pins]. A pinned
+ *     saved snip that is edited gets a history copy when it closes: that copy is noted
+ *     ([Snip Dock Pin Copies]) and not listed while the saved file is pinned.
  * Settings [Snip Dock]: Enabled, Thumbnail Width (px at 100% scaling).
  * @file clsSnipDock.ahk2
  * @author Tom Wilkason
@@ -62,6 +64,10 @@ Class SnipDock extends DrawnBar {
    ; Pinned files, full path -> path ([Snip Dock Pins]). The same Map as History.Keep, so
    ; History.Prune doesn't delete them.
    Static Pins     := History.Keep
+   ; History copies of pinned saved snips, history file -> pinned file ([Snip Dock Pin Copies]).
+   ; A snip opened from its pinned saved file and edited gets a history file when it closes:
+   ; while its pinned file is pinned, that copy isn't listed too (one thumbnail per snip).
+   Static PinCopies := History._NoCaseMap()
 
    Static __New() {
       If (this != SnipDock)
@@ -87,6 +93,22 @@ Class SnipDock extends DrawnBar {
          If ((file := Trim(SubStr(line, p + 1))) != "")
             this.Pins[file] := file
       }
+      ; Copies whose history file is gone (pruned) or whose pin is gone are dropped
+      Try sec := IniRead(Settings.File, "Snip Dock Pin Copies")
+      Catch
+         Return
+      dropped := false
+      For line in StrSplit(sec, "`n", "`r") {
+         If NOT (p := InStr(line, "="))
+            Continue
+         pair := StrSplit(SubStr(line, p + 1), "|", " `t")
+         If (pair.Length = 2 AND FileExist(pair[1]) AND this.IsPinned(pair[2]))
+            this.PinCopies[pair[1]] := pair[2]
+         Else
+            dropped := true
+      }
+      If (dropped)
+         this._SavePinCopies()
    }
    Static _SavePins() {
       Try IniDelete(Settings.File, "Snip Dock Pins")
@@ -96,6 +118,17 @@ Class SnipDock extends DrawnBar {
       If (n)
          IniWrite(RTrim(pairs, "`n"), Settings.File, "Snip Dock Pins")
    }
+   ; [Snip Dock Pin Copies]: Copy n=history file|pinned file ("|" can't be in a path)
+   Static _SavePinCopies() {
+      Try IniDelete(Settings.File, "Snip Dock Pin Copies")
+      pairs := "", n := 0
+      For copy, file in this.PinCopies
+         pairs .= "Copy " (++n) "=" copy "|" file "`n"
+      If (n)
+         IniWrite(RTrim(pairs, "`n"), Settings.File, "Snip Dock Pin Copies")
+   }
+   ; A history copy of a file that is pinned: its pinned file is listed instead
+   Static _IsPinCopy(file) => this.IsPinned(this.PinCopies.Get(file, ""))
    /**
     * The file is pinned
     * @param {String} file
@@ -274,7 +307,8 @@ Class SnipDock extends DrawnBar {
       If (History.Enabled) {
          Try {
             Loop Files History.Folder "*.png" {
-               If (SubStr(A_LoopFileTimeModified, 1, 8) != today OR this._FileOpen(A_LoopFileFullPath))
+               If (SubStr(A_LoopFileTimeModified, 1, 8) != today OR this._FileOpen(A_LoopFileFullPath)
+                  OR this._IsPinCopy(A_LoopFileFullPath))
                   Continue
                found.Push({ File: A_LoopFileFullPath, Time: A_LoopFileTimeModified })
                seen[A_LoopFileFullPath] := 1
@@ -317,11 +351,21 @@ Class SnipDock extends DrawnBar {
    }
    /**
     * A snip closed and its history file was written or kept (GuiSnip.Destroy, after
-    * History.Closing): it comes back as a history entry once the snip is gone
+    * History.Closing): it comes back as a history entry once the snip is gone. A snip pinned
+    * by its saved file comes back as that file (SnipClosing): its history file is noted as
+    * a copy of it instead of being listed too.
     * @param {String} file - the snip's history file
+    * @param {GuiSnip} [SnipObj] - the closing snip
     */
-   Static HistoryClosed(file) {
-      If (file != "" AND this.Enabled AND (History.Enabled OR this.IsPinned(file)))
+   Static HistoryClosed(file, SnipObj?) {
+      If (file = "")
+         Return
+      If (IsSet(SnipObj) AND (pin := this._PinFileOf(SnipObj)) != "" AND pin != file) {
+         this.PinCopies[file] := pin
+         this._SavePinCopies()
+         Return
+      }
+      If (this.Enabled AND (History.Enabled OR this.IsPinned(file)))
          SetTimer(this.AddHistoryFile.Bind(this, file), -50)
    }
    /**
@@ -336,7 +380,7 @@ Class SnipDock extends DrawnBar {
          If ((NOT History.Enabled) OR SubStr(FileGetTime(file, "M"), 1, 8) != SubStr(A_Now, 1, 8))
             Return
       }
-      If (this._FindFile(file) OR this._FileOpen(file))
+      If (this._FindFile(file) OR this._FileOpen(file) OR this._IsPinCopy(file))
          Return
       this._Counts(&live, &disk)
       this.Entries.InsertAt(live + 1, this._DiskEntry(file))

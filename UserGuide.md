@@ -225,7 +225,8 @@ still has its taskbar button and Alt-Tab entry, as before.
   the next time SnipShape starts. A pin shows at the top left of its thumbnail, and a pinned snip from an earlier
   day has its date in its label (`12-10 14:30 ...`). Pinning keeps the snip's history file, or its saved file when
   history is off; a minimized snip that has neither yet (history off, never saved) can't be pinned until it is
-  saved. Opening or closing a pinned snip keeps the pin. **Unpin from Dock**, **Remove from Dock** (or its **X**)
+  saved. Opening or closing a pinned snip keeps the pin, and it stays one thumbnail: when a pinned saved snip is
+  edited and closed, its new history copy isn't listed separately. **Unpin from Dock**, **Remove from Dock** (or its **X**)
   and **Remove from History** unpin it. History never deletes a pinned file, however old. Pins are kept in
   `[Snip Dock Pins]` in the ini file; a pinned file that no longer exists is dropped at startup.
 - The dock never appears in your own screen captures.
