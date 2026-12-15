@@ -23,6 +23,10 @@
  *     are listed below the minimized snips (Disk entries, blue label). Not opened: a click
  *     opens one (Snips.CreateSnipFromFile), its X only takes it out of the dock. Their
  *     thumbnails are made only while in view (_QueueShown) and freed when scrolled out.
+ *   - Pinned (right-click menu): the snip's file (its history file, else its saved file)
+ *     stays in the dock across days and restarts, with a pin at the top left of its
+ *     thumbnail, and History.Prune keeps it. Opening or closing it doesn't unpin it; Unpin,
+ *     Remove from Dock (or its X) and deleting it do. Saved in [Snip Dock Pins].
  * Settings [Snip Dock]: Enabled, Thumbnail Width (px at 100% scaling).
  * @file clsSnipDock.ahk2
  * @author Tom Wilkason
@@ -55,6 +59,9 @@ Class SnipDock extends DrawnBar {
    Static _tray    := 0       ; NotifyIcon
    Static TrayID   := 0x5D0C
    Static WM_TRAY  := 0x805D  ; WM_APP + 0x5D: the dock's tray icon clicks (not 0x404: the script's icon)
+   ; Pinned files, full path -> path ([Snip Dock Pins]). The same Map as History.Keep, so
+   ; History.Prune doesn't delete them.
+   Static Pins     := History.Keep
 
    Static __New() {
       If (this != SnipDock)
@@ -64,6 +71,85 @@ Class SnipDock extends DrawnBar {
       this._syncTimer    := this._Sync.Bind(this)
       this._frontTimer   := this.BringForward.Bind(this)
       OnMessage(this.WM_TRAY, this.WM_TRAY_MSG.Bind(this))
+      this._LoadPins()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Pins: snips kept in the dock across days and restarts
+   ;----------------------------------------------------------------------
+   Static _LoadPins() {
+      Try sec := IniRead(Settings.File, "Snip Dock Pins")
+      Catch
+         Return
+      For line in StrSplit(sec, "`n", "`r") {
+         If NOT (p := InStr(line, "="))
+            Continue
+         If ((file := Trim(SubStr(line, p + 1))) != "")
+            this.Pins[file] := file
+      }
+   }
+   Static _SavePins() {
+      Try IniDelete(Settings.File, "Snip Dock Pins")
+      pairs := "", n := 0
+      For file in this.Pins
+         pairs .= "Pin " (++n) "=" file "`n"
+      If (n)
+         IniWrite(RTrim(pairs, "`n"), Settings.File, "Snip Dock Pins")
+   }
+   /**
+    * The file is pinned
+    * @param {String} file
+    */
+   Static IsPinned(file) => (file != "" AND this.Pins.Has(file))
+   ; The pinned file of an open snip (its history file or its own), "" if neither is pinned
+   Static _PinFileOf(SnipObj) {
+      For file in [SnipObj.HistoryFile, SnipObj.FileName]
+         If this.IsPinned(file)
+            Return file
+      Return ""
+   }
+   ; The file to pin for an open snip: its history file, else its saved file ("" = none yet)
+   Static _PinTarget(SnipObj) {
+      If (History.Enabled AND SnipObj.HistoryFile != "")
+         Return SnipObj.HistoryFile
+      If (SnipObj.FileName != "" AND FileExist(SnipObj.FileName))
+         Return SnipObj.FileName
+      Return ""
+   }
+   ; The entry is pinned
+   Static _Pinned(e) {
+      If (e.Disk)
+         Return this.IsPinned(e.File)
+      Return e.Snip ? (this._PinFileOf(e.Snip) != "") : false
+   }
+   /**
+    * Pin an entry: a history file, or a minimized snip's file
+    * @param {Object} e - entry
+    */
+   Static Pin(e) {
+      If NOT (file := e.Disk ? e.File : (e.Snip ? this._PinTarget(e.Snip) : ""))
+         Return
+      this.Pins[file] := file
+      this._SavePins()
+      this._Describe(e)
+      this._Changed()
+   }
+   /**
+    * Unpin an entry (it stays in the dock until it is removed, or until tomorrow)
+    * @param {Object} e - entry
+    */
+   Static Unpin(e) {
+      files := e.Disk ? [e.File] : e.Snip ? [e.Snip.HistoryFile, e.Snip.FileName] : []
+      changed := false
+      For file in files
+         If this.IsPinned(file)
+            this.Pins.Delete(file), changed := true
+      If NOT changed
+         Return
+      this._SavePins()
+      If (e.Snip OR e.File)
+         this._Describe(e)
+      this._Changed()
    }
 
    ;----------------------------------------------------------------------
@@ -98,6 +184,9 @@ Class SnipDock extends DrawnBar {
    Static SnipClosing(hWnd) {
       If (this.gui AND IsWindowVisible(this.hWnd) AND NOT this._Covered())
          SetTimer(this._frontTimer, -200)   ; after the next window is activated
+      ; A pinned snip comes back as its file once it is gone (minimized or not)
+      If ((SnipObj := Snips.guiSnips.Get(hWnd, 0)) AND (file := this._PinFileOf(SnipObj)) != "")
+         SetTimer(this.AddHistoryFile.Bind(this, file), -50)
       this.Remove(hWnd)
    }
    /**
@@ -124,15 +213,27 @@ Class SnipDock extends DrawnBar {
          If (NOT this._Find(hWnd) AND IsWindow(hWnd) AND WinGetMinMax(hWnd) = -1)
             this.Add(SnipObj)
       For e in this.Entries.Clone() {
-         If (e.Disk) {   ; a history file: gone, or opened meanwhile (Open History...)
-            If (NOT FileExist(e.File) OR this._FileOpen(e.File))
+         If (e.Disk) {   ; a history file: gone (no longer pinned), or opened meanwhile (Open History...)
+            If NOT FileExist(e.File)
+               this.RemoveFromDock(e)
+            Else If this._FileOpen(e.File)
                this.RemoveEntry(e)
          } Else If NOT (IsWindow(e.hWnd) AND WinGetMinMax(e.hWnd) = -1)
             this.Remove(e.hWnd)
       }
    }
    /**
-    * Take an entry out of the dock (a history entry: the file stays)
+    * Remove from Dock (menu, X, middle click): a history entry leaves the dock and is
+    * unpinned; the file stays
+    * @param {Object} e - entry
+    */
+   Static RemoveFromDock(e) {
+      this.Unpin(e)
+      this.RemoveEntry(e)
+   }
+   /**
+    * Take an entry out of the dock (a history entry: the file stays, and so does its pin:
+    * it is also how an entry leaves when it is opened)
     * @param {Object} e - entry
     */
    Static RemoveEntry(e) {
@@ -160,23 +261,38 @@ Class SnipDock extends DrawnBar {
    ; Today's history at startup: thumbnails only, opened when clicked
    ;----------------------------------------------------------------------
    /**
-    * Put today's history snips that aren't open in the dock, newest first, below the
-    * minimized snips. Only with the dock and history both on. Called once at startup.
+    * Put today's history snips (with history on) and the pinned snips (from any day) that
+    * aren't open in the dock, newest first, below the minimized snips. A pinned file that is
+    * gone is unpinned. Called once at startup.
     */
    Static LoadHistory(*) {
-      If NOT (this.Enabled AND History.Enabled)
+      If NOT this.Enabled
          Return
       today := SubStr(A_Now, 1, 8)
       found := []
-      Try {
-         Loop Files History.Folder "*.png" {
-            If (SubStr(A_LoopFileTimeModified, 1, 8) != today OR this._FileOpen(A_LoopFileFullPath))
-               Continue
-            found.Push({ File: A_LoopFileFullPath, Time: A_LoopFileTimeModified })
-         }
-      } Catch as err {
-         elog(err, "SnipDock: reading history")
-         Return
+      seen := History._NoCaseMap()
+      If (History.Enabled) {
+         Try {
+            Loop Files History.Folder "*.png" {
+               If (SubStr(A_LoopFileTimeModified, 1, 8) != today OR this._FileOpen(A_LoopFileFullPath))
+                  Continue
+               found.Push({ File: A_LoopFileFullPath, Time: A_LoopFileTimeModified })
+               seen[A_LoopFileFullPath] := 1
+            }
+         } Catch as err
+            elog(err, "SnipDock: reading history")
+      }
+      gone := []
+      For file in this.Pins {
+         If NOT FileExist(file)
+            gone.Push(file)
+         Else If NOT (seen.Has(file) OR this._FileOpen(file))
+            found.Push({ File: file, Time: FileGetTime(file, "M") })
+      }
+      If (gone.Length) {
+         For file in gone
+            this.Pins.Delete(file)
+         this._SavePins()
       }
       If NOT found.Length
          Return
@@ -205,19 +321,21 @@ Class SnipDock extends DrawnBar {
     * @param {String} file - the snip's history file
     */
    Static HistoryClosed(file) {
-      If (file != "" AND this.Enabled AND History.Enabled)
+      If (file != "" AND this.Enabled AND (History.Enabled OR this.IsPinned(file)))
          SetTimer(this.AddHistoryFile.Bind(this, file), -50)
    }
    /**
-    * Add a history file from today as the newest history entry (below the minimized snips).
-    * Not if it's open, already listed, or from an earlier day.
+    * Add a history file from today, or a pinned file from any day, as the newest history
+    * entry (below the minimized snips). Not if it's open or already listed.
     * @param {String} file
     */
    Static AddHistoryFile(file) {
-      If NOT (this.Enabled AND History.Enabled AND FileExist(file))
+      If NOT (this.Enabled AND FileExist(file))
          Return
-      If (SubStr(FileGetTime(file, "M"), 1, 8) != SubStr(A_Now, 1, 8))
-         Return
+      If NOT this.IsPinned(file) {
+         If ((NOT History.Enabled) OR SubStr(FileGetTime(file, "M"), 1, 8) != SubStr(A_Now, 1, 8))
+            Return
+      }
       If (this._FindFile(file) OR this._FileOpen(file))
          Return
       this._Counts(&live, &disk)
@@ -236,9 +354,10 @@ Class SnipDock extends DrawnBar {
          Return this.Items[idx].Entry
       Return 0
    }
-   ; Delete key over a history thumbnail: remove it from history (Recycle Bin)
+   ; Delete key over a history thumbnail: remove it from history (Recycle Bin). Not a
+   ; pinned saved snip outside the history folder: that file is the user's own.
    Static DeleteKey(*) {
-      If (e := this.HistoryUnderMouse())
+      If ((e := this.HistoryUnderMouse()) AND History.IsHistoryFile(e.File))
          this.DeleteHistory(e)
    }
    ; Index of a history file's entry, 0 if none
@@ -308,12 +427,13 @@ Class SnipDock extends DrawnBar {
    Static _Describe(e) {
       If (e.Disk) {
          ; "2026-12-14 14.30.05 - chrome - Title (812x430)" -> "14:30 chrome - Title"
+         ; (a pinned one from an earlier day: "12-10 14:30 chrome - Title")
          SplitPath(e.File, , , , &base)
-         If RegExMatch(base, "^\d{4}-\d\d-\d\d (\d\d)\.(\d\d)\.\d\d - (.*?)(?: \(\d+x\d+\))?$", &m)
-            e.Label := m[1] ":" m[2] " " m[3]
+         If RegExMatch(base, "^(\d{4}-(\d\d-\d\d)) (\d\d)\.(\d\d)\.\d\d - (.*?)(?: \(\d+x\d+\))?$", &m)
+            e.Label := (m[1] != FormatTime(, "yyyy-MM-dd") ? m[2] " " : "") m[3] ":" m[4] " " m[5]
          Else
             e.Label := base
-         e.Tip := base "`nEarlier today (history): click to open"
+         e.Tip := base "`n" (this.IsPinned(e.File) ? "Pinned" : "Earlier today (history)") ": click to open"
          Return
       }
       SnipObj := e.Snip
@@ -329,7 +449,7 @@ Class SnipDock extends DrawnBar {
          size := " (" W " x " H ")"
       }
       e.Label := label
-      e.Tip   := label . size
+      e.Tip   := label . size . (this._PinFileOf(SnipObj) != "" ? "`nPinned" : "")
    }
    Static _FreeThumb(e) {
       If (e.hThumb)
@@ -642,6 +762,16 @@ Class SnipDock extends DrawnBar {
          GDI.SelectObject(hdc, obm)
       }
       GDI.DeleteDC(hdc)
+      ; Pin at the top left of pinned thumbnails, always shown (the X is top right, on hover)
+      sz := this._Px(18), inset := this._Px(2)
+      bPin := brushes.Add(0xC0303030)
+      For item in this.Items {
+         If NOT (item.Kind = "Thumb" AND this._Pinned(item.Entry))
+            Continue
+         px := item.X + this._Px(3), py := item.Y + this._Px(3)
+         GDIp.FillEllipse(G, bPin, px, py, sz, sz)
+         this._DrawPicture(Surf, "Pin.ico", px + inset, py + inset, sz - 2 * inset)
+      }
       ; Close button on the thumbnail under the mouse
       For item in this.Items {
          If (item.Kind != "Close" OR item.Entry != hvE)
@@ -731,12 +861,15 @@ Class SnipDock extends DrawnBar {
       If (e AND e.Disk) {
          file := e.File
          m.AddEntry("Open", (*) => this.OpenFile(e), "Edit.ico")
+         this._AddPinItem(m, e)
          m.AddEntry("Show in Folder", (*) => Run('explorer.exe /select,"' file '"'), "History.ico")
-         m.AddEntry("Remove from Dock", (*) => this.RemoveEntry(e), "Close.ico")
-         m.AddEntry("Remove from History (to the Recycle Bin)", (*) => this.DeleteHistory(e), "Clear.ico")
+         m.AddEntry("Remove from Dock", (*) => this.RemoveFromDock(e), "Close.ico")
+         If History.IsHistoryFile(file)   ; not a pinned snip's own saved file
+            m.AddEntry("Remove from History (to the Recycle Bin)", (*) => this.DeleteHistory(e), "Clear.ico")
          m.Add()
       } Else If (e) {
          m.AddEntry("Restore", (*) => this.RestoreSnip(e), "Restore.ico")
+         this._AddPinItem(m, e)
          m.AddEntry("Copy to Clipboard", (*) => this._SnipDo(e, "Copy"), "Clipboard.ico")
          m.AddEntry("Save", (*) => this._SnipDo(e, "Save"), "SaveAs.ico")
          m.AddEntry("Close", (*) => this.CloseSnip(e), "Close.ico")
@@ -745,6 +878,19 @@ Class SnipDock extends DrawnBar {
       this._AddDockItems(m)
       ToolTip
       m.Show()
+   }
+   ; Pin to Dock / Unpin from Dock. A minimized snip with no file yet (history off and never
+   ; saved) can't be pinned: the item is shown disabled.
+   Static _AddPinItem(m, e) {
+      If this._Pinned(e) {
+         m.AddEntry("Unpin from Dock", (*) => this.Unpin(e), "UnPin.ico")
+         Return
+      }
+      canPin := e.Disk OR (e.Snip AND this._PinTarget(e.Snip) != "")
+      title := canPin ? "Pin to Dock" : "Pin to Dock (save the snip first)"
+      m.AddEntry(title, (*) => this.Pin(e), "Pin.ico")
+      If NOT canPin
+         m.Disable(title)
    }
    ; The tray icon was clicked (wParam = icon ID, lParam = mouse message)
    Static WM_TRAY_MSG(wParam, lParam, msg, hWnd) {
@@ -802,8 +948,8 @@ Class SnipDock extends DrawnBar {
     * @param {Object} e - entry
     */
    Static CloseSnip(e) {
-      If (e.Disk) {   ; a history file: only out of the dock, the file stays
-         this.RemoveEntry(e)
+      If (e.Disk) {   ; a history file: only out of the dock (and unpinned), the file stays
+         this.RemoveFromDock(e)
          Return
       }
       If NOT (SnipObj := e.Snip)
@@ -837,9 +983,9 @@ Class SnipDock extends DrawnBar {
     * @param {Object} e - entry
     */
    Static DeleteHistory(e) {
-      If NOT (e.Disk AND (file := e.File))
+      If NOT (e.Disk AND (file := e.File) AND History.IsHistoryFile(file))
          Return
-      this.RemoveEntry(e)
+      this.RemoveFromDock(e)
       SplitPath(file, , &dir, , &base)
       For f in [file, dir "\" base ".json"] {
          If NOT FileExist(f)
@@ -852,10 +998,10 @@ Class SnipDock extends DrawnBar {
       If (History.LastClosed = file)   ; Reopen Last Closed: not this one any more
          History.LastClosed := ""
    }
-   ; Take every history entry out of the dock (files stay)
+   ; Take every history entry out of the dock except the pinned ones (files stay)
    Static RemoveHistory() {
       For e in this.Entries.Clone()
-         If (e.Disk)
+         If (e.Disk AND NOT this._Pinned(e))
             this.RemoveEntry(e)
    }
    ; Show (in front) or hide the dock (menus)

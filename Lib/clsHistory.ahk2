@@ -19,6 +19,14 @@ Class History {
    ; Default folder: Settings.Path "\History\" (%AppData%\SnipShape\History), made on first write
    ; File of the snip closed last (history file, else the snip's own file): Reopen Last Closed
    Static LastClosed := ""
+   ; Files Prune never deletes, full path -> path: the snip dock's pinned snips (SnipDock.Pins
+   ; is this Map; it fills it from [Snip Dock Pins])
+   Static Keep := History._NoCaseMap()
+   Static _NoCaseMap() {
+      m := Map()
+      m.CaseSense := "Off"
+      Return m
+   }
    Static Enabled => Settings.HistoryDays > 0
    /**
     * History folder with a trailing backslash (created when first written to)
@@ -203,7 +211,8 @@ Class History {
    }
 
    /**
-    * Delete history files older than the History days setting
+    * Delete history files older than the History days setting, except kept (pinned) ones
+    * and their sidecar .json
     */
    Static Prune(*) {
       If NOT this.Enabled
@@ -211,8 +220,11 @@ Class History {
       days := Settings.HistoryDays
       Try {
          Loop Files this.Folder "*.*" {
-            If (A_LoopFileExt ~= "i)^(png|json)$" AND DateDiff(A_Now, A_LoopFileTimeModified, "Days") >= days)
-               Try FileDelete(A_LoopFileFullPath)
+            If NOT (A_LoopFileExt ~= "i)^(png|json)$" AND DateDiff(A_Now, A_LoopFileTimeModified, "Days") >= days)
+               Continue
+            If this.Keep.Has(RegExReplace(A_LoopFileFullPath, "i)\.json$", ".png"))
+               Continue
+            Try FileDelete(A_LoopFileFullPath)
          }
       } Catch as e
          elog(e, "History: deleting old files")

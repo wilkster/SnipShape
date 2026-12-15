@@ -202,7 +202,7 @@ still has its taskbar button and Alt-Tab entry, as before.
 
 - **Click** a thumbnail to restore that snip where it was.
 - **Close** a snip with the **X** on its thumbnail (shown when the mouse is over it) or a **middle click**.
-- **Right-click** a thumbnail for Restore, Copy to Clipboard, Save and Close, plus Restore All Minimized, Close All
+- **Right-click** a thumbnail for Restore, Pin to Dock, Copy to Clipboard, Save and Close, plus Restore All Minimized, Close All
   Minimized, Dock on Left / Dock on Right and Hide Dock.
 - When the thumbnails don't all fit on the screen, **arrows** appear above and below them: click one to scroll (hold
   it to keep scrolling), or use the **mouse wheel**. The title shows which ones are in view, for example
@@ -220,7 +220,14 @@ still has its taskbar button and Alt-Tab entry, as before.
   of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, and **Remove from
   History**, which also deletes the history file (to the Recycle Bin); **Delete** with the mouse over a history
   thumbnail does the same. **Remove Earlier Snips from Dock** takes them all out
-  of the dock. Their thumbnails are made only while they are in view.
+  of the dock, except pinned ones. Their thumbnails are made only while they are in view.
+- **Pinned snips:** right-click a thumbnail and choose **Pin to Dock** to keep that snip in the dock after today and
+  the next time SnipShape starts. A pin shows at the top left of its thumbnail, and a pinned snip from an earlier
+  day has its date in its label (`12-10 14:30 ...`). Pinning keeps the snip's history file, or its saved file when
+  history is off; a minimized snip that has neither yet (history off, never saved) can't be pinned until it is
+  saved. Opening or closing a pinned snip keeps the pin. **Unpin from Dock**, **Remove from Dock** (or its **X**)
+  and **Remove from History** unpin it. History never deletes a pinned file, however old. Pins are kept in
+  `[Snip Dock Pins]` in the ini file; a pinned file that no longer exists is dropped at startup.
 - The dock never appears in your own screen captures.
 - **Dock minimized snips** (on/off) and **Dock thumbnail width** are on the Snip Window page of the
   [Settings window](#️-settings-window) (`[Snip Dock]` in the ini file, with the dock's edge and position).
