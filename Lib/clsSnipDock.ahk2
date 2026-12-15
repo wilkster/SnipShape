@@ -1,0 +1,979 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description SnipDock: thumbnails of the minimized snips in a column at the left or right
+ * edge of a monitor, drawn with GDI+ on one layered window (DrawnBar), plus a tray icon of
+ * its own (Gallery.ico) while any snip is minimized.
+ *
+ *   - It exists only while a snip is minimized: the window and the tray icon are made when
+ *     the first snip is minimized and destroyed when none is (restored or closed).
+ *   - Every way of minimizing or restoring a snip reaches it: GuiSnip's Size event calls
+ *     Add (minimized) or Remove (anything else); GuiSnip.Destroy calls Remove. A minimized
+ *     snip keeps its taskbar button and Alt-Tab entry (it is an ordinary minimized window).
+ *   - Thumbnail: made once, after the snip is minimized (RenderBitmap: picture + shapes,
+ *     scaled down; the full size copy is freed at once), one per timer pass so Minimize All
+ *     doesn't stall. About ThumbW x 0.75 ThumbW x 4 bytes each, freed on restore/close.
+ *   - Mouse: click a thumbnail = restore that snip; its X or a middle click = close it; right
+ *     click = menu; wheel = scroll when they don't all fit; drag the title strip (or any
+ *     space) to move it: on release it snaps to the nearer left/right edge of that monitor
+ *     (saved: [Snip Dock] Edge, Monitor X/Y, Top).
+ *   - Tray icon: left click shows/hides the dock, right click = menu. A snip minimized while
+ *     the dock is hidden shows it again.
+ *   - Never in screen captures (WDA_EXCLUDEFROMCAPTURE).
+ *   - At startup, with history on too (LoadHistory): today's history files that aren't open
+ *     are listed below the minimized snips (Disk entries, blue label). Not opened: a click
+ *     opens one (Snips.CreateSnipFromFile), its X only takes it out of the dock. Their
+ *     thumbnails are made only while in view (_QueueShown) and freed when scrolled out.
+ * Settings [Snip Dock]: Enabled, Thumbnail Width (px at 100% scaling).
+ * @file clsSnipDock.ahk2
+ * @author Tom Wilkason
+ * @date 2026-12-14
+ ***********************************************************************/
+#include libMisc.ahk2
+#include Settings.ahk2
+#include clsGDIp.ahk2
+#include clsBitmap.ahk2
+#include clsDrawnBar.ahk2
+#include clsGuiSnip.ahk2
+#include clsSnips.ahk2
+Class SnipDock extends DrawnBar {
+   Static gui      := 0
+   Static hWnd     := 0
+   ; Minimized snips, newest first: {Snip, hWnd, Label, Tip, hThumb, TW, TH, MadeScale}
+   Static Entries  := []
+   Static Enabled  := Integer(IniReadValue("Snip Dock", "Enabled", 1))
+   Static ThumbW   := Integer(IniReadValue("Snip Dock", "Thumbnail Width", 160))   ; px at 96 DPI
+   Static Edge     := IniReadValue("Snip Dock", "Edge", "Right")                   ; Left/Right
+   ; A point on the dock's monitor ("" = the monitor under the mouse when it first shows)
+   Static MonX     := IniReadValue("Snip Dock", "Monitor X", "")
+   Static MonY     := IniReadValue("Snip Dock", "Monitor Y", "")
+   Static TopPart  := Float(IniReadValue("Snip Dock", "Top", 0.15))   ; top, part of the work area height
+   Static Hidden   := false   ; hidden by the user (tray icon)
+   Static _first   := 1       ; first entry shown (the wheel scrolls)
+   Static _fit     := 1       ; entries that fit (set by _Layout)
+   Static _raise   := false   ; next refresh brings the dock forward (shown, snip minimized)
+   Static _queue   := []      ; entries waiting for a thumbnail
+   Static _tray    := 0       ; NotifyIcon
+   Static TrayID   := 0x5D0C
+   Static WM_TRAY  := 0x805D  ; WM_APP + 0x5D: the dock's tray icon clicks (not 0x404: the script's icon)
+
+   Static __New() {
+      If (this != SnipDock)
+         Return
+      this._thumbTimer   := this._MakeNext.Bind(this)
+      this._refreshTimer := this._Refresh.Bind(this)
+      this._syncTimer    := this._Sync.Bind(this)
+      this._frontTimer   := this.BringForward.Bind(this)
+      OnMessage(this.WM_TRAY, this.WM_TRAY_MSG.Bind(this))
+   }
+
+   ;----------------------------------------------------------------------
+   ; Snips coming and going (GuiSnip Size event and Destroy)
+   ;----------------------------------------------------------------------
+   /**
+    * A snip was minimized: add its thumbnail (made shortly, _MakeNext)
+    * @param {GuiSnip} SnipObj
+    */
+   Static Add(SnipObj) {
+      If NOT this.Enabled
+         Return
+      hWnd := SnipObj.hWnd
+      If (this._Find(hWnd))
+         Return
+      e := { Snip: SnipObj, hWnd: hWnd, File: "", Disk: false, hThumb: 0, TW: 0, TH: 0, MadeScale: 1 }
+      this._Describe(e)
+      this.Entries.InsertAt(1, e)
+      this._queue.Push(e)
+      this._first := 1
+      this.Hidden := false
+      this._raise := true   ; a snip just minimized: show the dock in front
+      SetTimer(this._thumbTimer, -1)
+      this._Changed()
+   }
+   /**
+    * A snip is closing (GuiSnip.Destroy): take it out, and keep the dock in front if it was.
+    * Windows activates another window when a snip closes, and activating raises that window
+    * above the (not topmost) dock.
+    * @param {Integer} hWnd - the snip's window
+    */
+   Static SnipClosing(hWnd) {
+      If (this.gui AND IsWindowVisible(this.hWnd) AND NOT this._Covered())
+         SetTimer(this._frontTimer, -200)   ; after the next window is activated
+      this.Remove(hWnd)
+   }
+   /**
+    * A snip was restored or closed: take its thumbnail out
+    * @param {Integer} hWnd - the snip's window
+    */
+   Static Remove(hWnd) {
+      If NOT (i := this._Find(hWnd))
+         Return
+      e := this.Entries.RemoveAt(i)
+      this._FreeThumb(e)
+      e.Snip := 0
+      this._Changed()
+   }
+   /**
+    * Match the dock to the snips that really are minimized: a Size event can be missed
+    * (seen once in a harness: 4 of 5 after Minimize All). Called on each refresh and by
+    * a 2 s timer while the dock exists. Add/Remove only when something differs.
+    */
+   Static _Sync() {
+      If NOT this.Enabled
+         Return
+      For hWnd, SnipObj in Snips.guiSnips
+         If (NOT this._Find(hWnd) AND IsWindow(hWnd) AND WinGetMinMax(hWnd) = -1)
+            this.Add(SnipObj)
+      For e in this.Entries.Clone() {
+         If (e.Disk) {   ; a history file: gone, or opened meanwhile (Open History...)
+            If (NOT FileExist(e.File) OR this._FileOpen(e.File))
+               this.RemoveEntry(e)
+         } Else If NOT (IsWindow(e.hWnd) AND WinGetMinMax(e.hWnd) = -1)
+            this.Remove(e.hWnd)
+      }
+   }
+   /**
+    * Take an entry out of the dock (a history entry: the file stays)
+    * @param {Object} e - entry
+    */
+   Static RemoveEntry(e) {
+      For i, x in this.Entries
+         If (x = e) {
+            this.Entries.RemoveAt(i)
+            Break
+         }
+      this._FreeThumb(e)
+      e.Snip := 0, e.File := ""
+      this._Changed()
+   }
+   ; An open snip uses this file (its history file or its own). A snip that is closing
+   ; doesn't count: it stays in Snips.guiSnips until the end of GuiSnip.Destroy, and a
+   ; timer (AddHistoryFile, _Sync) can run in the middle of that (History.Closing marks
+   ; it HistoryDone at the start).
+   Static _FileOpen(file) {
+      For , SnipObj in Snips.guiSnips
+         If ((SnipObj.HistoryFile = file OR SnipObj.FileName = file) AND NOT SnipObj.HasOwnProp("HistoryDone"))
+            Return true
+      Return false
+   }
+
+   ;----------------------------------------------------------------------
+   ; Today's history at startup: thumbnails only, opened when clicked
+   ;----------------------------------------------------------------------
+   /**
+    * Put today's history snips that aren't open in the dock, newest first, below the
+    * minimized snips. Only with the dock and history both on. Called once at startup.
+    */
+   Static LoadHistory(*) {
+      If NOT (this.Enabled AND History.Enabled)
+         Return
+      today := SubStr(A_Now, 1, 8)
+      found := []
+      Try {
+         Loop Files History.Folder "*.png" {
+            If (SubStr(A_LoopFileTimeModified, 1, 8) != today OR this._FileOpen(A_LoopFileFullPath))
+               Continue
+            found.Push({ File: A_LoopFileFullPath, Time: A_LoopFileTimeModified })
+         }
+      } Catch as err {
+         elog(err, "SnipDock: reading history")
+         Return
+      }
+      If NOT found.Length
+         Return
+      ; newest first (insertion sort: a day's files)
+      sorted := []
+      For f in found {
+         i := 1
+         While (i <= sorted.Length AND StrCompare(sorted[i].Time, f.Time) >= 0)
+            i++
+         sorted.InsertAt(i, f)
+      }
+      For f in sorted
+         If NOT this._FindFile(f.File)
+            this.Entries.Push(this._DiskEntry(f.File))
+      this._Changed()
+   }
+   ; New entry for a history file
+   Static _DiskEntry(file) {
+      e := { Snip: 0, hWnd: 0, File: file, Disk: true, hThumb: 0, TW: 0, TH: 0, MadeScale: 1 }
+      this._Describe(e)
+      Return e
+   }
+   /**
+    * A snip closed and its history file was written or kept (GuiSnip.Destroy, after
+    * History.Closing): it comes back as a history entry once the snip is gone
+    * @param {String} file - the snip's history file
+    */
+   Static HistoryClosed(file) {
+      If (file != "" AND this.Enabled AND History.Enabled)
+         SetTimer(this.AddHistoryFile.Bind(this, file), -50)
+   }
+   /**
+    * Add a history file from today as the newest history entry (below the minimized snips).
+    * Not if it's open, already listed, or from an earlier day.
+    * @param {String} file
+    */
+   Static AddHistoryFile(file) {
+      If NOT (this.Enabled AND History.Enabled AND FileExist(file))
+         Return
+      If (SubStr(FileGetTime(file, "M"), 1, 8) != SubStr(A_Now, 1, 8))
+         Return
+      If (this._FindFile(file) OR this._FileOpen(file))
+         Return
+      this._Counts(&live, &disk)
+      this.Entries.InsertAt(live + 1, this._DiskEntry(file))
+      this._Changed()
+   }
+   /**
+    * The history entry under the mouse, if the dock is shown (Delete hotkey)
+    * @returns {Object|Integer} entry, or 0
+    */
+   Static HistoryUnderMouse() {
+      If NOT (this.hWnd AND IsWindowVisible(this.hWnd))
+         Return 0
+      idx := this._MouseItem(&x, &y)
+      If (idx AND this.Items[idx].HasOwnProp("Entry") AND this.Items[idx].Entry.Disk)
+         Return this.Items[idx].Entry
+      Return 0
+   }
+   ; Delete key over a history thumbnail: remove it from history (Recycle Bin)
+   Static DeleteKey(*) {
+      If (e := this.HistoryUnderMouse())
+         this.DeleteHistory(e)
+   }
+   ; Index of a history file's entry, 0 if none
+   Static _FindFile(file) {
+      For i, e in this.Entries
+         If (e.Disk AND e.File = file)
+            Return i
+      Return 0
+   }
+   /**
+    * Open a history entry as a snip (it leaves the dock)
+    * @param {Object} e - entry
+    */
+   Static OpenFile(e) {
+      If NOT (file := e.File)
+         Return
+      this.RemoveEntry(e)
+      ; not inside the click on the dock: loading takes a moment
+      SetTimer(Snips.CreateSnipFromFile.Bind(Snips, file), -1)
+   }
+   /**
+    * Enabled or Thumbnail Width changed (Settings window): start over from the snips that
+    * are minimized now
+    */
+   Static SettingsChanged(*) {
+      keep := []   ; history entries stay while the dock is on (thumbnails made again in view)
+      For e in this.Entries {
+         this._FreeThumb(e)
+         If (e.Disk AND this.Enabled)
+            keep.Push(e)
+         Else
+            e.Snip := 0, e.File := ""
+      }
+      this.Entries := keep
+      this._queue  := []
+      If (this.Enabled)
+         For hWnd, SnipObj in Snips.guiSnips
+            If (WinGetMinMax(hWnd) = -1)
+               this.Add(SnipObj)
+      this._Changed()
+   }
+   /**
+    * Number of entries in the dock (minimized snips and history files)
+    * @type {Integer}
+    */
+   Static Count => this.Entries.Length
+   ; Minimized snips and history files in the dock
+   Static _Counts(&live, &disk) {
+      live := disk := 0
+      For e in this.Entries {
+         If (e.Disk)
+            disk++
+         Else
+            live++
+      }
+   }
+   ; Index of a snip's entry, 0 if none
+   Static _Find(hWnd) {
+      If NOT hWnd
+         Return 0
+      For i, e in this.Entries
+         If (e.hWnd = hWnd)
+            Return i
+      Return 0
+   }
+   ; Label (file name or capture time) and tooltip of an entry
+   Static _Describe(e) {
+      If (e.Disk) {
+         ; "2026-12-14 14.30.05 - chrome - Title (812x430)" -> "14:30 chrome - Title"
+         SplitPath(e.File, , , , &base)
+         If RegExMatch(base, "^\d{4}-\d\d-\d\d (\d\d)\.(\d\d)\.\d\d - (.*?)(?: \(\d+x\d+\))?$", &m)
+            e.Label := m[1] ":" m[2] " " m[3]
+         Else
+            e.Label := base
+         e.Tip := base "`nEarlier today (history): click to open"
+         Return
+      }
+      SnipObj := e.Snip
+      label := ""
+      Try label := SnipObj.FileName
+      If (label != "")
+         SplitPath(label, , , , &label)
+      Else   ; capture time; without the leading ✂️ (no emoji in Segoe UI: a box)
+         label := RegExReplace(Trim(RegExReplace(SnipObj.Time ?? "", "^[^\d]+")), "\s+", " ")
+      size := ""
+      Try {
+         GDI.GetHBitmapDimensions(SnipObj.BaseBitmap, &W, &H)
+         size := " (" W " x " H ")"
+      }
+      e.Label := label
+      e.Tip   := label . size
+   }
+   Static _FreeThumb(e) {
+      If (e.hThumb)
+         GDI.DeleteObject(e.hThumb)
+      e.hThumb := 0
+   }
+   ; Entries changed: update the window and tray icon shortly (not inside the message that
+   ; restored or closed the snip, which may be a click on the dock itself)
+   Static _Changed() {
+      SetTimer(this._refreshTimer, -10)
+   }
+
+   /**
+    * Show the dock as it should be now: gone with no entries, else placed and drawn
+    */
+   Static _Refresh() {
+      If (this.Enabled)
+         this._Sync()
+      If (this.Entries.Length = 0) {
+         SetTimer(this._syncTimer, 0)
+         SetTimer(this._thumbTimer, 0)
+         this._queue := []
+         this._DestroyBar()
+         this._TrayOff()
+         Return
+      }
+      this._TrayOn()
+      SetTimer(this._syncTimer, 2000)
+      If (this.Hidden) {
+         If (this.gui)
+            this.gui.Hide()
+         Return
+      }
+      If NOT this.gui {
+         this._InitBar(true, "-AlwaysOnTop")   ; not topmost (user, 2026-12-14): the tray icon brings it forward
+         this.gui.OnMessage(0x207, this.WM_MBUTTONDOWN.Bind(this))   ; middle click: close
+         this.gui.OnMessage(0x20A, this.WM_MOUSEWHEEL.Bind(this))
+         ; A tool, not content: never in screen captures (WDA_EXCLUDEFROMCAPTURE)
+         DllCall("User32\SetWindowDisplayAffinity", "Ptr", this.hWnd, "UInt", 0x11, "Int")
+         this._raise := true   ; first shown
+      }
+      this._Place(this._raise)
+      this._raise := false
+   }
+
+   ;----------------------------------------------------------------------
+   ; Thumbnails
+   ;----------------------------------------------------------------------
+   ; Timer: make the next waiting thumbnail, one per pass
+   Static _MakeNext() {
+      While (this._queue.Length) {
+         e := this._queue.RemoveAt(1)
+         If (e.Snip AND NOT e.hThumb) {
+            this._MakeThumb(e)
+            Break
+         }
+         If (e.Disk AND e.File AND NOT e.hThumb AND this._InView(e)) {
+            this._MakeFileThumb(e)
+            Break
+         }
+      }
+      If (this._queue.Length)
+         SetTimer(this._thumbTimer, -1)
+      this.Redraw()
+   }
+   /**
+    * Render a snip (picture and shapes) and keep it scaled down to the thumbnail box
+    * @param {Object} e - entry
+    */
+   Static _MakeThumb(e) {
+      Critical
+      s := this._Area().DPI / 96
+      boxW := Round(this.ThumbW * s), boxH := Round(boxW * 0.75)
+      hFull := 0
+      Try {
+         hFull := e.Snip.RenderBitmap()
+         GDI.GetHBitmapDimensions(hFull, &W, &H)
+         f  := Min(boxW / W, boxH / H, 1)
+         tw := Max(1, Round(W * f)), th := Max(1, Round(H * f))
+         ; As the snip's zoom does it (_ScaledBase): premultiplied pixels kept as they are
+         pB := GDIp.WrapARGBBitmapFromHBITMAP(hFull)
+         pS := BitMap.BitmapScale(pB, [tw, th])   ; disposes pB when it scales
+         hT := GDIp.CreateARGBHBITMAPFromBitmap(pS)
+         GDIp.DisposeImage(pS)
+         this._FreeThumb(e)
+         e.hThumb := hT, e.TW := tw, e.TH := th, e.MadeScale := s
+      } Catch as err
+         elog(err, "SnipDock: thumbnail of " e.Label)
+      If (hFull)
+         GDI.DeleteObject(hFull)
+   }
+   /**
+    * Thumbnail of a history file (its PNG has the shapes drawn in): loaded, scaled down to
+    * the box and kept premultiplied like the snips' thumbnails
+    * @param {Object} e - entry
+    */
+   Static _MakeFileThumb(e) {
+      s := this._Area().DPI / 96
+      boxW := Round(this.ThumbW * s), boxH := Round(boxW * 0.75)
+      pB := 0
+      Try {
+         If NOT (pB := GDIp.CreateBitmapFromFileNoLock(e.File))
+            Return
+         GDIp.GetImageDimensions(pB, &W, &H)
+         f  := Min(boxW / W, boxH / H, 1)
+         tw := Max(1, Round(W * f)), th := Max(1, Round(H * f))
+         pS := BitMap.BitmapScale(pB, [tw, th])   ; disposes pB when it scales
+         pB := 0
+         hT := GDIp.CreateARGBHBITMAPFromBitmap(pS, true, 0xE200B)   ; premultiplied, as AlphaBlend wants
+         GDIp.DisposeImage(pS)
+         this._FreeThumb(e)
+         e.hThumb := hT, e.TW := tw, e.TH := th, e.MadeScale := s
+      } Catch as err {
+         elog(err, "SnipDock: thumbnail of " e.File)
+         If (pB)
+            GDIp.DisposeImage(pB)
+      }
+   }
+   ; The entry is among the ones shown now
+   Static _InView(e) {
+      last := Min(this.Entries.Length, this._first + (this._fit ?? 1) - 1)
+      Loop last - this._first + 1
+         If (this.Entries[this._first + A_Index - 1] = e)
+            Return true
+      Return false
+   }
+   /**
+    * After a layout: history entries in view get a thumbnail (queued), those scrolled out
+    * of view give theirs up, so a long day of history costs only what is shown
+    */
+   Static _QueueShown() {
+      queued := false
+      For i, e in this.Entries {
+         If NOT e.Disk
+            Continue
+         If (i >= this._first AND i < this._first + this._fit) {
+            If NOT e.hThumb
+               this._queue.Push(e), queued := true
+         } Else
+            this._FreeThumb(e)
+      }
+      If (queued)
+         SetTimer(this._thumbTimer, -1)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Place and layout
+   ;----------------------------------------------------------------------
+   /**
+    * Work area and DPI of the dock's monitor (the saved point's, else the mouse's)
+    * @returns {Object} {X, Y, W, H, DPI}
+    */
+   Static _Area() {
+      If (this.MonX = "" OR this.MonY = "") {
+         MouseGetScreenPos(&mX, &mY)
+         Return this._AreaAt(mX, mY)
+      }
+      Return this._AreaAt(this.MonX, this.MonY)
+   }
+   ; Work area and DPI of the monitor nearest a screen point
+   Static _AreaAt(x, y) {
+      hMon := DllCall("User32\MonitorFromPoint", "Int64", (Integer(y) << 32) | (Integer(x) & 0xFFFFFFFF), "UInt", 2, "Ptr")   ; MONITOR_DEFAULTTONEAREST
+      DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
+      r := mnInfo.rcWork
+      DllCall("Shcore\GetDpiForMonitor", "Ptr", hMon, "UInt", 0, "UInt*", &dpiX := 0, "UInt*", &dpiY := 0)
+      Return { X: r.x1, Y: r.y1, W: r.W, H: r.H, DPI: dpiX || 96 }
+   }
+   /**
+    * Lay out for the dock's monitor and show it at its edge
+    * @param {Integer} [raise] - bring it to the top
+    */
+   Static _Place(raise := false) {
+      If NOT this.gui
+         Return
+      mon := this._Area()
+      If (this.MonX = "" OR this.MonY = "")   ; stay on this monitor from now on
+         this.MonX := mon.X + mon.W // 2, this.MonY := mon.Y + mon.H // 2
+      this.Scale := mon.DPI / 96
+      m := this._Px(4)
+      this._Layout(mon.H - 2 * m)
+      X := (this.Edge = "Left") ? mon.X + m : mon.X + mon.W - this.BarW - m
+      Y := mon.Y + Round(this.TopPart * mon.H)
+      Y := Max(mon.Y + m, Min(Y, mon.Y + mon.H - this.BarH - m))
+      this._Render(X, Y)   ; not DrawnBar's raise: that makes it topmost
+      If (raise)
+         this.BringForward()
+   }
+   /**
+    * Cells for the entries that fit in a height, from _first: Close buttons first (they are
+    * on the thumbnails, ItemAt finds the first match), then Thumb cells, then the title strip
+    * @param {Integer} availH - most height the window may have
+    */
+   Static _Layout(availH) {
+      pad := this._Px(6), gap := this._Px(6), gripH := this._Px(20)
+      boxW := this._Px(this.ThumbW), boxH := Round(boxW * 0.75), labH := this._Px(18)
+      cellH := boxH + labH
+      n := this.Entries.Length
+      fit := Max(1, Floor((availH - gripH - 2 * pad + gap) / (cellH + gap)))
+      ; Too many to fit: scroll arrows above and below the thumbnails take room too
+      arrowH := this._Px(16)
+      If (over := n > fit)
+         fit := Max(1, Floor((availH - gripH - 2 * arrowH - 2 * pad + gap) / (cellH + gap)))
+      this._fit   := fit
+      this._first := Max(1, Min(this._first, n - fit + 1))
+      shown := Min(n, this._first + fit - 1) - this._first + 1
+      this.BarW := boxW + 2 * pad
+      this.BarH := gripH + 2 * pad + shown * cellH + (shown - 1) * gap + (over ? 2 * arrowH : 0)
+      this._box := { W: boxW, H: boxH, LabH: labH }
+      closes := [], cells := [], arrows := []
+      If (over) {
+         arrows.Push({ Kind: "Up", Dir: -1, On: this._first > 1, X: pad, Y: gripH, W: boxW, H: arrowH })
+         arrows.Push({ Kind: "Down", Dir: 1, On: this._first + fit - 1 < n, X: pad, Y: this.BarH - arrowH - this._Px(2), W: boxW, H: arrowH })
+      }
+      sz := this._Px(18)
+      y := gripH + (over ? arrowH : 0) + pad
+      Loop shown {
+         e := this.Entries[this._first + A_Index - 1]
+         cells.Push({ Kind: "Thumb", Entry: e, X: pad, Y: y, W: boxW, H: cellH, Tip: e.Tip })
+         closes.Push({ Kind: "Close", Entry: e, X: pad + boxW - sz - this._Px(3), Y: y + this._Px(3), W: sz, H: sz, Tip: e.Disk ? "Remove from dock (the file stays)" : "Close" })
+         y += cellH + gap
+      }
+      ; _hover is an index into the old Items: let the next mouse move find it again
+      this._hover := 0
+      this.Items := []
+      this.Items.Push(closes*)
+      this.Items.Push(cells*)
+      If (arrows.Length)
+         this.Items.Push(arrows*)
+      this.Items.Push({ Kind: "Grip", X: 0, Y: 0, W: this.BarW, H: gripH })
+      this._QueueShown()
+   }
+   ; Tooltip beside the dock (away from the screen edge), level with the cell
+   Static _TipPos(item) {
+      WinGetPos(&wX, &wY, &wW, , this.hWnd)
+      If (this.Edge = "Left")
+         Return { X: wX + wW + this._Px(4), Y: wY + item.Y }
+      Return { X: wX - this._Px(200), Y: wY + item.Y }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Drawing
+   ;----------------------------------------------------------------------
+   Static Draw() {
+      C    := this.Colors
+      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
+      G    := Surf.G
+      Surf.GraphicsClear(0)
+      GDIpText.SetTextRenderingHint(G, 3)
+      this._DrawBack(G, this._Px(6))
+      brushes := GDIp.Brushes()
+      bHover := brushes.Add(C.Hover), bTitle := brushes.Add(C.Title)
+      bDisk  := brushes.Add(C.Accent)   ; label of a history file (not open, on disk only)
+      bBox   := brushes.Add((C.Track & 0xFFFFFF) | 0x50000000)
+      family := GDIpText.FontFamilyCreate("Segoe UI")
+      font   := GDIpText.FontCreate(family, this._Px(11), 0, 2)   ; pixels
+      fmtC   := GDIpText.StringFormatCreate(0x1000)                ; no wrap
+      GDIpText.SetStringFormatAlign(fmtC, 1)
+      GDIpText.GdipSetStringFormatLineAlign(fmtC, 1)
+      GDIpText.SetStringFormatTrimming(fmtC, 3)                     ; ellipsis
+      hv  := (this._hover AND this._hover <= this.Items.Length) ? this.Items[this._hover] : 0
+      hvE := (hv AND hv.HasOwnProp("Entry")) ? hv.Entry : 0
+      box := this._box
+
+      ; Title strip: count, and which ones show when they don't all fit
+      n := this.Entries.Length
+      this._Counts(&live, &disk)
+      title := (live AND disk) ? live " minimized, " disk " earlier" : live ? live " minimized" : disk " earlier today"
+      If (n > this._fit)
+         title .= "  " this._first "-" Min(n, this._first + this._fit - 1)
+      For item in this.Items
+         If (item.Kind = "Grip") {
+            GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, item.H)
+            GDIpText.DrawString(G, title, font, fmtC, bTitle, &rc)
+         }
+      ; Hover fill, thumbnail boxes and labels
+      For item in this.Items {
+         If (item.Kind != "Thumb")
+            Continue
+         If (item.Entry = hvE)
+            GDIp.FillRoundedRectangle(G, bHover, item.X - this._Px(3), item.Y - this._Px(3), item.W + this._Px(6), item.H + this._Px(3), this._Px(4))
+         GDIp.FillRectangle(G, bBox, item.X, item.Y, box.W, box.H)
+         GDIp.CreateRectF(&rc, item.X, item.Y + box.H, item.W, box.LabH)
+         GDIpText.DrawString(G, item.Entry.Label, font, fmtC, item.Entry.Disk ? bDisk : bTitle, &rc)
+      }
+      ; Scroll arrows (only when they don't all fit): faded at the end of the list
+      For item in this.Items {
+         If NOT (item.Kind = "Up" OR item.Kind = "Down")
+            Continue
+         If (item.On AND item = hv)
+            GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, this._Px(4))
+         clr := item.On ? (item = hv ? C.Value : C.Title) : ((C.Track & 0xFFFFFF) | 0x80000000)
+         pen := GDIp.CreatePen(clr, Max(1.5, this.Scale * 1.8))
+         cx := item.X + item.W / 2, cy := item.Y + item.H / 2
+         aw := this._Px(7), ah := this._Px(3.5) * item.Dir   ; V pointing down (Dir 1) or up (-1)
+         GDIp.DrawLine(G, pen, cx - aw, cy - ah, cx, cy + ah)
+         GDIp.DrawLine(G, pen, cx, cy + ah, cx + aw, cy - ah)
+         GDIp.DeletePen(pen)
+      }
+      ; Thumbnails (premultiplied DIBs) with GDI on the same bits
+      GDIp.Flush(G)
+      hdc := GDI.CreateCompatibleDC(0)
+      For item in this.Items {
+         e := (item.Kind = "Thumb") ? item.Entry : 0
+         If NOT (e AND e.hThumb)
+            Continue
+         k  := Min(this.Scale / e.MadeScale, box.W / e.TW, box.H / e.TH)
+         dw := Max(1, Round(e.TW * k)), dh := Max(1, Round(e.TH * k))
+         obm := GDI.SelectObject(hdc, e.hThumb)
+         GDI.AlphaBlend(Surf.ihdc, item.X + (box.W - dw) // 2, item.Y + (box.H - dh) // 2, dw, dh, hdc, 0, 0, 255, e.TW, e.TH)
+         GDI.SelectObject(hdc, obm)
+      }
+      GDI.DeleteDC(hdc)
+      ; Close button on the thumbnail under the mouse
+      For item in this.Items {
+         If (item.Kind != "Close" OR item.Entry != hvE)
+            Continue
+         bClose := brushes.Add(hv = item ? 0xFFE81123 : 0xC0303030)
+         GDIp.FillEllipse(G, bClose, item.X, item.Y, item.W, item.H)
+         pen := GDIp.CreatePen(0xFFFFFFFF, Max(1, this.Scale * 1.5))
+         i := item.W * 0.32
+         GDIp.DrawLine(G, pen, item.X + i, item.Y + i, item.X + item.W - i, item.Y + item.H - i)
+         GDIp.DrawLine(G, pen, item.X + item.W - i, item.Y + i, item.X + i, item.Y + item.H - i)
+         GDIp.DeletePen(pen)
+      }
+      GDIp.Flush(G)
+      GDIpText.DeleteStringFormat(fmtC)
+      GDIpText.DeleteFont(font)
+      GDIpText.DeleteFontFamily(family)
+      Return Surf
+   }
+
+   ;----------------------------------------------------------------------
+   ; Mouse
+   ;----------------------------------------------------------------------
+   ; Left button (Snips.WM_LBUTTONDOWN): restore, close, or drag the dock
+   Static Click() {
+      idx  := this._MouseItem(&x, &y)
+      item := idx ? this.Items[idx] : 0
+      If (item AND item.Kind = "Thumb") {
+         this.RestoreSnip(item.Entry)
+      } Else If (item AND (item.Kind = "Up" OR item.Kind = "Down")) {
+         this._ScrollHeld(item.Dir)
+      } Else If (item AND item.Kind = "Close") {
+         KeyWait("LButton")   ; Snips.Close skips a close while the button is down
+         If (this._MouseItem(&x, &y) = idx)   ; released on the button
+            this.CloseSnip(item.Entry)
+      } Else {
+         this._DragBar()
+         this._Snap()
+      }
+   }
+   ; Middle button: close the snip under the mouse (Gui.OnMessage: the Gui comes first)
+   Static WM_MBUTTONDOWN(GuiObj, wParam, lParam, msg) {
+      idx := this._MouseItem(&x, &y)
+      If (idx AND this.Items[idx].HasOwnProp("Entry"))
+         this.CloseSnip(this.Items[idx].Entry)
+      Return 0
+   }
+   ; Wheel: scroll one thumbnail (Gui.OnMessage: the Gui comes first)
+   Static WM_MOUSEWHEEL(GuiObj, wParam, lParam, msg) {
+      delta := (wParam >> 16) & 0xFFFF
+      If (delta > 0x7FFF)
+         delta -= 0x10000
+      this._Scroll(delta > 0 ? -1 : 1)
+      Return 0
+   }
+   /**
+    * Scroll one thumbnail
+    * @param {Integer} dir - -1 up (newer), 1 down (older)
+    * @returns {Integer} true if it moved (false at the end of the list)
+    */
+   Static _Scroll(dir) {
+      first := this._first + dir
+      If (first < 1 OR first > this.Entries.Length - this._fit + 1)
+         Return false
+      this._first := first
+      this._Place()   ; _Layout clears the hover
+      Return true
+   }
+   ; Scroll arrow pressed: one step, then repeat while the button is held
+   Static _ScrollHeld(dir) {
+      If NOT this._Scroll(dir)
+         Return
+      next := A_TickCount + 400
+      While GetKeyState("LButton", "P") {
+         Sleep(20)
+         If (A_TickCount >= next) {
+            If NOT this._Scroll(dir)
+               Break
+            next := A_TickCount + 100
+         }
+      }
+   }
+   ; Right button: menu for the snip under the mouse and the dock
+   Static RightClick() {
+      idx := this._MouseItem(&x, &y)
+      e := (idx AND this.Items[idx].HasOwnProp("Entry")) ? this.Items[idx].Entry : 0
+      m := Menu()
+      If (e AND e.Disk) {
+         file := e.File
+         m.AddEntry("Open", (*) => this.OpenFile(e), "Edit.ico")
+         m.AddEntry("Show in Folder", (*) => Run('explorer.exe /select,"' file '"'), "History.ico")
+         m.AddEntry("Remove from Dock", (*) => this.RemoveEntry(e), "Close.ico")
+         m.AddEntry("Remove from History (to the Recycle Bin)", (*) => this.DeleteHistory(e), "Clear.ico")
+         m.Add()
+      } Else If (e) {
+         m.AddEntry("Restore", (*) => this.RestoreSnip(e), "Restore.ico")
+         m.AddEntry("Copy to Clipboard", (*) => this._SnipDo(e, "Copy"), "Clipboard.ico")
+         m.AddEntry("Save", (*) => this._SnipDo(e, "Save"), "SaveAs.ico")
+         m.AddEntry("Close", (*) => this.CloseSnip(e), "Close.ico")
+         m.Add()
+      }
+      this._AddDockItems(m)
+      ToolTip
+      m.Show()
+   }
+   ; The tray icon was clicked (wParam = icon ID, lParam = mouse message)
+   Static WM_TRAY_MSG(wParam, lParam, msg, hWnd) {
+      If (wParam != this.TrayID)
+         Return
+      Switch lParam & 0xFFFF {
+         Case 0x202:   ; WM_LBUTTONUP
+            this.TrayClick()
+         Case 0x205:   ; WM_RBUTTONUP
+            m := Menu()
+            m.AddEntry(this.Hidden ? "Show Dock" : "Hide Dock", (*) => this.Toggle(), "Gallery.ico")
+            m.Add()
+            this._AddDockItems(m, false)
+            m.Show()
+      }
+      Return 0
+   }
+   ; Menu items for all minimized snips and the dock's side
+   Static _AddDockItems(m, withHide := true) {
+      m.AddEntry("Restore All Minimized", (*) => this.RestoreAll(), "Restore.ico")
+      m.AddEntry("Close All Minimized", (*) => this.CloseAll(), "Close.ico")
+      this._Counts(&live, &disk)
+      If (disk)
+         m.AddEntry("Remove Earlier Snips from Dock", (*) => this.RemoveHistory(), "History.ico")
+      m.Add()
+      m.Add("Dock on Left", (*) => this.SetEdge("Left"))
+      m.Add("Dock on Right", (*) => this.SetEdge("Right"))
+      m.Check(this.Edge = "Left" ? "Dock on Left" : "Dock on Right")
+      If (withHide) {
+         m.Add()
+         m.AddEntry("Hide Dock (tray icon shows it)", (*) => this.Toggle(), "Gallery.ico")
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Actions
+   ;----------------------------------------------------------------------
+   /**
+    * Restore a minimized snip where it was and activate it (its Size event removes it here)
+    * @param {Object} e - entry
+    */
+   Static RestoreSnip(e) {
+      If (e.Disk) {   ; a history file: open it
+         this.OpenFile(e)
+         Return
+      }
+      If NOT (e.Snip AND IsWindow(e.hWnd))
+         Return
+      WinRestore(e.hWnd)
+      Try WinActivate(e.hWnd)
+   }
+   /**
+    * Close a minimized snip. One with unsaved changes is restored first, so its question
+    * shows over it.
+    * @param {Object} e - entry
+    */
+   Static CloseSnip(e) {
+      If (e.Disk) {   ; a history file: only out of the dock, the file stays
+         this.RemoveEntry(e)
+         Return
+      }
+      If NOT (SnipObj := e.Snip)
+         Return
+      If (SnipObj.Dirty AND Snips.confirmClose)
+         this.RestoreSnip(e)
+      Snips.Close(SnipObj, 0)
+   }
+   ; Copy or save a minimized snip (it stays minimized)
+   Static _SnipDo(e, what) {
+      If NOT (SnipObj := e.Snip)
+         Return
+      If (what = "Copy")
+         SnipObj.Snip2Clipboard()
+      Else
+         SnipObj.Snip2File(SETTINGS.SavePath_Image)
+   }
+   Static RestoreAll() {
+      For e in this.Entries.Clone()
+         If (e.Snip AND IsWindow(e.hWnd))
+            WinRestore(e.hWnd)
+   }
+   Static CloseAll() {
+      For e in this.Entries.Clone()
+         If NOT e.Disk
+            this.CloseSnip(e)
+   }
+   /**
+    * Take a history entry out of the dock and its file out of the history folder: the PNG
+    * and a sidecar .json of the same name (as History.Prune), to the Recycle Bin
+    * @param {Object} e - entry
+    */
+   Static DeleteHistory(e) {
+      If NOT (e.Disk AND (file := e.File))
+         Return
+      this.RemoveEntry(e)
+      SplitPath(file, , &dir, , &base)
+      For f in [file, dir "\" base ".json"] {
+         If NOT FileExist(f)
+            Continue
+         Try
+            FileRecycle(f)
+         Catch as err
+            elog(err, "SnipDock: deleting " f)
+      }
+      If (History.LastClosed = file)   ; Reopen Last Closed: not this one any more
+         History.LastClosed := ""
+   }
+   ; Take every history entry out of the dock (files stay)
+   Static RemoveHistory() {
+      For e in this.Entries.Clone()
+         If (e.Disk)
+            this.RemoveEntry(e)
+   }
+   ; Show (in front) or hide the dock (menus)
+   Static Toggle() {
+      If (this.Entries.Length = 0)
+         Return
+      this.Hidden := NOT this.Hidden
+      this._raise := NOT this.Hidden
+      this._Refresh()
+   }
+   /**
+    * Tray icon left click: hidden -> show it in front; covered by another window -> bring
+    * it forward; in plain view -> hide it
+    */
+   Static TrayClick() {
+      If (this.Entries.Length = 0)
+         Return
+      If (this.Hidden OR NOT (this.gui AND IsWindowVisible(this.hWnd))) {
+         this.Hidden := false
+         this._raise := true
+         this._Refresh()
+      } Else If (this._Covered())
+         this.BringForward()
+      Else {
+         this.Hidden := true
+         this._Refresh()
+      }
+   }
+   /**
+    * Put the dock above the other (not topmost) windows without making it topmost or
+    * activating it: topmost then not topmost again
+    */
+   Static BringForward() {
+      If NOT (this.gui AND IsWindowVisible(this.hWnd))
+         Return
+      ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE; HWND_TOPMOST then HWND_NOTOPMOST
+      DllCall("SetWindowPos", "Ptr", this.hWnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+      DllCall("SetWindowPos", "Ptr", this.hWnd, "Ptr", -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+   }
+   /**
+    * A window above the dock overlaps it. Topmost windows (taskbar, tooltips, always-on-top
+    * snips) don't count: bringing the dock forward can't put it above them. Nor do hidden,
+    * minimized, cloaked (other desktops) or click-through windows.
+    * @returns {Integer}
+    */
+   Static _Covered() {
+      If NOT WinGetPosEx(&dX, &dY, &dW, &dH, this.hWnd)
+         WinGetPos(&dX, &dY, &dW, &dH, this.hWnd)
+      hw := this.hWnd
+      While (hw := DllCall("GetWindow", "Ptr", hw, "UInt", 3, "Ptr")) {   ; GW_HWNDPREV: next one up
+         Try {
+            If NOT IsWindowVisible(hw)
+               Continue
+            ex := WinGetExStyle(hw)
+            If ((ex & 0x8) OR (ex & 0x20))   ; WS_EX_TOPMOST, WS_EX_TRANSPARENT
+               Continue
+            If (WinGetMinMax(hw) = -1 OR IsWindowCloaked(hw))
+               Continue
+            ; the visible frame (WinGetPos includes the invisible resize borders)
+            If NOT WinGetPosEx(&x, &y, &w, &h, hw)
+               Continue
+            If (w > 0 AND h > 0 AND x < dX + dW AND x + w > dX AND y < dY + dH AND y + h > dY)
+               Return true
+         }
+      }
+      Return false
+   }
+   /**
+    * Put the dock on the left or right edge of its monitor (saved)
+    * @param {String} edge - Left/Right
+    */
+   Static SetEdge(edge) {
+      this.Edge := edge
+      this._SavePos()
+      this._Place(true)
+   }
+   ; After a drag: the nearer left/right edge of the monitor under the dock's middle
+   Static _Snap() {
+      WinGetPos(&wX, &wY, &wW, &wH, this.hWnd)
+      mon := this._AreaAt(wX + wW // 2, wY + wH // 2)
+      this.Edge    := (wX + wW / 2 < mon.X + mon.W / 2) ? "Left" : "Right"
+      this.MonX    := mon.X + mon.W // 2
+      this.MonY    := mon.Y + mon.H // 2
+      this.TopPart := Max(0, Min(0.95, (wY - mon.Y) / mon.H))
+      this._SavePos()
+      this._Place()
+   }
+   Static _SavePos() {
+      IniWriteValue(this.Edge, "Snip Dock", "Edge")
+      IniWriteValue(this.MonX, "Snip Dock", "Monitor X")
+      IniWriteValue(this.MonY, "Snip Dock", "Monitor Y")
+      IniWriteValue(Round(this.TopPart, 3), "Snip Dock", "Top")
+   }
+
+   ;----------------------------------------------------------------------
+   ; Tray icon
+   ;----------------------------------------------------------------------
+   Static _TrayOn() {
+      this._Counts(&live, &disk)
+      tip := "SnipShape: " live " minimized snip" (live = 1 ? "" : "s")
+      If (disk)
+         tip .= ", " disk " earlier today"
+      tip .= "`nClick: show/hide the dock"
+      If (this._tray) {
+         this._tray.Tip := tip
+         Return
+      }
+      sz := SysGet(49)   ; SM_CXSMICON
+      If NOT (hIcon := LoadPicture(Settings.Asset("Gallery.ico"), "Icon1 w" sz " h" sz, &imgType)) {
+         LogMissingAsset(Settings.Asset("Gallery.ico"), "dock tray icon")
+         hIcon := LoadPicture(Settings.Asset("SnipShape.ico"), "Icon1 w" sz " h" sz, &imgType)
+      }
+      this._tray := NotifyIcon(A_ScriptHwnd, this.TrayID, this.WM_TRAY, hIcon, tip)
+   }
+   Static _TrayOff() {
+      If (this._tray)
+         this._tray.Delete()
+      this._tray := 0
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

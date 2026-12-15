@@ -1707,6 +1707,91 @@ SetControlTheme(hwnd, stMode) {
    DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "str", stMode, "ptr", 0)
 }
 /**
+ * A notification-area (tray) icon of its own, besides the script's tray icon (AutoHotkey has
+ * only that one). Clicks arrive as message `Msg` to `hWnd` (wParam = ID, lParam = the mouse
+ * message, e.g. 0x202 left button up, 0x205 right button up): the caller handles them with
+ * OnMessage. Use a message other than 0x404, which the script's own tray icon uses.
+ * The icon is added again when Explorer restarts ("TaskbarCreated") and removed when the
+ * script exits.
+ *   icon := NotifyIcon(A_ScriptHwnd, 1, 0x8010, hIcon, "Tip")   ; shown
+ *   icon.Tip := "New tip"
+ *   icon.Delete()                                                ; gone, hIcon destroyed
+ */
+Class NotifyIcon {
+   Static _live := Map()   ; ID -> NotifyIcon, for TaskbarCreated and exit
+   Static _hooked := false
+   /**
+    * Add the icon
+    * @param {Integer} hWnd - window that receives the click messages
+    * @param {Integer} ID - this icon's number (unique for the window)
+    * @param {Integer} Msg - callback message
+    * @param {Integer} hIcon - icon; owned by this object from now on (destroyed by Delete)
+    * @param {String} [Tip] - tooltip (127 characters at most)
+    */
+   __New(hWnd, ID, Msg, hIcon, Tip := "") {
+      this.hWnd  := hWnd
+      this.ID    := ID
+      this.Msg   := Msg
+      this.hIcon := hIcon
+      this._tip  := Tip
+      If NOT NotifyIcon._hooked {
+         NotifyIcon._hooked := true
+         OnMessage(DllCall("RegisterWindowMessage", "Str", "TaskbarCreated", "UInt"), (*) => NotifyIcon._ReAddAll())
+         OnExit((*) => (NotifyIcon._DeleteAll(), 0))   ; 0: don't stop the exit
+      }
+      this._Call(0)   ; NIM_ADD
+      NotifyIcon._live[ID] := this
+   }
+   __Delete() => this.Delete()
+   /**
+    * Tooltip shown over the icon
+    * @type {String}
+    */
+   Tip {
+      get => this._tip
+      set {
+         If (Value = this._tip)
+            Return
+         this._tip := Value
+         this._Call(1)   ; NIM_MODIFY
+      }
+   }
+   /**
+    * Remove the icon and destroy its HICON (does nothing the second time)
+    */
+   Delete() {
+      If NOT NotifyIcon._live.Has(this.ID) OR NotifyIcon._live[this.ID] != this
+         Return
+      NotifyIcon._live.Delete(this.ID)
+      this._Call(2)   ; NIM_DELETE
+      If (this.hIcon)
+         DllCall("DestroyIcon", "Ptr", this.hIcon)
+      this.hIcon := 0
+   }
+   ; Shell_NotifyIconW with a NOTIFYICONDATAW (message, icon, tip)
+   _Call(what) {
+      Static NIF_MESSAGE := 1, NIF_ICON := 2, NIF_TIP := 4
+      nid := Buffer(A_PtrSize = 8 ? 976 : 956, 0)
+      NumPut("UInt", nid.Size, nid, 0)
+      NumPut("Ptr", this.hWnd, nid, A_PtrSize)
+      NumPut("UInt", this.ID, nid, 2 * A_PtrSize)
+      NumPut("UInt", NIF_MESSAGE | NIF_ICON | NIF_TIP, nid, 2 * A_PtrSize + 4)
+      NumPut("UInt", this.Msg, nid, 2 * A_PtrSize + 8)
+      NumPut("Ptr", this.hIcon, nid, A_PtrSize = 8 ? 32 : 20)
+      StrPut(SubStr(this._tip, 1, 127), nid.Ptr + (A_PtrSize = 8 ? 40 : 24), 128, "UTF-16")
+      Return DllCall("Shell32\Shell_NotifyIconW", "UInt", what, "Ptr", nid, "Int")
+   }
+   ; Explorer restarted: its notification area is empty
+   Static _ReAddAll() {
+      For id, icon in NotifyIcon._live
+         icon._Call(0)
+   }
+   Static _DeleteAll() {
+      For id, icon in NotifyIcon._live.Clone()
+         icon.Delete()
+   }
+}
+/**
  * Simple timer class to return accurate milli and microseconds since boot
  * Not a replacement for A_TickCount as A_TickCount can be used for clocks
  */

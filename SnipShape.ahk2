@@ -115,6 +115,7 @@ SETTINGS.SnipShapeIcon := Settings.Asset("SnipShape.ico")
 #include clsSnipDrag.ahk2
 #include clsWindowPick.ahk2
 #include clsSnips.ahk2
+#include clsSnipDock.ahk2
 #include OCR.ahk2
 
 #include Shapes/clsCommonShape.ahk2
@@ -130,6 +131,8 @@ SETTINGS.SnipShapeIcon := Settings.Asset("SnipShape.ico")
 
 OnExit(Exiting)
 History.Start()   ; deletes snip history older than the History days setting
+; Snip dock: today's history snips as thumbnails (dock and history both on), after startup
+SetTimer(SnipDock.LoadHistory.Bind(SnipDock), -3000)
 
 ;======================================================================
 ;                              HOTKEYS
@@ -389,6 +392,11 @@ HotIf()
 #HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND (StickyBar.IsShown OR StickyBar.Pending)
    Esc:: StickyBar.Escape()
    Space:: StickyBar.Escape()
+#HotIf
+; Snip dock: Delete over a history thumbnail removes it from history (Recycle Bin). First,
+; so it wins over the snip's Del variants below while the mouse is over the dock.
+#HotIf SnipDock.HistoryUnderMouse()
+   Del:: SnipDock.DeleteKey()
 #HotIf
 ; Shape group selected (Shift-drag on the snip). Defined before the general snip
 ; hotkeys: when several #HotIf variants match, the one created first fires.

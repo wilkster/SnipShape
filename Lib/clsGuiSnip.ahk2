@@ -65,6 +65,9 @@ Class GuiSnip extends Gui {
       super.OnEvent("Escape", Snips.Close.Bind(Snips, this))
       ; Image files dropped on the snip (or any of its shapes) open as new snips
       super.OnEvent("DropFiles", Snips.DropFiles.Bind(Snips))
+      ; Minimized by any route (button, Minimize All, taskbar): a thumbnail in the snip dock;
+      ; restored by any route: out of it
+      super.OnEvent("Size", this._SizeEvent.Bind(this))
       super.OnMessage(0x0216, this.WM_SIZEEMOVE_GUI.Bind(this))
       super.OnMessage(0x0231, this.WM_SIZEEMOVE_GUI.Bind(this))
       super.OnMessage(0x0232, this.WM_SIZEEMOVE_GUI.Bind(this))
@@ -112,9 +115,14 @@ Class GuiSnip extends Gui {
          ShapeSelect.Clear()
       ; So is the focus rectangle while it shows here: let go of it before the window goes
       focusBorder.Release(this.hWnd)
+      ; Closed while minimized: its thumbnail leaves the snip dock. Either way the dock
+      ; stays in front if it was (closing activates, and raises, another window)
+      SnipDock.SnipClosing(this.hWnd)
       ; Keep it in the history folder (and remember it for Reopen Last Closed) while its
       ; picture and shapes are still here
       History.Closing(this)
+      ; Written today: back in the snip dock as a history entry (once this snip is gone)
+      SnipDock.HistoryClosed(this.HistoryFile)
       ; The shape just drawn points back at this snip (its Gui): a cycle that would keep
       ; the snip, its pictures and shapes alive when it closes still in a draw mode
       this.lastDrawn := 0
@@ -1695,11 +1703,22 @@ Class GuiSnip extends Gui {
          }
       }
    }
+   /**
+    * Size event: minimized -> into the snip dock; restored (or resized) -> out of it
+    * @param {Integer} MinMax - -1 minimized, 1 maximized, 0 neither
+    */
+   _SizeEvent(GuiObj, MinMax, Width, Height) {
+      If (MinMax = -1)
+         SnipDock.Add(this)
+      Else
+         SnipDock.Remove(this.hWnd)
+   }
      /**
     * Minimize the specified snip window, hiding the button bar if no other snips are visible
     */
    Minimize() {
       WinMinimize(this.hwnd)
+      SnipDock.Add(this)   ; also from the Size event; Add ignores a second call
       If NOT Snips.ActivateFirst()
          ButtonBar.Hide()
    }

@@ -14,6 +14,7 @@ requirements, see the [Readme](Readme.md).
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
     - [📂 Open pictures from Explorer](#-open-pictures-from-explorer)
     - [🕘 Snip history](#-snip-history)
+    - [🗂️ Snip dock for minimized snips](#️-snip-dock-for-minimized-snips)
     - [⌨️ Hotkeys on Snip Surface](#️-hotkeys-on-snip-surface)
       - [💾 Copying and saving](#-copying-and-saving)
       - [☁️ Uploading a snip](#️-uploading-a-snip)
@@ -192,6 +193,37 @@ again. It is off by default: set **History days to keep** on the General page of
   (`OpenHistory` and `ReopenLastClosed` in `[HotKey]`), no key by default. The menus show the key once one is set.
 - The folder is `%AppData%\SnipShape\History` unless you pick another one with **History folder** on the same page.
   It is created the first time a snip is written.
+
+### 🗂️ Snip dock for minimized snips
+
+When you minimize a snip (toolbar button, Ctrl-Down, the snip menu or the taskbar), a thumbnail of it appears in a
+dock at the right edge of the screen. The dock is there only while at least one snip is minimized. A minimized snip
+still has its taskbar button and Alt-Tab entry, as before.
+
+- **Click** a thumbnail to restore that snip where it was.
+- **Close** a snip with the **X** on its thumbnail (shown when the mouse is over it) or a **middle click**.
+- **Right-click** a thumbnail for Restore, Copy to Clipboard, Save and Close, plus Restore All Minimized, Close All
+  Minimized, Dock on Left / Dock on Right and Hide Dock.
+- When the thumbnails don't all fit on the screen, **arrows** appear above and below them: click one to scroll (hold
+  it to keep scrolling), or use the **mouse wheel**. The title shows which ones are in view, for example
+  `12 minimized  4-9`, and an arrow fades out at the end of the list.
+- **Drag** the dock by its title (or any empty space) to move it: when you let go it snaps to the nearer left or
+  right edge of that monitor and stays there next time.
+- While a snip is minimized, SnipShape shows a second **tray icon** (the gallery icon). Its tooltip says how many
+  snips are minimized. The dock is not always on top: other windows can cover it. **Left-click** the tray icon to
+  bring a covered dock to the front, hide a dock that is in plain view, or show a hidden one. **Right-click** it for
+  the same dock menu. Minimizing another snip shows the dock in front again.
+- **Earlier snips from today:** when [snip history](#-snip-history) is on too, SnipShape lists today's history
+  snips in the dock a few seconds after it starts, below any minimized snips, with their label in **blue** (they
+  are only on disk, not open). A snip you close while SnipShape runs joins them as the newest history entry (if its
+  history file was written today). Click one to open it as a snip; its **X** (or a middle click) only takes it out
+  of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, and **Remove from
+  History**, which also deletes the history file (to the Recycle Bin); **Delete** with the mouse over a history
+  thumbnail does the same. **Remove Earlier Snips from Dock** takes them all out
+  of the dock. Their thumbnails are made only while they are in view.
+- The dock never appears in your own screen captures.
+- **Dock minimized snips** (on/off) and **Dock thumbnail width** are on the Snip Window page of the
+  [Settings window](#️-settings-window) (`[Snip Dock]` in the ini file, with the dock's edge and position).
 
 ### ⌨️ Hotkeys on Snip Surface
 
