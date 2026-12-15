@@ -263,7 +263,7 @@ Class SnipDock extends DrawnBar {
    /**
     * Put today's history snips (with history on) and the pinned snips (from any day) that
     * aren't open in the dock, newest first, below the minimized snips. A pinned file that is
-    * gone is unpinned. Called once at startup.
+    * gone is unpinned. Called at startup and when the dock is turned on (SettingsChanged).
     */
    Static LoadHistory(*) {
       If NOT this.Enabled
@@ -393,10 +393,12 @@ Class SnipDock extends DrawnBar {
       }
       this.Entries := keep
       this._queue  := []
-      If (this.Enabled)
+      If (this.Enabled) {
          For hWnd, SnipObj in Snips.guiSnips
             If (WinGetMinMax(hWnd) = -1)
                this.Add(SnipObj)
+         this.LoadHistory()   ; turned back on: today's history and pins (skips ones present)
+      }
       this._Changed()
    }
    /**

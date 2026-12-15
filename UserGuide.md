@@ -231,6 +231,7 @@ still has its taskbar button and Alt-Tab entry, as before.
 - The dock never appears in your own screen captures.
 - **Dock minimized snips** (on/off) and **Dock thumbnail width** are on the Snip Window page of the
   [Settings window](#️-settings-window) (`[Snip Dock]` in the ini file, with the dock's edge and position).
+  The on/off switch is also in the tray menu's Snip Settings submenu (**Dock Minimized Snips**).
 
 ### ⌨️ Hotkeys on Snip Surface
 
@@ -1144,6 +1145,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Snip Settings (submenu of toggles):
   - Snips Always On Top
   - Minimize Snip After Capture
+  - Dock Minimized Snips: thumbnails of minimized snips at a screen edge (see [Snip dock](#️-snip-dock-for-minimized-snips))
   - Auto Save Snips to File: saves to the screenshot folder on snip
   - Allow Edits to Shapes on Saved Snips: saves the shapes with the PNG so a reopened snip can still be edited
   - Confirm Snip Close if it has Shapes
