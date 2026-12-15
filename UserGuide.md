@@ -259,7 +259,7 @@ still has its taskbar button and Alt-Tab entry, as before.
 - **Close** a snip with the **X** on its thumbnail (shown when the mouse is over it) or a **middle click**.
 - **Delete** a snip with the **Recycle** button left of the X, or press **Delete** with the mouse over its
   thumbnail: the snip closes without being kept in [snip history](#-snip-history), and its history file (if it was
-  written) goes to the Recycle Bin. A snip with unsaved changes asks first. A file you saved it to yourself stays.
+  written) goes to the Recycle Bin. A snip with unsaved changes asks first, and so does a pinned snip. A file you saved it to yourself stays.
 - **Right-click** a thumbnail for Restore, Pin to Dock, Copy to Clipboard, Save, Close and Close and Remove from
   History, plus Restore All Minimized, Close All
   Minimized, Dock on Left / Dock on Right and Hide Dock.
@@ -267,7 +267,8 @@ still has its taskbar button and Alt-Tab entry, as before.
   it to keep scrolling), or use the **mouse wheel**. The title shows which ones are in view, for example
   `12 minimized  4-9`, and an arrow fades out at the end of the list.
 - **Drag** the dock by its title (or any empty space) to move it: when you let go it snaps to the nearer left or
-  right edge of that monitor and stays there next time.
+  right edge of that monitor and stays there next time. Dropped in the lower half of the screen, its bottom stays put
+  as snips come and go (it grows upward); in the upper half, its top does.
 - While a snip is minimized, SnipShape shows a second **tray icon** (the gallery icon). Its tooltip says how many
   snips are minimized. The dock is not always on top: other windows can cover it. **Left-click** the tray icon to
   bring a covered dock to the front, hide a dock that is in plain view, or show a hidden one. **Right-click** it for

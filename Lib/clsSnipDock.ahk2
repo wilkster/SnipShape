@@ -57,6 +57,9 @@ Class SnipDock extends DrawnBar {
    Static MonX     := IniReadValue("Snip Dock", "Monitor X", "")
    Static MonY     := IniReadValue("Snip Dock", "Monitor Y", "")
    Static TopPart  := Float(IniReadValue("Snip Dock", "Top", 0.15))   ; top, part of the work area height
+   ; Dropped in the lower half: its bottom stays put as it grows and shrinks ("" = its top),
+   ; this far above the work area's bottom (part of its height)
+   Static BottomPart := IniReadValue("Snip Dock", "Bottom", "")
    Static Hidden   := false   ; hidden by the user (tray icon)
    Static _first   := 1       ; first entry shown (the wheel scrolls)
    Static _fit     := 1       ; entries that fit (set by _Layout)
@@ -418,13 +421,31 @@ Class SnipDock extends DrawnBar {
       If (e := this.DeletableUnderMouse())
          this.DeleteEntry(e)
    }
+   /**
+    * Delete a thumbnail's snip (Recycle button or Delete key): a history file, or a minimized
+    * snip. A pinned one is confirmed first.
+    * @param {Object} e - entry
+    */
    Static DeleteEntry(e) {
       If NOT this._CanDelete(e)
+         Return
+      If (this._Pinned(e) AND NOT this._ConfirmPinnedDelete(e))
          Return
       If (e.Disk)
          this.DeleteHistory(e)
       Else
          this.DeleteSnip(e)
+   }
+   /**
+    * Ask before deleting a pinned snip (owned by the dock, default No)
+    * @param {Object} e - entry
+    * @returns {Integer} 1 = go ahead
+    */
+   Static _ConfirmPinnedDelete(e) {
+      msg := e.Disk ? "This snip is pinned. Remove it from history (to the Recycle Bin)?"
+                    : "This snip is pinned. Close it and remove it from history (to the Recycle Bin)?"
+      opts := "YesNo Icon! Default2" (this.hWnd ? " Owner" this.hWnd : "")
+      Return (MsgBox(msg, "Confirm Delete", opts) = "Yes")
    }
    ; Index of a history file's entry, 0 if none
    Static _FindFile(file) {
@@ -701,7 +722,10 @@ Class SnipDock extends DrawnBar {
       m := this._Px(4)
       this._Layout(mon.H - 2 * m)
       X := (this.Edge = "Left") ? mon.X + m : mon.X + mon.W - this.BarW - m
-      Y := mon.Y + Round(this.TopPart * mon.H)
+      If (this.BottomPart != "")   ; bottom anchored
+         Y := mon.Y + mon.H - Round(this.BottomPart * mon.H) - this.BarH
+      Else
+         Y := mon.Y + Round(this.TopPart * mon.H)
       Y := Max(mon.Y + m, Min(Y, mon.Y + mon.H - this.BarH - m))
       this._Render(X, Y)   ; not DrawnBar's raise: that makes it topmost
       If (raise)
@@ -1191,7 +1215,10 @@ Class SnipDock extends DrawnBar {
       this._SavePos()
       this._Place(true)
    }
-   ; After a drag: the nearer left/right edge of the monitor under the dock's middle
+   /**
+    * After a drag: the nearer left/right edge of the monitor under the dock's middle. Its
+    * nearer end (top or bottom) is kept where it was dropped as the dock grows and shrinks.
+    */
    Static _Snap() {
       WinGetPos(&wX, &wY, &wW, &wH, this.hWnd)
       mon := this._AreaAt(wX + wW // 2, wY + wH // 2)
@@ -1199,6 +1226,10 @@ Class SnipDock extends DrawnBar {
       this.MonX    := mon.X + mon.W // 2
       this.MonY    := mon.Y + mon.H // 2
       this.TopPart := Max(0, Min(0.95, (wY - mon.Y) / mon.H))
+      If (wY + wH / 2 > mon.Y + mon.H / 2)   ; lower half: anchor the bottom
+         this.BottomPart := Max(0, Min(0.95, (mon.Y + mon.H - wY - wH) / mon.H))
+      Else
+         this.BottomPart := ""
       this._SavePos()
       this._Place()
    }
@@ -1207,6 +1238,7 @@ Class SnipDock extends DrawnBar {
       IniWriteValue(this.MonX, "Snip Dock", "Monitor X")
       IniWriteValue(this.MonY, "Snip Dock", "Monitor Y")
       IniWriteValue(Round(this.TopPart, 3), "Snip Dock", "Top")
+      IniWriteValue(this.BottomPart = "" ? "" : Round(this.BottomPart, 3), "Snip Dock", "Bottom")
    }
 
    ;----------------------------------------------------------------------
