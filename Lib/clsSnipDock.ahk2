@@ -90,22 +90,20 @@ Class SnipDock extends DrawnBar {
    ;----------------------------------------------------------------------
    ; Pins: snips kept in the dock across days and restarts
    ;----------------------------------------------------------------------
+   /**
+    * Read the pinned files ([Snip Dock Pins]) and the history copies of pinned files
+    * ([Snip Dock Pin Copies]); a copy whose history file is gone (pruned) or whose file is
+    * no longer pinned is dropped. A missing section or ini file reads as empty.
+    */
    Static _LoadPins() {
-      Try sec := IniRead(Settings.File, "Snip Dock Pins")
-      Catch
-         Return
-      For line in StrSplit(sec, "`n", "`r") {
+      For line in StrSplit(IniRead(Settings.File, "Snip Dock Pins", , ""), "`n", "`r") {
          If NOT (p := InStr(line, "="))
             Continue
          If ((file := Trim(SubStr(line, p + 1))) != "")
             this.Pins[file] := file
       }
-      ; Copies whose history file is gone (pruned) or whose pin is gone are dropped
-      Try sec := IniRead(Settings.File, "Snip Dock Pin Copies")
-      Catch
-         Return
       dropped := false
-      For line in StrSplit(sec, "`n", "`r") {
+      For line in StrSplit(IniRead(Settings.File, "Snip Dock Pin Copies", , ""), "`n", "`r") {
          If NOT (p := InStr(line, "="))
             Continue
          pair := StrSplit(SubStr(line, p + 1), "|", " `t")
@@ -125,7 +123,10 @@ Class SnipDock extends DrawnBar {
       If (n)
          IniWrite(RTrim(pairs, "`n"), Settings.File, "Snip Dock Pins")
    }
-   ; [Snip Dock Pin Copies]: Copy n=history file|pinned file ("|" can't be in a path)
+   /**
+    * Write [Snip Dock Pin Copies] from PinCopies: Copy n=history file|pinned file
+    * ("|" can't be in a path)
+    */
    Static _SavePinCopies() {
       Try IniDelete(Settings.File, "Snip Dock Pin Copies")
       pairs := "", n := 0
@@ -134,7 +135,11 @@ Class SnipDock extends DrawnBar {
       If (n)
          IniWrite(RTrim(pairs, "`n"), Settings.File, "Snip Dock Pin Copies")
    }
-   ; A history copy of a file that is pinned: its pinned file is listed instead
+   /**
+    * The file is a history copy of a file that is pinned (its pinned file is listed instead)
+    * @param {String} file
+    * @returns {Integer}
+    */
    Static _IsPinCopy(file) => this.IsPinned(this.PinCopies.Get(file, ""))
    /**
     * The file is pinned
