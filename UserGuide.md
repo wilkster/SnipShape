@@ -594,7 +594,8 @@ Some defaults are shared by several kinds of shape:
 - **BD Color** (Fill Text and Left/Right Arrow Text, next to Color): the color of the border. Click to choose it from
   the color popup. It follows the text color until one is chosen; right-click and choose **Same as Text Color** to go
   back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings. The
-  border's opacity is set in the same popup (the opacity strip), and the thin bar under the dot shows it.
+  border's opacity is set in the same popup (the opacity strip), and the thin bar under the dot shows it. With no
+  border (Border None) and BD Fill off the color isn't used, so the cell is faded and does nothing when clicked.
 - **Outline** (arrows with an outline and boxes, next to Color): the outline's color and opacity, chosen in the color
   popup and its opacity strip; the thin bar under the dot shows the opacity, and the wheel over the cell steps it.
   Each shape keeps its own outline color (saved with the snip, undo, Copy/Paste Style). Right-click and choose
