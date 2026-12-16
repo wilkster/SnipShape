@@ -1,0 +1,42 @@
+#Requires AutoHotkey v2.1-
+/**
+ * Drop-in for SetTimer for long waits, backed by a native Win32 timer on A_ScriptHwnd.
+ * While any AHK SetTimer is enabled, AHK runs an internal 10 ms tick to check its timers,
+ * waking the process ~100 times a second even for a 30-minute timer. A native timer costs
+ * nothing while waiting; when it fires it starts a -1 AHK one-shot so the callback runs as a
+ * normal AHK thread, and AHK's tick stops again right after. Use one API per callback: don't
+ * also schedule the same function with SetTimer.
+ */
+class IdleTimer {
+   Static _cb := CallbackCreate((hwnd, msg, id, time) => IdleTimer._Fire(id), "F", 4)   ; TIMERPROC
+   Static _timers := Map()   ; id (ObjPtr of fn) -> {fn, once}
+   /**
+    * Start, restart or stop a timer, like SetTimer.
+    * @param {Func} fn Callback. The same object must be passed to restart or stop it.
+    * @param {Integer} ms Period in ms; negative runs once; 0 stops it.
+    */
+   Static Set(fn, ms) {
+      id := ObjPtr(fn)
+      If (!ms) {
+         DllCall("KillTimer", "Ptr", A_ScriptHwnd, "Ptr", id)
+         this._timers.Delete(id)
+         SetTimer(fn, 0)   ; also cancel a run that has fired but not started yet
+         Return
+      }
+      this._timers[id] := {fn: fn, once: ms < 0}
+      DllCall("SetTimer", "Ptr", A_ScriptHwnd, "Ptr", id, "UInt", Abs(ms), "Ptr", this._cb, "Ptr")   ; same id restarts it
+   }
+   Static _Fire(id) {
+      If !this._timers.Has(id) {
+         DllCall("KillTimer", "Ptr", A_ScriptHwnd, "Ptr", id)
+         Return
+      }
+      t := this._timers[id]
+      If (t.once) {
+         DllCall("KillTimer", "Ptr", A_ScriptHwnd, "Ptr", id)
+         this._timers.Delete(id)
+      }
+      SetTimer(t.fn, -1)
+   }
+}
+dlog("Include File Loaded")

@@ -36,15 +36,20 @@ Class History {
 
    /**
     * Start (or stop) the timer that deletes old history files. Called at startup and when
-    * the History days setting changes.
+    * the History days setting changes. Native timers (IdleTimer): no AHK 10 ms tick while
+    * waiting. The startup run is its own callback: setting the same one again would
+    * replace the first period.
     */
    Static Start() {
+      Static pruneSoon  := History.Prune.Bind(History)
       Static pruneTimer := History.Prune.Bind(History)
       If (this.Enabled) {
-         SetTimer(pruneTimer, -10000)                ; soon after startup
-         SetTimer(pruneTimer, 6 * 3600 * 1000)       ; and every 6 hours
-      } Else
-         SetTimer(pruneTimer, 0)
+         IdleTimer.Set(pruneSoon, -10000)                ; soon after startup
+         IdleTimer.Set(pruneTimer, 6 * 3600 * 1000)      ; and every 6 hours
+      } Else {
+         IdleTimer.Set(pruneSoon, 0)
+         IdleTimer.Set(pruneTimer, 0)
+      }
    }
 
    /**
