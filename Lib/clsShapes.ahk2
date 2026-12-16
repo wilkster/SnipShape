@@ -26,6 +26,8 @@ Class Shapes {
    ; Enum of the shapes
    Static SHAPE_PICTURE := 0 ; Imported picture
    Static DrawActive := false
+   Static clickBusy   := false   ; a shape press (MoveSize) is running
+   Static lastClickUp := 0       ; {Hwnd, Tick} of the last finished shape click (double-click check)
    Static ColorQueue := Array()
 
    ; Default colors of the color popup, [Color Popup] Color 1-34 (1-9 are also the color keys).
@@ -273,7 +275,11 @@ Class Shapes {
             ; A plain press (move or resize) selects the shape; Ctrl duplicates, Alt pushes down
             If NOT (ShapeObj.GUI.DrawMode OR GetKeyState("Ctrl", "P") OR GetKeyState("Alt", "P"))
                ShapeSelect.Select(ShapeObj)
-            this.MoveSize(Key, ShapeObj)
+            this.clickBusy := true
+            Try this.MoveSize(Key, ShapeObj)
+            Finally this.clickBusy := false
+            ; A completed press and release: the next press on this shape may be a double-click
+            this.lastClickUp := {Hwnd: ShapeObj.Hwnd, Tick: A_TickCount}
          }
       }
    }
@@ -282,6 +288,9 @@ Class Shapes {
     *   double-click on a text shape edits its text, on a bent line/arrow makes it
     *   straight. Anything else is handled as the second click of a pair would have been
     *   (once a DoubleClick handler is registered the control raises it instead of Click).
+    *   Only a press that follows a finished click on the same shape, within the system
+    *   double-click time, counts as a double-click: a single click on a snip that wasn't
+    *   active can also raise this event (on the press or on the release).
     * @param {String} Key - Mouse button identifier (e.g. "lButton").
     * @param {commonShape} ShapeObj - The shape control object that was double-clicked.
     */
@@ -290,6 +299,15 @@ Class Shapes {
       ; wasn't active also raises one, on the button release: ignore that (button up)
       If NOT GetKeyState(Key, "P")
          Return
+      last := this.lastClickUp
+      this.lastClickUp := 0
+      If NOT (last AND last.Hwnd = ShapeObj.Hwnd AND A_TickCount - last.Tick <= DllCall("GetDoubleClickTime", "UInt")) {
+         ; Not the second press of a pair: the first click's move/resize is still running
+         ; (same press), or there was no first click; then it is a plain press
+         If NOT this.clickBusy
+            this.ShapeClickHandler(Key, ShapeObj)
+         Return
+      }
       If NOT (ShapeObj.Gui.DrawMode OR GetKeyState("Ctrl", "P") OR GetKeyState("Alt", "P") OR GetKeyState("Shift", "P")) {
          If (ShapeObj.Source = "Text") {
             ShapeObj.EditDispText()
