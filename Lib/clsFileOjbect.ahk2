@@ -48,9 +48,13 @@ Class FileObject {
 
       ; Create the shape info objects in JSON format
       fileObj.Shapes := Array()
-      ; Push each to front so they are restored in the proper Z-Order
-      For ShapeObj in SnipObj.VisibleShapes
+      ; Push each to front so they are restored in the proper Z-Order. A text shape with
+      ; no text is skipped: it couldn't be drawn when the file is opened
+      For ShapeObj in SnipObj.VisibleShapes {
+         If (ShapeObj is TextShape AND Trim(ShapeObj.Text, " `t`r`n") = "")
+            Continue
          fileObj.Shapes.InsertAt(1, this.ShapeSaveInfo(ShapeObj))
+      }
 
       ; Now we have the object constructed, get a text version we can write to a file
       txt := JSON.Stringify(fileObj)      

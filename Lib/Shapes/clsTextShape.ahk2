@@ -188,7 +188,8 @@ Class TextShape extends CommonShape {
     * @param {Integer} [lX] - Snip X of the text body's left edge (default: current position)
     * @param {Integer} [lY] - Snip Y of the text body's top edge (default: current position)
     * @param {Integer} [Size] - Font size in points; updates the stored value if provided
-    * @param {String} [Text] - Text to render; updates the stored value if provided
+    * @param {String} [Text] - Text to render; updates the stored value if provided. Empty
+    *   (or only white space) is refused: returns 0 and the shape keeps its text
     * @param {String} [FontName] - Font family name; updates the stored value if provided
     * @param {String} [Alignment] - Horizontal alignment ("Left", "Center", or "Right")
     * @param {String} [Style] - Font style string; updates the stored value if provided
@@ -198,10 +199,16 @@ Class TextShape extends CommonShape {
     * @returns {Integer} 1 on success, 0 if the font is invalid or no text was found
     */
    DrawText(lX?, lY?, Size?, Text?, FontName?, Alignment?, Style?, Color?, BGColor?, place := 0) {
+      If (IsSet(Text)) {
+         ; Never keep empty text: nothing could draw it again (keeps the text it had)
+         If (Trim(Text, " `t`r`n") = "") {
+            qTrayTip("No text to draw")
+            Return 0
+         }
+         this._Text := Text
+      }
       If (IsSet(Size))
          this._fontSize := Size
-      If (IsSet(Text))
-         this._Text := Text
       If (IsSet(FontName))
          this._fontName := FontName
       If (IsSet(Alignment))
@@ -714,7 +721,7 @@ Class TextShape extends CommonShape {
       GDI.ReleaseDC(isdc, this.GUI.hWnd)
 
       If (Lines == 0) {
-         qTrayTip("No text found on clipboard")
+         qTrayTip("No text to draw")
          ; Unwind
          GDIpText.DeleteStringFormat(hFormat)
          GDIpText.DeleteFont(hFont)
@@ -1107,6 +1114,7 @@ Class TextShape extends CommonShape {
    /**
     * Open the text input dialog to edit the shape's displayed text.
     * On confirmation, applies the updated text, font, size, alignment, style, and color.
+    * If all the text was cleared, the shape is deleted instead (Undo brings it back).
     */
    EditDispText(*) {
       C := this.shapeCoord
@@ -1114,6 +1122,19 @@ Class TextShape extends CommonShape {
       hook := PreDialog(this.Gui)   ; owns dialogs until it goes out of scope
       Obj := TextInputBox(this, "Edit Text (Enter to Accept, Shift+Enter for a New Line), Resize to set wrapping in shape", "Snip Text", this.text)
       If (Obj.Result = "OK") {
+         text := Trim(Obj.Value, " `r`n")
+         If (Trim(text, "`t") = "") {
+            ; All the text cleared: delete the shape (one undo step brings it back)
+            this.PopAction()
+            this.Close()   ; posts DELETE_SHAPE
+            If (focusBorder.ShapeObj = this) {
+               focusBorder.ShapeObj := 0
+               focusBorder.HideFocus()
+            }
+            If (ShapeSelect.Active AND NOT ShapeSelect.Current)
+               ShapeSelect.Clear()
+            Return
+         }
          this.Shape := Obj.Shape
          this.ShapeName := TextShape.TypeName(this.Shape)
          ; Fill and arrow types take their fill from the picture under them (a tag
@@ -1122,10 +1143,10 @@ Class TextShape extends CommonShape {
          If (this.Angle) {
             ; Turned: grow along its own top edge from the side it is aligned to
             anchor := Map("Left", 1, "Center", 8, "Right", 2).Get(Obj.Alignment, 1)
-            this.DrawText(, , Obj.Size, Trim(Obj.Value, " `n"), Obj.Font, Obj.ALignment, Obj.FontStyle, RGBval(Obj.Color), , { Box: this.Box, C: anchor })
+            this.DrawText(, , Obj.Size, text, Obj.Font, Obj.ALignment, Obj.FontStyle, RGBval(Obj.Color), , { Box: this.Box, C: anchor })
             Return
          }
-         this.DrawText(C.X1, C.Y1, Obj.Size, Trim(Obj.Value, " `n"), Obj.Font, Obj.ALignment, Obj.FontStyle, RGBval(Obj.Color))
+         this.DrawText(C.X1, C.Y1, Obj.Size, text, Obj.Font, Obj.ALignment, Obj.FontStyle, RGBval(Obj.Color))
          ; Reposition if alignment not left after editing
          Cn := this.shapeCoord
          Switch Obj.ALignment {
@@ -2037,7 +2058,8 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
       }
    }
    /**
-    * Event callback when edit text dialog is closed
+    * Event callback when edit text dialog is closed. OK with the text cleared still returns
+    * Result "OK" (Value ""): the caller decides (edit deletes the shape, new adds nothing)
     * @param Data Object to store results
     * @param Ok True to accept changes, false to cancel
     */
@@ -2053,9 +2075,8 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
          Data.FontStyle  := oStyle.text
          Data.Shape      := typeMap[oType.text]
          Data.Color      := Color
-         If Data.Value = "" {
-            Data.Result := "Cancel"
-         } Else {
+         ; Empty text is still "OK": editing a shape deletes it, a new one isn't added
+         If (Data.Value != "") {
             ; Save edit box dimensions for next time
             oEdit.GetPos(,,  &editW, &editH)
             ShapeObj.EditWidth  := editW

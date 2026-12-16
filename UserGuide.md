@@ -1185,7 +1185,7 @@ leaves the turned text toward it.
   also use the mouse wheel (when hovering), or the Up/Down keys while dragging a resize handle.
 - Ctrl-click to clone a copy of the object, or press Ctrl-D on a shape
 - Shift-click to add the shape to the group selection (starting one if needed), or to take it out of the group
-- Double-click a text shape to edit its text
+- Double-click a text shape to edit its text (clear all the text and press OK to delete the shape; Undo brings it back)
 - Alt-click a shape to push it down one level
 - OCR - Uses Descolada's OCR engine to read text from a snip
   - Read lines of text, with line breaks as shown. Indents and the gaps between columns are kept as
