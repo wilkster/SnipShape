@@ -468,14 +468,15 @@ itself stays where it is; only the cursor moves, with a small picture of the sni
 
 <table>
   <tr>
-    <td rowspan="6" valign="top"><img src="Snips/toolbar.png" alt="Toolbar" height="430"></td>
-    <td><img src="Snips/ArrowBar.png" alt="Shape bar for arrows" height="86"></td>
+    <td rowspan="7" valign="top"><img src="Snips/toolbar.png" alt="Toolbar" height="430"></td>
+    <td><img src="Snips/ArrowBar.png" alt="Shape bar for arrows" height="46"></td>
   </tr>
-  <tr><td><img src="Snips/BodyBar.png" alt="Shape bar for rectangles and ellipses" height="86"></td></tr>
+  <tr><td><img src="Snips/BodyBar.png" alt="Shape bar for rectangles and ellipses" height="46"></td></tr>
   <tr><td><img src="Snips/PenBar.png" alt="Shape bar for pens"  height="46"></td></tr>
   <tr><td><img src="Snips/TextBar.png" alt="Shape bar for text"  height="86"></td></tr>
   <tr><td><img src="Snips/BlurBar.png" alt="Shape bar for blur"  height="46"></td></tr>
   <tr><td><img src="Snips/PictureBar.png" alt="Shape bar for pictures" height="46"></td></tr>
+  <tr><td><img src="Snips/MagnifyBar.png" alt="Shape bar the Magnifier" height="46"></td></tr>
 </table>
 
 A toolbar can appear to the left of each active snip to provide quick access to common actions and annotation tools.
