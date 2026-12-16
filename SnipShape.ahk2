@@ -101,7 +101,10 @@ SETTINGS.SnipShapeIcon := Settings.Asset("SnipShape.ico")
 
 #include clsShapes.ahk2
 #include clsShapeStyles.ahk2
+#include clsStylePics.ahk2
 #include ColorPopDown.ahk2
+#include clsPickPop.ahk2
+#include clsSliderPop.ahk2
 #include clsCursor.ahk2
 #include clsShapeGroup.ahk2
 #include clsShapeSelect.ahk2
@@ -398,6 +401,28 @@ HotIf()
 ; Esc while dragging a slider puts the old value back (not: clear the group, leave draw mode)
 #HotIf NOT ColorPicker.block AND ShapeBar.Dragging
    Esc:: ShapeBar.CancelDrag()
+; Color popup with an opacity strip (from the shape bar): the wheel steps the opacity, Esc
+; while dragging the strip puts the old value back
+#HotIf NOT ColorPicker.block AND ColorPopDown.WheelOpacity
+   $Wheelup:: ColorPopDown.Wheel(+1)
+   $Wheeldown:: ColorPopDown.Wheel(-1)
+#HotIf NOT ColorPicker.block AND ColorPopDown.Dragging
+   Esc:: ColorPopDown.CancelDrag()
+; Esc closes the color popup (putting a changed opacity back) and the picture popup: they
+; have the focus but no controls, so their Gui gets no Escape event of its own
+#HotIf NOT ColorPicker.block AND ColorPopDown.IsShown AND WinActive("ahk_id " ColorPopDown.hWnd)
+   Esc:: ColorPopDown._Escape()
+#HotIf NOT ColorPicker.block AND PickPop.IsShown
+   Esc:: PickPop.Close(true)
+; Slider popup (thickness): Esc while dragging puts the old value back, Esc otherwise also
+; closes it; the wheel over it steps the value
+#HotIf NOT ColorPicker.block AND SliderPop.Dragging
+   Esc:: SliderPop.CancelDrag()
+#HotIf NOT ColorPicker.block AND SliderPop.IsShown
+   Esc:: SliderPop.Escape()
+#HotIf NOT ColorPicker.block AND SliderPop.WheelHere
+   $Wheelup:: SliderPop.Wheel(+1)
+   $Wheeldown:: SliderPop.Wheel(-1)
 ; Picture shapes bar open, or a picture waiting to be placed: Esc or Space closes / drops it
 #HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND (StickyBar.IsShown OR StickyBar.Pending)
    Esc:: StickyBar.Escape()

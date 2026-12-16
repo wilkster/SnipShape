@@ -16,6 +16,8 @@
  *     ContextMenu event calls RightClick()
  *   - Redraw, _Render, _DragBar, icons cached per file and size (ReleaseIcons frees them)
  *   - _GuardedMenu: a menu shown from a bar while its snip ignores being deactivated
+ *   - _WatchRelease: a popup gets ButtonUp() when the left button is released anywhere
+ *     (press on a bar cell, drag onto the popup, release on a choice: as in a menu)
  * Cursor and Snips find the bar by window (FromHwnd), so a new bar needs no routing code.
  ***********************************************************************/
 #include libMisc.ahk2
@@ -48,6 +50,7 @@ Class DrawnBar {
       this.BarH     := 0
       this.Dragging := false
       this._hover   := 0
+      this._hoverPart := 0   ; part of the cell under the mouse (from _HoverKey)
       this._icons   := Map()
       this._images  := Map()
       If NOT this.HasOwnProp("Scale")
@@ -87,8 +90,37 @@ Class DrawnBar {
    }
 
    ;----------------------------------------------------------------------
+   ; Left button release: one global hotkey for the popups (color, picture, slider), so
+   ; they don't replace each other's callback; only one is shown at a time
+   ;----------------------------------------------------------------------
+   Static _upBar := 0   ; popup that gets ButtonUp, 0 = none (hotkey off)
+   /**
+    * Start or stop calling this bar's ButtonUp() when the left button is released
+    * anywhere (call with true when the popup shows, false when it hides)
+    * @param {Integer} [on=true]
+    */
+   Static _WatchRelease(on := true) {
+      Static fn := (*) => DrawnBar._Released()
+      If (on) {
+         DrawnBar._upBar := this
+         Hotkey("~LButton Up", fn, "On")
+      } Else If (DrawnBar._upBar = this) {
+         DrawnBar._upBar := 0
+         Try Hotkey("~LButton Up", fn, "Off")
+      }
+   }
+   ; The hotkey: pass the release to the popup watching it
+   Static _Released() {
+      If (bar := DrawnBar._upBar)
+         bar.ButtonUp()
+   }
+
+   ;----------------------------------------------------------------------
    ; Subclass hooks (defaults)
    ;----------------------------------------------------------------------
+   ; Left button released anywhere while _WatchRelease is on (subclass)
+   Static ButtonUp() {
+   }
    ; The bar's picture, BarW x BarH (subclass)
    Static Draw() {
       Throw Error(this.Prototype.__Class " must define Draw()")
@@ -100,6 +132,23 @@ Class DrawnBar {
    ; Right button released on the window (ContextMenu event)
    Static RightClick() {
    }
+   /**
+    * Which part of a cell the mouse is over, for cells whose parts highlight on their own
+    * (subclass hook). Hover redraws when the cell or this key changes. Default: the cell.
+    * @param {Integer} idx - cell under the mouse, 0 for none
+    * @param {Number} x - mouse position in window coordinates
+    * @param {Number} y
+    * @returns {Any}
+    */
+   Static _HoverKey(idx, x, y) => idx
+   /**
+    * Tooltip for the cell under the mouse (subclass hook: a tip per part). Default: its Tip.
+    * @param {Object} item - the cell
+    * @param {Number} x - mouse position in window coordinates
+    * @param {Number} y
+    * @returns {String} "" for none
+    */
+   Static _HoverTip(item, x, y) => item.HasOwnProp("Tip") ? item.Tip : ""
    /**
     * A cell's tooltip is shown (subclass hook: move it once its size is known). Nothing by default.
     * @param {Integer} hTip - the tooltip's window
@@ -157,17 +206,19 @@ Class DrawnBar {
     */
    Static Hover() {
       idx := this._MouseItem(&x, &y)
-      If (idx = this._hover)
+      key := this._HoverKey(idx, x, y)
+      If (idx = this._hover AND key = this._hoverPart)
          Return
-      this._hover := idx
+      this._hover := idx, this._hoverPart := key
       this.Redraw()
       SetTimer(this._hoverTimer, 100)
       item := idx ? this.Items[idx] : 0
+      tip  := item ? this._HoverTip(item, x, y) : ""
       ; No tip while a menu is open (class #32768). Not DrawnBar.MenuSnip: that is also set
       ; while the color popup is open, which has a tip of its own (Color Picker)
-      If (item AND item.HasOwnProp("Tip") AND item.Tip != "" AND NOT WinExist("ahk_class #32768")) {
+      If (tip != "" AND NOT WinExist("ahk_class #32768")) {
          pos := this._TipPos(item)
-         If (hTip := qToolTip(" " item.Tip " ", 1500, pos.X, pos.Y))
+         If (hTip := qToolTip(" " tip " ", 1500, pos.X, pos.Y))
             this._TipShown(hTip)
       } Else
          ToolTip

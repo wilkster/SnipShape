@@ -238,16 +238,18 @@ Class LineShape extends commonShape {
 
          Case Shapes.SHAPE_CONNECT:
             GDIp.DrawLine(G, this.pGrab, X1, Y1, X2, Y2) ; grab points
-            ; Initial drawing direction is saved for reuse
-            If (this.HasOwnProp("InitXY")) {
-                dx := Abs(X2 - this.InitXY.X1)
-                dy := Abs(Y2 - this.InitXY.Y1)
-               ; Wait untill we have a clear direction
-                If ( Not this.HasOwnProp("HasDirection") AND (dx > 50 OR dy > 50)) {
-                   this.HasDirection := dx > dy
-                }
-            } Else {
-                this.InitXY := { X1: X1, X2: X2, Y1: Y1, Y2: Y2 }
+            ; Direction (horizontal or vertical first) is picked by the mouse's first
+            ; clear sweep (50 px) from where a draw or redraw started (Sweep, see
+            ; SweepFrom); a redraw keeps the old direction until then.
+            If (NOT this.HasOwnProp("Sweep") AND NOT this.HasOwnProp("HasDirection"))
+               this.Sweep := { X: X1, Y: Y1, End: 2 }   ; new draw: the mouse is the end
+            If (sw := this.Sweep) {
+               dx := Abs((sw.End = 1 ? X1 : X2) - sw.X)
+               dy := Abs((sw.End = 1 ? Y1 : Y2) - sw.Y)
+               If (dx > 50 OR dy > 50) {
+                  this.HasDirection := dx > dy
+                  this.Sweep := 0   ; decided
+               }
             }
             ; Orientation depends on initial drawing direction
             If (this.HasDirection ?? true) {
@@ -438,7 +440,20 @@ Class LineShape extends commonShape {
       this.Draw(Surf.G, C.X1, C.Y1, C.X2, C.Y2)
       Return { Surf: Surf, X: shapeX, Y: shapeY }
    }
-      /**
+   /**
+    * Start (or end) a connector's direction choice for a draw or redraw. The first
+    * clear sweep (50 px) of the dragged end away from X/Y picks horizontal or vertical
+    * first; until then the connector keeps its direction. Call with no point when the
+    * drag ends, so a later move or redraw can't pick it.
+    * @param {Number} [X=""] - Where the dragged end starts (snip coordinates)
+    * @param {Number} [Y=""] - Where the dragged end starts
+    * @param {Integer} [endPt=2] - The end being dragged: 1 = start (X1/Y1), 2 = finish (X2/Y2)
+    */
+   SweepFrom(X := "", Y := "", endPt := 2) {
+      this.Sweep := (X = "") ? 0 : { X: X, Y: Y, End: endPt }
+   }
+
+   /**
     * InstanceInfo
     * Get the key unique instance info to recreate this shape instance
     * @returns {FreeHandShape} 
@@ -468,7 +483,11 @@ Class LineShape extends commonShape {
     */
    _AddControlState(info) {
       Switch this.Shape {
-         Case Shapes.SHAPE_CONNECT: ctlProps := ["MidPos"]
+         Case Shapes.SHAPE_CONNECT:
+            ctlProps := ["MidPos"]
+            ; A redraw can change the direction: undo puts it back
+            If (this.HasOwnProp("HasDirection"))
+               info.HasDirection := this.HasDirection
          Case Shapes.SHAPE_BRACKET: ctlProps := ["BrPos", "BrDepth"]
          Case Shapes.SHAPE_LINE, Shapes.SHAPE_ARROW, Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW, Shapes.SHAPE_TAPARROW:
             ctlProps := ["BendT", "BendD"]

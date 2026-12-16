@@ -58,15 +58,15 @@ See [Snipping Overview](UserGuide.md#-snipping-overview).
 
 - Arrows (outlined, tapered, arc, with many end styles), lines, connectors, brackets, rectangles and ellipses, with
   dashed and dotted line types.
-- Freehand pens and markers, with smoothing and convert to line, rectangle or ellipse.
+- Freehand pens and markers, with smoothing, line types, and convert to line, rectangle or ellipse.
 - Highlighters that adapt to light and dark backgrounds, and a magnifier with an optional callout.
 - Redact, pixelate, blur, Gaussian blur, smudge and white out.
 - Text, outline text, fill text, arrow text and numbered tags, with callouts.
 - Picture shapes ("stickies") from a folder, a file or the clipboard, with optional drop shadow.
 - Rotate pictures, text, rectangles and ellipses; bend lines and arrows with control points.
 - Group selection, align, copy and paste shapes between snips, copy and paste styles.
-- A toolbar and a context-sensitive shape bar for colors, thickness, opacity, fonts and other settings, plus
-  single-key hotkeys for every tool.
+- A toolbar and a context-sensitive shape bar for colors (with opacity), outline color, thickness, fonts and other
+  settings, shown as pictures, picture drop-downs and preset sliders, plus single-key hotkeys for every tool.
 
 See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.md#-toolbar---f1-to-toggle-while-snip-active-sample-shapebars-shown-on-right).
 

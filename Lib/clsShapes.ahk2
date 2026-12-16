@@ -173,6 +173,7 @@ Class Shapes {
       ; and ellipses: a commonShape.LineTypes name
       this.ArrowLineType         := IniReadValue("Arrow Shape", "Arrow Line Type", "Solid")
       this.ShapeLineType         := IniReadValue("Common Shape", "Line Type", "Solid")
+      this.PenLineType           := IniReadValue("Freehand Shape", "Pen Line Type", "Solid")   ; Pen and Wide Pen
       ; Connector ends: "Arrow" (head as the arrow's) or "Circle"
       this.ConnectStart          := IniReadValue("Connector Shape", "Connector Start", "Circle")
       this.ConnectEnd            := IniReadValue("Connector Shape", "Connector End", "Circle")
@@ -570,6 +571,13 @@ Class Shapes {
             Case 3: shapeStart.X := coord.X2, shapeStart.Y := coord.Y2 ; swap both;LR
             Default:
          }
+         ; A connector picks its direction again from the dragged end's first sweep
+         If (Shape = this.SHAPE_CONNECT) {
+            If (reverseLine)
+               ShapeObj.SweepFrom(coord.X1, coord.Y1, 1)
+            Else
+               ShapeObj.SweepFrom(coord.X2, coord.Y2, 2)
+         }
          ;----------------------------------------------------------------------
          ; Some defaults in case the mouse isn't down
          ; Arrows can be in either direction
@@ -855,6 +863,9 @@ Class Shapes {
          } ; end while loop
          
          ShapeObj.shapeStart := shapeStart.Clone() ; Used to know direction drawn for tools
+         ; A connector's direction is settled: a later move or redraw can't change it
+         If (Shape = this.SHAPE_CONNECT)
+            ShapeObj.SweepFrom()
          this.DrawActive := false
          if (ResizeMode) {
             ; Unlock the focusBorder after the next unfocus
@@ -1372,7 +1383,7 @@ Class Shapes {
 
    /**
     * Convert to shape: make the line, rectangle or ellipse a pen stroke looks like (ShapeFit),
-    * in the stroke's place in the z-order, with its color, thickness and opacity (boxes:
+    * in the stroke's place in the z-order, with its color, thickness, opacity and line type (boxes:
     * no fill and no outline). The stroke is left as it is (the caller closes it) and no
     * undo is posted.
     * @param {FreeHandShape} pen
@@ -1393,7 +1404,7 @@ Class Shapes {
       body.Color          := pen.Color
       body.shapeThickness := pen.shapeThickness
       body.shapeOpacity   := pen.shapeOpacity
-      body.LineType       := "Solid"
+      body.LineType       := pen.LineType ?? "Solid"   ; dashed or dotted as the stroke
       If (fit.Kind = "Line") {
          body.shapeCoord := { X1: Round(fit.X1), Y1: Round(fit.Y1), X2: Round(fit.X2), Y2: Round(fit.Y2) }
          body.Refresh()

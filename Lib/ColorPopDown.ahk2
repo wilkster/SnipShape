@@ -14,6 +14,10 @@
  *   - right click on a saved color: change it (color wheel; Ctrl: pick it from the screen).
  *     In rows 1-5 the wheel has Set Theme: the color stays in its cell and the other five
  *     of the row become a scheme of colors that go with it (OKLCH, ColorTheme in libMisc)
+ * With an opacity argument (the shape bar) an opacity strip goes under the circles: the
+ * color fading from clear to solid over a checkerboard, a knob and the value. Dragging it
+ * changes the opacity live (OnChange per move); releasing closes the popup, as a click on a
+ * color does. The wheel over the popup steps it; Esc puts the old value back and closes.
  * It takes the focus when shown and hides when it loses it. The window exists only while
  * snips are drawn on: Build() when a drawing tool is first chosen (or the popup is first
  * shown), Release() when the last snip closes.
@@ -38,13 +42,16 @@ Class ColorPopDown extends DrawnBar {
    Static circleSize       := 0
    Static _pos             := 0       ; where it was last shown {X, Y}
    Static _parent          := 0       ; owner window it was shown for
+   Static _opa             := 0       ; opacity strip (ShowColorPopup's opacity argument), 0 = none
+   Static _cancel          := false   ; Esc pressed while dragging the strip
+   Static Dragging         := false   ; the strip is being dragged (Esc hotkey); before Build too
+   Static StripIndex       := 37      ; Index of the opacity strip cell (after the color wheel)
    Static __New() {
       fontSize := IniReadValue("Button Bar", "Font Size", 8)
       ; Scale circle size with the size of the font/buttons for the button bar
       this.circleSize := round(this.DPIFactor * (FontSize / 0.36))
       this.Scale      := this.DPIFactor
       this._LoadColors()
-      this._upHotkey  := this._ButtonUp.Bind(this)
    }
    /**
     * Read the color values and names from the settings file (cheap, kept for the session:
@@ -86,6 +93,7 @@ Class ColorPopDown extends DrawnBar {
       ; It takes the focus when shown, and hides when it loses it
       this._InitBar(false)
       this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
+      this.gui.OnEvent("Escape", (*) => this._Escape())
       this._Layout()
       logGDI("Created Color GUI")
    }
@@ -100,7 +108,10 @@ Class ColorPopDown extends DrawnBar {
       this.callback := 0
       logGDI("Released Color GUI")
    }
-   ; Cells: 6 columns of circles
+   /**
+    * Lay out the cells: 6 columns of circles, then the opacity strip when there is one
+    * (this._opa)
+    */
    Static _Layout() {
       cs     := this.circleSize
       gap    := Round(1.8 * this.DPIFactor)
@@ -114,14 +125,25 @@ Class ColorPopDown extends DrawnBar {
       }
       this.BarW := 2 * margin + this.Cols * cs + (this.Cols - 1) * gap
       this.BarH := 2 * margin + rows * cs + (rows - 1) * gap
+      If (this._opa) {
+         h := Round(cs * 0.8)
+         this.Items.Push({ Index: this.StripIndex, X: margin, Y: this.BarH - margin + gap * 2, W: this.BarW - 2 * margin, H: h
+            , Tip: (this._opa.Title ?? "Opacity") " (drag, or the mouse wheel; Esc: put it back)" })
+         this.BarH += gap * 2 + h
+      }
    }
    /**
     * Show the popup at the mouse
     * @param {Func} [callback] - called with the color picked: callback(ColorPopDown, color)
     * @param {Integer} [defColor] - current color, shown ringed
     * @param {Integer} [parent] - owner window
+    * @param {Object|Integer} [opacity=0] - an opacity strip under the circles, 0 = none:
+    *   {Value, Min, Max, Mixed (values differ: no knob until changed), Title,
+    *   Change (Func(value) -> the value it was set to, called per change),
+    *   Cancel (Func(): put the value it had at the start back),
+    *   Nudge (Func(value, dir) -> value one wheel notch away), Text (Func(value) -> String)}
     */
-   Static ShowColorPopup(callback?, defColor?, parent:=0, *) {
+   Static ShowColorPopup(callback?, defColor?, parent:=0, opacity := 0, *) {
       ; Normally built when a drawing tool was chosen; a selected shape or the text
       ; dialog can ask for it without one
       this.Build()
@@ -129,6 +151,8 @@ Class ColorPopDown extends DrawnBar {
          this.callback := callback ; used by _colorPicked
       If (IsSet(defColor))
          this.current := defColor
+      this._opa := opacity
+      this._Layout()
       ; Attach a parent if needed (the color wheel gets it too)
       this._parent := parent
       if (WinExist(parent))
@@ -145,7 +169,7 @@ Class ColorPopDown extends DrawnBar {
       this._hover := 0
       ; A color is picked when the button is released over it, also after pressing
       ; elsewhere and dragging onto it (as in a menu)
-      Hotkey("~LButton Up", this._upHotkey, "On")
+      this._WatchRelease(true)
       wasShown := this.IsShown
       this._Render(X, Y, true, true)
       If (wasShown)
@@ -158,7 +182,7 @@ Class ColorPopDown extends DrawnBar {
    Static _hideMe() {
       If NOT this.gui
          Return
-      Try Hotkey("~LButton Up", this._upHotkey, "Off")
+      this._WatchRelease(false)
       SetTimer(this._hoverTimer, 0)
       If (this._hover)
          ToolTip
@@ -171,15 +195,98 @@ Class ColorPopDown extends DrawnBar {
       If ((wParam & 0xFFFF) = 0)
          this._hideMe()
    }
-   ; Left button released anywhere while shown: over a color, pick it
-   Static _ButtonUp(*) {
-      If NOT this.IsShown
+   /**
+    * Left button released anywhere while shown (DrawnBar._WatchRelease): over a color,
+    * pick it. Over the opacity strip (a press that started on the bar) nothing: the popup
+    * stays open to adjust it. Not at the end of a drag of the strip, which closes it itself.
+    */
+   Static ButtonUp() {
+      If (NOT this.IsShown OR this.Dragging)
          Return
-      If (idx := this._MouseItem(&x, &y))
+      If ((idx := this._MouseItem(&x, &y)) AND idx <= this.MaxIndex)
          this._colorPicked(idx)
    }
-   ; Pressed on the popup: the color is picked on release (_ButtonUp)
+   /**
+    * Pressed on the popup: on a color, it is picked on release (ButtonUp); on the opacity
+    * strip, drag it
+    */
    Static Click() {
+      If (this._opa AND (idx := this._MouseItem(&x, &y)) AND this.Items[idx].Index = this.StripIndex)
+         this._DragOpacity(this.Items[idx], x)
+   }
+   /**
+    * Drag the opacity strip: the value follows the mouse (a press jumps there) until the
+    * button is released, which closes the popup. Esc (CancelDrag) puts the old value back
+    * and closes it.
+    * @param {Object} item - the strip cell
+    * @param {Number} x - where it was pressed, in window coordinates
+    */
+   Static _DragOpacity(item, x) {
+      T := this._StripTrack(item)
+      this.Dragging := true
+      this._cancel  := false
+      lastX := ""
+      Try {
+         Loop {
+            this._MouseItem(&mX, &mY)
+            If (A_Index = 1)
+               mX := x
+            If (mX != lastX) {
+               lastX := mX
+               ; the strip runs from clear to the range's top (opaque); the value stops at its Min
+               this._SetOpacity(Max(this._opa.Min, Constrain(0, 1, (mX - T.X) / T.W) * this._opa.Max))
+            }
+            If NOT GetKeyState("LButton", "P")
+               Break
+            Sleep(10)
+            If (this._cancel) {
+               this._opa.Cancel.Call()
+               Break
+            }
+         }
+      } Finally {
+         this.Dragging := false
+      }
+      this._Close()
+   }
+   ; Esc while dragging the strip (hotkey: the popup gets no key messages during the drag)
+   Static CancelDrag() {
+      this._cancel := true
+   }
+   ; Esc while shown: put the opacity back (wheel changes), close
+   Static _Escape() {
+      If (this._opa)
+         this._opa.Cancel.Call()
+      this._Close()
+   }
+   /**
+    * True if the popup shows an opacity strip and the mouse is over it (wheel hotkeys)
+    * @type {Integer}
+    */
+   Static WheelOpacity => this._opa AND this.IsShown AND this.MouseOver
+   /**
+    * Wheel over the popup: step the opacity
+    * @param {Integer} dir - +1 up, -1 down
+    */
+   Static Wheel(dir) {
+      If (this._opa)
+         this._SetOpacity(this._opa.Nudge.Call(this._opa.Value, dir))
+   }
+   /**
+    * Set the opacity (the callback applies it and gives the value it took) and redraw
+    * @param {Number} value - between Min and Max
+    */
+   Static _SetOpacity(value) {
+      opa := this._opa
+      opa.Value := opa.Change.Call(value) ?? value
+      opa.Mixed := false
+      this.Redraw()
+   }
+   ; Hide and give the focus back to the window it was shown for
+   Static _Close() {
+      this._hideMe()
+      If (this._parent AND WinExist(this._parent))
+         WinActivate(this._parent)
    }
    ; Right click on a saved color: change it (not the eyedropper or the color wheel)
    Static RightClick() {
@@ -264,6 +371,10 @@ Class ColorPopDown extends DrawnBar {
       GDIp.SetPixelOffsetMode(G, 4)
       this._DrawBack(G, this._Px(4))
       For idx, item in this.Items {
+         If (idx = this.StripIndex) {
+            this._DrawStrip(G, item)
+            Continue
+         }
          If (idx = this.EyeIndex) {
             ; Eyedropper picture, a little larger under the mouse
             sz := this.circleSize * (idx = this._hover ? 0.9 : 0.72), off := (this.circleSize - sz) / 2
@@ -322,6 +433,67 @@ Class ColorPopDown extends DrawnBar {
       r := bs / 5
       GDIp.FillEllipse(G, brush, X + cs / 2 - r, Y + cs / 2 - r, r * 2, r * 2)
       GDIp.DeleteBrush(brush)
+   }
+   /**
+    * Track of the opacity strip: left of the value text
+    * @param {Object} item - the strip cell
+    * @returns {Object} {X, Y, W, H} in window coordinates
+    */
+   Static _StripTrack(item) {
+      tw := Round(this.circleSize * 1.5)   ; value text ("100%")
+      h  := Round(item.H * 0.6)
+      Return { X: item.X + h / 2, Y: item.Y + (item.H - h) / 2, W: item.W - tw - h, H: h }
+   }
+   /**
+    * Draw the opacity strip: the current color from clear to solid over a checkerboard,
+    * the knob (none while the values differ) and the value
+    * @param {Ptr} G - Graphics
+    * @param {Object} item - the strip cell
+    */
+   Static _DrawStrip(G, item) {
+      opa := this._opa
+      T   := this._StripTrack(item)
+      clr := (this.current >= 0) ? this.current & 0xFFFFFF : 0x808080
+      ; checkerboard, so clear reads as clear
+      sq := T.H / 2
+      bLight := GDIp.BrushCreateSolid(0xFFFFFFFF), bDark := GDIp.BrushCreateSolid(0xFFC8C8C8)
+      GDIp.FillRectangle(G, bLight, T.X, T.Y, T.W, T.H)
+      cols := Ceil(T.W / sq)
+      Loop cols {
+         c := A_Index - 1, w := Min(sq, T.W - c * sq)
+         GDIp.FillRectangle(G, bDark, T.X + c * sq, T.Y + (Mod(c, 2) ? sq : 0), w, sq)
+      }
+      GDIp.DeleteBrush(bLight), GDIp.DeleteBrush(bDark)
+      If (bGrad := GDIp.CreateLineBrushFromRect(T.X - 1, T.Y, T.W + 2, T.H, clr, 0xFF000000 | clr)) {
+         GDIp.FillRectangle(G, bGrad, T.X, T.Y, T.W, T.H)
+         GDIp.DeleteBrush(bGrad)
+      }
+      pen := GDIp.CreatePen(this.Colors.Edge, 1)
+      GDIp.DrawRectangle(G, pen, T.X, T.Y, T.W, T.H)
+      GDIp.DeletePen(pen)
+      ; knob: a ring in the text color around the background color
+      If NOT opa.Mixed {
+         kx  := T.X + T.W * Constrain(0, 1, opa.Value / opa.Max)
+         r   := item.H * 0.42
+         bBack := GDIp.BrushCreateSolid(this.Colors.Back)
+         GDIp.FillEllipse(G, bBack, kx - r, item.Y + item.H / 2 - r, 2 * r, 2 * r)
+         GDIp.DeleteBrush(bBack)
+         pen := GDIp.CreatePen(this.Colors.Value, Max(1, item.H * 0.12))
+         GDIp.DrawEllipse(G, pen, kx - r * 0.75, item.Y + item.H / 2 - r * 0.75, 1.5 * r, 1.5 * r)
+         GDIp.DeletePen(pen)
+      }
+      ; value
+      family := GDIpText.FontFamilyCreate("Segoe UI")
+      font   := GDIpText.FontCreate(family, Round(item.H * 0.55), 1, 2)
+      fmt    := GDIpText.StringFormatCreate(0x1000)
+      GDIpText.SetStringFormatAlign(fmt, 2)
+      GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
+      brush := GDIp.BrushCreateSolid(this.Colors.Value)
+      x0 := T.X + T.W + T.H / 2
+      GDIp.CreateRectF(&rc, x0, item.Y, item.X + item.W - x0, item.H)
+      GDIpText.DrawString(G, opa.Mixed ? "Mixed" : opa.Text.Call(opa.Value), font, fmt, brush, &rc)
+      GDIp.DeleteBrush(brush)
+      GDIpText.DeleteStringFormat(fmt), GDIpText.DeleteFont(font), GDIpText.DeleteFontFamily(family)
    }
    ; h = 0..359, full saturation/value, integer math
    Static HsvToArgb(h) {

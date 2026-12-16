@@ -1,0 +1,267 @@
+/************************************************************************
+ * @description SliderPop: a drop-down slider under a shape bar cell (thickness), with a
+ * row of preset buttons above the track. Drawn with GDI+ on one layered window (DrawnBar).
+ * @file clsSliderPop.ahk2
+ * @date 2026/12/16
+ *
+ *   - release the button over a preset: set it and close (a click on it, or a press on
+ *     the bar cell dragged onto it, as in a menu). Released over the track nothing
+ *     happens: the popup stays open to adjust it
+ *   - drag the knob or press the track: the value follows the mouse live (Change per
+ *     move); releasing closes, as a pick does
+ *   - mouse wheel over it: one step per notch; Esc: put the old value back and close
+ *   - a click anywhere else (it loses the focus): close, keeping any change
+ * Like the color and picture popups it takes the focus when shown, so the shape bar keeps
+ * the snip in its draw mode meanwhile (DrawnBar.MenuSnip, ShapeBar._WatchColors). The
+ * window is made on each Show and destroyed after it closes. Values, undo and cancel are
+ * the caller's (ShapeBar._LiveArg).
+ ***********************************************************************/
+#Requires AutoHotkey v2.1-
+#include clsDrawnBar.ahk2
+Class SliderPop extends DrawnBar {
+   Static gui      := 0
+   Static hWnd     := 0
+   Static Dragging := false   ; the track is being dragged (Esc hotkey); before Show too
+   Static _arg     := 0       ; ShapeBar._LiveArg: {Value, Mixed, Min, Max, Title, Presets, Change, Cancel, Nudge, Text}
+   Static _parent  := 0       ; window to give the focus back to
+   Static _cancel  := false   ; Esc pressed while dragging
+   /**
+    * True if the popup is showing
+    * @type {Integer}
+    */
+   Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
+   /**
+    * True if the popup is showing and the mouse is over it (wheel hotkeys)
+    * @type {Integer}
+    */
+   Static WheelHere => this.IsShown AND this.MouseOver
+   /**
+    * Make the popup and show it with its top left at X, Y (kept on the monitor)
+    * @param {Object} arg - from ShapeBar._LiveArg (Presets: Array of values, or 0), and
+    *   optionally Picture: Func(G, value, x1, x2, cy, maxW) that draws a preset
+    * @param {Integer} X - screen position
+    * @param {Integer} Y
+    * @param {Number} scale - DPI scale
+    * @param {Integer} [parent=0] - owner window, gets the focus back when it closes
+    */
+   Static Show(arg, X, Y, scale, parent := 0) {
+      this._DestroyBar()
+      this.Scale := scale
+      this._InitBar(false)   ; takes the focus: losing it closes the popup
+      this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
+      this._arg := arg, this._parent := parent
+      this._Layout()
+      If (parent AND WinExist(parent))
+         this.gui.Opt("+Owner" parent)
+      KeepOnMonitor(X, Y, this.BarW, this.BarH, &pX, &pY)
+      this._Render(pX, pY, true, true)
+      SetWindowTop(this.hWnd)
+      this._WatchRelease(true)
+   }
+   /**
+    * Cells: the presets in a row (Value), then the track (Track: true) with room for the
+    * value at its right
+    */
+   Static _Layout() {
+      pad := this._Px(6), gap := this._Px(2)
+      pw  := this._Px(38), ph := this._Px(32)
+      presets := this._arg.Presets ? this._arg.Presets : []
+      this.Items := []
+      For i, v in presets
+         this.Items.Push({ Value: v, X: pad + (i - 1) * (pw + gap), Y: pad, W: pw, H: ph, Tip: this._arg.Text.Call(v) })
+      W := Max(this._Px(200), 2 * pad + presets.Length * (pw + gap) - gap)
+      Y := presets.Length ? pad + ph + gap * 2 : pad
+      this.Items.Push({ Track: true, X: pad, Y: Y, W: W - 2 * pad, H: this._Px(26)
+         , Tip: this._arg.Title " (drag, or the mouse wheel; Esc: put it back)" })
+      this.BarW := W
+      this.BarH := Y + this._Px(26) + pad
+   }
+   /**
+    * The track inside the track cell, left of the value text
+    * @param {Object} item - the track cell
+    * @returns {Object} {X, W, Y (center), R (knob radius)}
+    */
+   Static _Track(item) {
+      r := this._Px(7), tw := this._Px(50)
+      Return { X: item.X + r, W: item.W - tw - 2 * r, Y: item.Y + item.H / 2, R: r }
+   }
+   /**
+    * Close: hide now, destroy the window once its messages are done
+    * @param {Integer} [activate=false] - give the focus back to the parent
+    */
+   Static Close(activate := false) {
+      If NOT this.gui
+         Return
+      SetTimer(this._hoverTimer, 0)
+      If (this._hover)
+         ToolTip
+      this._hover := 0
+      this._WatchRelease(false)
+      this.gui.Hide()
+      If (activate AND this._parent AND WinExist(this._parent))
+         WinActivate(this._parent)
+      SetTimer(ObjBindMethod(this, "_DestroyHidden"), -50)
+   }
+   ; Destroy the window if it wasn't shown again meanwhile
+   Static _DestroyHidden() {
+      If (this.gui AND NOT this.IsShown)
+         this._DestroyBar()
+   }
+   ; Losing the focus closes it (changes are kept)
+   Static _WM_ACTIVATE(GuiObj, wParam, *) {
+      If ((wParam & 0xFFFF) = 0 AND NOT this.Dragging)
+         this.Close()
+   }
+   ; Esc (hotkey): put the old value back and close
+   Static Escape() {
+      If (this._arg)
+         this._arg.Cancel.Call()
+      this.Close(true)
+   }
+   ; Esc while dragging (hotkey)
+   Static CancelDrag() {
+      this._cancel := true
+   }
+   /**
+    * Wheel over the popup: one step
+    * @param {Integer} dir - +1 up, -1 down
+    */
+   Static Wheel(dir) {
+      If (this._arg)
+         this._Set(this._arg.Nudge.Call(this._arg.Value, dir))
+   }
+   /**
+    * Set the value (the callback applies it and gives the value it took) and redraw
+    * @param {Number} value
+    */
+   Static _Set(value) {
+      live := this._arg
+      live.Value := live.Change.Call(value) ?? value
+      live.Mixed := false
+      this.Redraw()
+   }
+   ; Pressed on the popup (Snips.WM_LBUTTONDOWN): the track drags; a preset is set on
+   ; release (ButtonUp)
+   Static Click() {
+      If ((idx := this._MouseItem(&x, &y)) AND this.Items[idx].HasOwnProp("Track"))
+         this._Drag(this.Items[idx], x)
+   }
+   /**
+    * Left button released anywhere while shown (DrawnBar._WatchRelease): over a preset,
+    * set it and close. Over the track (a press that started on the bar) nothing: the
+    * popup stays open to adjust it. Not at the end of a drag, which closes it itself.
+    */
+   Static ButtonUp() {
+      If (NOT this.IsShown OR this.Dragging OR NOT (idx := this._MouseItem(&x, &y)))
+         Return
+      item := this.Items[idx]
+      If (item.HasOwnProp("Track"))
+         Return
+      this._Set(item.Value)
+      this.Close(true)
+   }
+   /**
+   * Drag the track: the value follows the mouse until the button is released, which closes
+   * the popup. Esc (CancelDrag) puts the old value back.
+   * @param {Object} item - the track cell
+   * @param {Number} x - where it was pressed, in window coordinates
+   */
+   Static _Drag(item, x) {
+      live := this._arg, T := this._Track(item)
+      this.Dragging := true
+      this._cancel  := false
+      lastX := ""
+      Try {
+         Loop {
+            this._MouseItem(&mX, &mY)
+            If (A_Index = 1)
+               mX := x
+            If (mX != lastX) {
+               lastX := mX
+               this._Set(live.Min + Constrain(0, 1, (mX - T.X) / T.W) * (live.Max - live.Min))
+            }
+            If NOT GetKeyState("LButton", "P")
+               Break
+            Sleep(10)
+            If (this._cancel) {
+               live.Cancel.Call()
+               Break
+            }
+         }
+      } Finally {
+         this.Dragging := false
+      }
+      this.Close(true)
+   }
+   /**
+    * Draw the popup: presets (each a line of its width and the number, the current one
+    * outlined), then the track, knob and value
+    * @returns {DIBSurface}
+    */
+   Static Draw() {
+      C    := this.Colors
+      live    := this._arg
+      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
+      G    := Surf.G
+      Surf.GraphicsClear(0)
+      GDIp.SetSmoothingMode(G, 4)
+      GDIpText.SetTextRenderingHint(G, 3)
+      this._DrawBack(G, this._Px(6))
+      pen := GDIp.CreatePen(C.Edge, 1)
+      GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW - 1, this.BarH - 1, this._Px(6))
+      GDIp.DeletePen(pen)
+      bHover := GDIp.BrushCreateSolid(C.Hover), bValue := GDIp.BrushCreateSolid(C.Value)
+      bTrack := GDIp.BrushCreateSolid(C.Track), bAccent := GDIp.BrushCreateSolid(C.Accent)
+      bTitle := GDIp.BrushCreateSolid(C.Title)
+      pOn    := GDIp.CreatePen(C.Accent, Max(1, this.Scale))
+      family := GDIpText.FontFamilyCreate("Segoe UI")
+      fSmall := GDIpText.FontCreate(family, this._Px(10), 0, 2)
+      fValue := GDIpText.FontCreate(family, this._Px(11), 1, 2)
+      fmtC   := GDIpText.StringFormatCreate(0x1000)
+      GDIpText.SetStringFormatAlign(fmtC, 1)
+      fmtR   := GDIpText.StringFormatCreate(0x1000)
+      GDIpText.SetStringFormatAlign(fmtR, 2)
+      GDIpText.GdipSetStringFormatLineAlign(fmtR, 1)
+      rad := this._Px(4)
+      For idx, item in this.Items {
+         If (item.HasOwnProp("Track")) {
+            T  := this._Track(item)
+            th := Max(2, this._Px(3))
+            kx := T.X + T.W * Constrain(0, 1, (live.Value - live.Min) / (live.Max - live.Min))
+            GDIp.FillRoundedRectangle(G, bTrack, T.X - T.R, T.Y - th / 2, T.W + 2 * T.R, th, th / 2)
+            If NOT live.Mixed {
+               GDIp.FillRoundedRectangle(G, bAccent, T.X - T.R, T.Y - th / 2, Max(th, kx - T.X + T.R), th, th / 2)
+               GDIp.FillEllipse(G, bAccent, kx - T.R, T.Y - T.R, 2 * T.R, 2 * T.R)
+            }
+            x0 := T.X + T.W + T.R + this._Px(4)
+            GDIp.CreateRectF(&rc, x0, item.Y, item.X + item.W - x0, item.H)
+            GDIpText.DrawString(G, live.Mixed ? "Mixed" : live.Text.Call(live.Value), fValue, fmtR, bValue, &rc)
+            Continue
+         }
+         on := (NOT live.Mixed AND item.Value = live.Value)
+         If (on OR idx = this._hover)
+            GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, rad)
+         If (on)
+            GDIp.DrawRoundedRectangle(G, pOn, item.X, item.Y, item.W - 1, item.H - 1, rad)
+         ; the width as a line (thick ones capped to the cell), or the caller's picture;
+         ; the number under it
+         cy := item.Y + item.H * 0.35, ins := this._Px(8)
+         If (live.HasOwnProp("Picture")) {
+            live.Picture.Call(G, item.Value, item.X + ins, item.X + item.W - ins, cy, item.H * 0.4)
+         } Else If ((lw := Min(item.Value * this.Scale, item.H * 0.4)) > 0) {
+            pen := GDIp.CreatePen(C.Value, lw)
+            GDIp.SetPenLineCaps(pen, 2, 2)
+            GDIp.DrawLine(G, pen, item.X + ins, cy, item.X + item.W - ins, cy)
+            GDIp.DeletePen(pen)
+         }
+         GDIp.CreateRectF(&rc, item.X, item.Y + item.H * 0.55, item.W, item.H * 0.45)
+         GDIpText.DrawString(G, Format("{:g}", item.Value), fSmall, fmtC, bTitle, &rc)
+      }
+      GDIpText.DeleteStringFormat(fmtC), GDIpText.DeleteStringFormat(fmtR)
+      GDIpText.DeleteFont(fSmall), GDIpText.DeleteFont(fValue), GDIpText.DeleteFontFamily(family)
+      GDIp.DeleteBrush(bHover), GDIp.DeleteBrush(bValue), GDIp.DeleteBrush(bTrack)
+      GDIp.DeleteBrush(bAccent), GDIp.DeleteBrush(bTitle), GDIp.DeletePen(pOn)
+      Return Surf
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

@@ -568,10 +568,10 @@ Some defaults are shared by several kinds of shape:
 | Color                      | The kind of shape, see [🌈 Colors](#-colors)                                             |
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background the highlight tints the background and light text stays light; lower opacity gives a fainter tint) |
-| Outline opacity and width  | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline) |
+| Outline color, opacity and width | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline). The color starts as `Outline Color` in Settings (Silver) |
 | Start, End                 | Arrow and arc arrow: each end is a filled or open arrowhead, flat, round, pointed, or a circle, square or diamond |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
-| Line                       | The line type: solid, dash, dot, dash dot or dash dot dot (the bar shows each as a line, ──── ─ ─ ─ ···· ─ · ─ · ─ ·· ─ ··). Arrow and arc arrow share one default; lines, connectors, brackets, rectangles and ellipses share another. A group of both shares the cell. Outlines follow the dashes |
+| Line                       | The line type: solid, dash, dot, dash dot or dash dot dot (the bar and its picture popup draw each one; the right-click list shows them as ──── ─ ─ ─ ···· ─ · ─ · ─ ·· ─ ··). Arrow and arc arrow share one default; lines, connectors, brackets, rectangles and ellipses share another; Pen and Wide Pen share a third (`Pen line type` in Settings). A pen stroke converted to a shape keeps its line type. A group of both shares the cell. Outlines follow the dashes |
 | Blur amount, Block Size    | Blur, Gaussian Blur and Smudge; Pixelate. One scale (1 to 60, in picture pixels) for all three, so the same value obscures about as much with each, on any monitor scale |
 | Roundness                  | Rectangles only                                                                      |
 | Tail Factor                | Tapered arrow only: 0 starts the tail at a point; more makes it flat, that wide as a % of the shaft width where it meets the head (0 to 100%) |
@@ -586,15 +586,42 @@ Some defaults are shared by several kinds of shape:
   drawing it is the color of that kind of shape, see [🌈 Colors](#-colors). Several dots mean the selected shapes have
   different colors. Right-click it and choose **Use This Color for All New Shapes** to make the color shown the default
   for every kind of shape except highlighters (not offered when it shows several colors).
+  The color's **opacity** (Opacity, or Text Opacity for text) has no slider of its own: it is set with the strip at the
+  bottom of the color popup, and the thin bar under the color dots shows it. Turn the mouse wheel over the Color cell
+  to change it in 5% steps. Other opacities (fill, outline, border) keep their sliders.
 - **BD Color** (Fill Text and Left/Right Arrow Text, next to Color): the color of the border. Click to choose it from
   the color popup. It follows the text color until one is chosen; right-click and choose **Same as Text Color** to go
-  back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings.
+  back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings. The
+  border's opacity is set in the same popup (the opacity strip), and the thin bar under the dot shows it.
+- **Outline** (arrows with an outline and boxes, next to Color): the outline's color and opacity, chosen in the color
+  popup and its opacity strip; the thin bar under the dot shows the opacity, and the wheel over the cell steps it.
+  Each shape keeps its own outline color (saved with the snip, undo, Copy/Paste Style). Right-click and choose
+  **Default Outline Color**: for selected shapes, the outline color of new shapes; while drawing, the original Silver.
 - **BD Fill** (check box next to BD Color): fill with the BD Color instead of the color of the snip under the text,
   and draw no border. Fill Opacity sets how solid the fill is either way. Click to turn it on or off; it works with
   undo, groups and the default for new shapes like the other settings.
+- **Thickness**, **Outline Width** (and Magnify's Border Width): the cell shows the width and its value; for Outline
+  Width, a line in the shape's color with the outline behind it in proportion. Click it for a drop-down with
+  preset widths and a slider: click a preset to use it, or drag the slider (the shapes change as you drag, and
+  releasing the button closes the drop-down). The mouse wheel over the drop-down or the cell steps the value; `Esc`
+  puts the old value back and closes it. One opening is one undo step. Right-click the cell for a list of values.
+- **Drop-downs work like menus**: press on a picture list, thickness or color cell, drag down into the drop-down and
+  release on a choice (a picture, a preset or a color) to use it; a click on the cell and then on the choice works too.
+  Releasing over a slider or the opacity strip picks nothing: the drop-down stays open so you can adjust it.
 - **Sliders**: drag the knob, click the track, or turn the mouse wheel over it. Press `Esc` while dragging to put the old
   value back. Right-click for a list of preset values.
-- **Lists** (font, style, alignment, ...): click to choose, or turn the mouse wheel over it. While a list or menu is
+- **Picture buttons** (connector Start and End, Magnify Shape, text Alignment, Fill Text Border): each choice is a
+  small picture; click one to use it. The one in use is outlined (none when selected shapes differ), and the tooltip
+  names the one under the mouse. Border has a rectangle, a rounded rectangle and an ellipse: click the outlined one
+  again for no border (None), when none of them is outlined. The mouse wheel and the right-click list work as for a list.
+- **Picture lists** (arrow Start and End, Line, text Font and Style): the cell shows a picture of the current choice.
+  Font shows each font's name written in that font, in two columns. Style
+  shows "Aa" in the current font and style, and its popup lists Normal, Bold, Italic, Bold Italic, Underline and
+  Strikeout, each written in that style of the font. Click it for a popup
+  of pictures under the cell and click one to use it; the one in use is outlined, and the tooltip names the one under
+  the mouse. `Esc` or a click anywhere else closes it without a change. The mouse wheel over the cell steps through
+  the choices, and right-click gives the list by name.
+- **Lists** (smoothing, border, ...): click to choose, or turn the mouse wheel over it. While a list or menu is
   open, clicking its cell again closes it, and clicking another list or menu cell opens that one instead.
 - **Type**: for selected text shapes, changes them to another text type (Text, Fill Text, Outline Text, Tag, Left/Right
   Arrow Text). The text, font and color are kept, the shapes stay centered where they were, and a single undo changes
@@ -705,6 +732,10 @@ can be changed); plain arrows still open and can be edited.
 There is one rectangle. Its **Roundness** (0 to 10) sets the corners: 0 is square, 2 is the look of the old rounded
 rectangle, 10 gives fully round ends. The separate rounded rectangle (D) is gone. Square rectangles in saved snips open
 as rectangles with Roundness 0, and rounded ones with Roundness 2.
+
+A connector goes across first or down first depending on which way the mouse first sweeps (50 pixels) as you draw it.
+Dragging one of its ends to redraw it works the same way: the first clear sweep from that end picks the direction again,
+and a short drag keeps the direction it had.
 
 A connector's **Start** and **End** on the shape bar set each of its ends to an **Arrow** (the same head as the arrow's)
 or a **Circle** (the default). Connectors in older saved snips open with circles at both ends.
@@ -882,6 +913,10 @@ button). What the color applies to depends on what the bar is showing: the kind 
 shape, or the selected group (see [🌈 Colors](#-colors)).
 
 - Left-click a color to use it.
+- **Opacity strip** (when opened from the shape bar's Color cell, for shapes that have an opacity): the color fades from
+  clear to solid over a checkerboard, with the value at the right. Drag the knob or click the strip: the shapes change as
+  you drag, and releasing the button closes the popup, as picking a color does. The mouse wheel over the popup steps it
+  by 5%. `Esc` puts the old opacity back and closes the popup. One opening is one undo step.
 - The last two cells are the **eyedropper** (pick a color from anywhere on the screen) and the **color wheel** (any
   color, see below).
 - Right-click a color to change it with the color wheel, or Ctrl+right-click to pick the new color from the screen.

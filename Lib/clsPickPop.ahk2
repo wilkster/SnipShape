@@ -1,0 +1,153 @@
+/************************************************************************
+ * @description PickPop: a popup grid of pictures to pick a style value from (arrow ends,
+ * line types), opened under a shape bar cell. Drawn with GDI+ on one layered window
+ * (DrawnBar), the pictures by StylePics; the grid layout is StylePics.Gallery.
+ * @file clsPickPop.ahk2
+ * @date 2026/12/16
+ *
+ *   - release the button over a picture: pick it (the popup closes, then onPick is
+ *     called). A click on it, or a press on the bar cell dragged onto it, as in a menu.
+ *   - Esc, or a click anywhere else (it loses the focus): close, nothing picked
+ * Like the color popup it takes the focus when shown, so the shape bar keeps the snip in
+ * its draw mode meanwhile (DrawnBar.MenuSnip, ShapeBar._WatchColors). The window is made
+ * on each Show and destroyed after it closes: nothing is kept between openings.
+ ***********************************************************************/
+#Requires AutoHotkey v2.1-
+#include clsDrawnBar.ahk2
+#include clsStylePics.ahk2
+Class PickPop extends DrawnBar {
+   Static gui      := 0
+   Static hWnd     := 0
+   Static Dragging := false
+   Static _d       := 0      ; definition whose values are shown
+   Static _value   := ""     ; current value, outlined ("" when the selected shapes differ)
+   Static _onPick  := 0      ; Func(value), called with the value picked
+   Static _parent  := 0      ; window to give the focus back to
+   Static _pw      := 0      ; line width of the pictures
+   Static _extra   := 0      ; StylePics.Draw's extra argument (e.g. {Font})
+   /**
+    * True if the popup is showing
+    * @type {Integer}
+    */
+   Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
+   /**
+    * Make the popup and show it with its top left at X, Y (kept on the monitor)
+    * @param {Object} d - style definition with a gallery (StylePics.HasGallery)
+    * @param {Any} value - current value
+    * @param {Integer} mixed - true if the selected shapes differ (nothing outlined)
+    * @param {Integer} X - screen position
+    * @param {Integer} Y
+    * @param {Number} scale - DPI scale
+    * @param {Func} onPick - called with the value picked
+    * @param {Integer} [parent=0] - owner window, gets the focus back after a pick or Esc
+    * @param {Object|Integer} [extra=0] - passed to StylePics.Draw (e.g. {Font} for font styles)
+    */
+   Static Show(d, value, mixed, X, Y, scale, onPick, parent := 0, extra := 0) {
+      this._DestroyBar()
+      this.Scale := scale
+      this._InitBar(false)   ; takes the focus: losing it closes the popup
+      this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
+      this.gui.OnEvent("Escape", (*) => this.Close(true))
+      this._d := d, this._value := mixed ? "" : value, this._onPick := onPick, this._parent := parent, this._extra := extra
+      this._Layout(StylePics.Gallery[d.Param])
+      If (parent AND WinExist(parent))
+         this.gui.Opt("+Owner" parent)
+      KeepOnMonitor(X, Y, this.BarW, this.BarH, &pX, &pY)
+      ; CalculatePopupWindowPosition flips above the point when there is no room below
+      this._Render(pX, pY, true, true)
+      SetWindowTop(this.hWnd)
+      this._WatchRelease(true)
+   }
+   /**
+    * Grid of cells, one per value
+    * @param {Object} g - gallery layout {Cols, W, H, Pen} (StylePics.Gallery)
+    */
+   Static _Layout(g) {
+      pad := this._Px(4), gap := this._Px(2)
+      cw  := this._Px(g.W), ch := this._Px(g.H)
+      n   := this._d.Values.Length
+      cols := Min(g.Cols, n), rows := Ceil(n / cols)
+      this._pw := g.Pen * this.Scale
+      this.Items := []
+      For i, v in this._d.Values {
+         col := Mod(i - 1, cols), row := (i - 1) // cols
+         this.Items.Push({ Value: v, X: pad + col * (cw + gap), Y: pad + row * (ch + gap), W: cw, H: ch, Tip: v })
+      }
+      this.BarW := 2 * pad + cols * cw + (cols - 1) * gap
+      this.BarH := 2 * pad + rows * ch + (rows - 1) * gap
+   }
+   /**
+    * Close: hide now, destroy the window once its messages are done
+    * @param {Integer} [activate=false] - give the focus back to the parent (pick, Esc)
+    */
+   Static Close(activate := false) {
+      If NOT this.gui
+         Return
+      SetTimer(this._hoverTimer, 0)
+      If (this._hover)
+         ToolTip
+      this._hover := 0
+      this._WatchRelease(false)
+      this.gui.Hide()
+      If (activate AND this._parent AND WinExist(this._parent))
+         WinActivate(this._parent)
+      SetTimer(ObjBindMethod(this, "_DestroyHidden"), -50)
+   }
+   ; Destroy the window if it wasn't shown again meanwhile
+   Static _DestroyHidden() {
+      If (this.gui AND NOT this.IsShown)
+         this._DestroyBar()
+   }
+   ; Losing the focus closes it
+   Static _WM_ACTIVATE(GuiObj, wParam, *) {
+      If ((wParam & 0xFFFF) = 0)
+         this.Close()
+   }
+   ; Pressed on the popup (Snips.WM_LBUTTONDOWN): the pick is on release (ButtonUp)
+   Static Click() {
+   }
+   /**
+    * Left button released anywhere while shown (DrawnBar._WatchRelease): over a picture,
+    * pick it
+    */
+   Static ButtonUp() {
+      If NOT (this.IsShown AND (idx := this._MouseItem(&x, &y)))
+         Return
+      value := this.Items[idx].Value, fn := this._onPick
+      this.Close(true)
+      If (fn)
+         fn(value)
+   }
+   /**
+    * Draw the popup: background, then each picture (current one outlined, the one under
+    * the mouse highlighted)
+    * @returns {DIBSurface}
+    */
+   Static Draw() {
+      C    := this.Colors
+      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
+      G    := Surf.G
+      Surf.GraphicsClear(0)
+      GDIp.SetSmoothingMode(G, 4)
+      GDIpText.SetTextRenderingHint(G, 3)   ; grid fit (font style pictures)
+      this._DrawBack(G, this._Px(6))
+      pen := GDIp.CreatePen(C.Edge, 1)
+      GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW - 1, this.BarH - 1, this._Px(6))
+      GDIp.DeletePen(pen)
+      bHover := GDIp.BrushCreateSolid(C.Hover)
+      pOn    := GDIp.CreatePen(C.Accent, Max(1, this.Scale))
+      rad    := this._Px(4)
+      For idx, item in this.Items {
+         on := (this._value != "" AND item.Value = this._value)
+         If (on OR idx = this._hover)
+            GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, rad)
+         If (on)
+            GDIp.DrawRoundedRectangle(G, pOn, item.X, item.Y, item.W - 1, item.H - 1, rad)
+         StylePics.Draw(G, this._d, item.Value, item, C.Value, this.Scale, this._pw, this._extra)
+      }
+      GDIp.DeleteBrush(bHover)
+      GDIp.DeletePen(pOn)
+      Return Surf
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

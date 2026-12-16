@@ -42,6 +42,13 @@ Class ShapeStyles {
     *   Unit   - "px", "pt", "alpha" (0-255), "x" (factor), "%", "color" (RGB, color cell),
     *            "check" (0/1, check box cell) or ""
     *   Labels - Map value -> text the shape bar shows for it, 0 = the value itself
+    *   Show   - how the shape bar shows a list: "" = name and drop-down menu,
+    *            "Segments" = a picture per value side by side, click one (StylePics),
+    *            "Gallery" = the current value's picture, click: a popup grid (PickPop),
+    *            "Slider" = a narrow cell, click: presets and a slider in a popup (SliderPop)
+    *   Presets - values the slider popup offers as buttons, 0 = none
+    *   NoneValue - Segments: the value shown as no segment selected (a click on the
+    *            selected one sets it), "" = every value is a segment
     */
    Static Build() {
       S := Shapes
@@ -83,8 +90,10 @@ Class ShapeStyles {
       lineTypes := commonShape.LineTypeNames
       this._Style("ArrowLineType",      "Line", "LineType", "LineType", [S.SHAPE_ARROW, S.SHAPE_OARROW, S.SHAPE_ARCARROW], lineTypes, 0, "")
       this._Style("ShapeLineType",      "Line", "LineType", "LineType", lineBody, lineTypes, 0, "")
+      this._Style("PenLineType",        "Line", "LineType", "LineType", pens, lineTypes, 0, "")   ; Pen and Wide Pen
       this.Defs["ArrowLineType"].Labels := commonShape.LineTypeGlyphs
       this.Defs["ShapeLineType"].Labels := commonShape.LineTypeGlyphs
+      this.Defs["PenLineType"].Labels := commonShape.LineTypeGlyphs
       ; Thickness
       this._Style("rawLineThickness",   "Thickness", "Thickness", "shapeThickness", lineBody, thin, [0.5, 20, 0.5], "px", true)
       this._Style("arrowLineThickness", "Thickness", "Thickness", "shapeThickness", arrows, [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20], [1, 30, 0.5], "px", true)
@@ -115,6 +124,8 @@ Class ShapeStyles {
       this._Style("highlightOpacity",   "Opacity", "Opacity", "shapeOpacity", [S.SHAPE_HILITER, S.SHAPE_HILITE], [8, 16, 32, 48, 64, 80, 96, 128, 160, 192, 224, 255], [8, 255, 1], "alpha")
       this._Style("fillOpacity",        "Fill Opacity", "FillOpacity", "fillOpacity", body, [0, 1, 4, 8, 16, 32, 48, 64, 96, 128], [0, 255, 1], "alpha")
       ; Outline
+      ; Outline color: a color cell on the bar that also carries the outline opacity
+      this._Style("outlineColor",       "Outline Color", "OutlineColor", "outlineColor", outBody, [], 0, "color")
       this._Style("outlineOpacity",     "Outline Opacity", "OutlineOpacity", "outlineOpacity", outBody, [0, 16, 32, 64, 96, 128, 144, 160, 176, 192, 224, 255], [0, 255, 1], "alpha")
       this._Style("outlineThickFactor", "Outline Thickness Factor", "OutlineFactor", "outlineThickFactor", outBody, [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6], [0, 6, 0.25], "x")   ; 0 = no outline
       ; Fonts
@@ -157,6 +168,24 @@ Class ShapeStyles {
       this._New("PenSmoothFactor",       "Smoothing", "Smoothing", pens, smooth)
       this._New("HighlightSmoothFactor", "Smoothing", "Smoothing", hlPens, smooth)
       this._New("TagScheme",             "Tag Number Scheme", "TagScheme", tag, TextShape.TagSchemes, TextShape)
+      ; Few choices that read better as pictures: segments on the shape bar (StylePics)
+      For key in ["MagnifyForm", "ConnectStart", "ConnectEnd", "FillAlignment", "OLAlignment", "FillOutline"]
+         this.Defs[key].Show := "Segments"
+      this.Defs["FillOutline"].NoneValue := "None"   ; no border: no shape selected
+      ; More choices, as pictures in a popup grid (PickPop); the Labels stay for the
+      ; right-click list
+      For key in ["ArrowStart", "ArrowEnd", "ArrowLineType", "ShapeLineType", "PenLineType", "FillFontStyle", "OLFontStyle", "TagFontStyle"
+            , "FillFontName", "OLFontName", "TagFontName"]
+         this.Defs[key].Show := "Gallery"
+      ; Thickness: a narrow cell showing the width; presets and the slider in a popup
+      ; Outline width too (a factor of the line width)
+      For key, presets in Map("rawLineThickness", [1, 2, 3, 5, 8], "arrowLineThickness", [2, 4, 6, 10, 15]
+            , "penLineThickness", [1, 2, 3, 5, 8], "widePenThickness", [4, 8, 12, 18, 30]
+            , "highLightThickness", [10, 16, 24, 36, 48], "magnifyThickness", [0, 1, 2, 4, 8]
+            , "outlineThickFactor", [0, 0.5, 1, 2, 3]) {
+         this.Defs[key].Show := "Slider"
+         this.Defs[key].Presets := presets
+      }
    }
    ; A property set on existing shapes with SetStyle
    Static _Style(key, title, param, prop, forShapes, values, range := 0, unit := "", scale := false, owner := Shapes) {
@@ -177,7 +206,7 @@ Class ShapeStyles {
       this.Order.Push(key)
       this.Defs[key] := {
          Key: key, Owner: owner, Title: title, Param: param, Prop: prop, For: used,
-         Apply: apply, Scale: scale, Values: values, Unit: unit, Labels: 0,
+         Apply: apply, Scale: scale, Values: values, Unit: unit, Labels: 0, Show: "", Presets: 0, NoneValue: "",
          Range: range ? { Min: range[1], Max: range[2], Step: range[3] } : 0
       }
    }
