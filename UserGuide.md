@@ -589,7 +589,8 @@ Some defaults are shared by several kinds of shape:
   for every kind of shape except highlighters (not offered when it shows several colors).
   The color's **opacity** (Opacity, or Text Opacity for text) has no slider of its own: it is set with the strip at the
   bottom of the color popup, and the thin bar under the color dots shows it. Turn the mouse wheel over the Color cell
-  to change it in 5% steps. Other opacities (fill, outline, border) keep their sliders.
+  to change it in 5% steps. The outline and border opacities are set the same way from their color cells; the
+  other opacities (fill, tag center, outline text edge) are drop-downs (below).
 - **BD Color** (Fill Text and Left/Right Arrow Text, next to Color): the color of the border. Click to choose it from
   the color popup. It follows the text color until one is chosen; right-click and choose **Same as Text Color** to go
   back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings. The
@@ -601,11 +602,31 @@ Some defaults are shared by several kinds of shape:
 - **BD Fill** (check box next to BD Color): fill with the BD Color instead of the color of the snip under the text,
   and draw no border. Fill Opacity sets how solid the fill is either way. Click to turn it on or off; it works with
   undo, groups and the default for new shapes like the other settings.
-- **Thickness**, **Outline Width** (and Magnify's Border Width): the cell shows the width and its value; for Outline
-  Width, a line in the shape's color with the outline behind it in proportion. Click it for a drop-down with
-  preset widths and a slider: click a preset to use it, or drag the slider (the shapes change as you drag, and
+- **Thickness**, **Outline Width**, **Font Size** (and Magnify's Border Width): the cell shows the width and its
+  value; for Outline Width, a line in the shape's color with the outline behind it in proportion; for Font Size,
+  Aa and the size. Click it for a drop-down with presets and a slider (Font Size's presets show Aa in the text's
+  font at sizes in proportion): click a preset to use it, or drag the slider (the shapes change as you drag, and
   releasing the button closes the drop-down). The mouse wheel over the drop-down or the cell steps the value; `Esc`
   puts the old value back and closes it. One opening is one undo step. Right-click the cell for a list of values.
+- **Fill Opacity** (boxes, Fill Text and Arrow Text), **Center Opacity** (Tag) and **Edge Opacity** (Outline Text)
+  are drop-downs too: the cell shows a swatch of the color at that opacity over a checkerboard and the %, the presets
+  are swatches, and the color fades from clear to solid above the slider, so the knob sits under the opacity it sets.
+  The color is the one the opacity applies to: the shape color for boxes and tags, the complement of the text color
+  for the outline text edge, and for fill text the BD Color with BD Fill on, else the color under the text (gray when
+  several shapes are selected). The wheel over the cell steps it 5%.
+- **Border Width** and **Padding Factor** (Fill Text and Left/Right Arrow Text) are drop-downs as well: the cell and
+  the presets show an A in a frame drawn in the BD Color. For Border Width the frame gets thicker, for Padding the gap
+  between the A and the frame grows (in proportion to each one's range, not to scale). A Border Width of 0% shows a
+  faint frame. For Fill Text with no border (Border None) both are faded and do nothing when clicked, since they don't
+  apply; choosing a border turns them back on. With several shapes selected they are off only when none of them has
+  a border.
+- **Edge Width** and **Edge Blur** (Outline Text) are drop-downs too: the cell and the presets show an A in the text
+  color with its edge in the edge color. Edge Width shows the edge at that width (to scale with the letter); Edge Blur
+  shows the edge softening into a glow as the amount grows.
+- **Roundness** (Rounded Rectangle) is a drop-down: the cell and the presets show a rectangle in the shape color with
+  its corners at that roundness, from square (0) to a pill with fully round ends (10).
+- **Tail Factor** (Tapered Arrow) is a drop-down: the cell and the presets show a tapered arrow in the shape color
+  whose tail is that % of the shaft's width at the head, from a point (0%) to a straight shaft (100%).
 - **Drop-downs work like menus**: press on a picture list, thickness or color cell, drag down into the drop-down and
   release on a choice (a picture, a preset or a color) to use it; a click on the cell and then on the choice works too.
   Releasing over a slider or the opacity strip picks nothing: the drop-down stays open so you can adjust it.

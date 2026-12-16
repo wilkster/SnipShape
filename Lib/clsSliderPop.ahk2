@@ -1,6 +1,7 @@
 /************************************************************************
- * @description SliderPop: a drop-down slider under a shape bar cell (thickness), with a
- * row of preset buttons above the track. Drawn with GDI+ on one layered window (DrawnBar).
+ * @description SliderPop: a drop-down slider under a shape bar cell (thickness, font size,
+ * opacity), with a row of preset buttons above the track, and for an opacity the color
+ * fading in above the track. Drawn with GDI+ on one layered window (DrawnBar).
  * @file clsSliderPop.ahk2
  * @date 2026/12/16
  *
@@ -38,7 +39,9 @@ Class SliderPop extends DrawnBar {
    /**
     * Make the popup and show it with its top left at X, Y (kept on the monitor)
     * @param {Object} arg - from ShapeBar._LiveArg (Presets: Array of values, or 0), and
-    *   optionally Picture: Func(G, value, x1, x2, cy, maxW) that draws a preset
+    *   optionally Picture: Func(G, value, x1, x2, cy, maxW) that draws a preset,
+    *   Label: Func(value) the text under a preset (else the number), and Strip: an RGB
+    *   color drawn above the track fading from opacity Min to Max (opacity sliders)
     * @param {Integer} X - screen position
     * @param {Integer} Y
     * @param {Number} scale - DPI scale
@@ -60,7 +63,7 @@ Class SliderPop extends DrawnBar {
    }
    /**
     * Cells: the presets in a row (Value), then the track (Track: true) with room for the
-    * value at its right
+    * value at its right, and the opacity strip above it when there is one (Strip)
     */
    Static _Layout() {
       pad := this._Px(6), gap := this._Px(2)
@@ -71,19 +74,21 @@ Class SliderPop extends DrawnBar {
          this.Items.Push({ Value: v, X: pad + (i - 1) * (pw + gap), Y: pad, W: pw, H: ph, Tip: this._arg.Text.Call(v) })
       W := Max(this._Px(200), 2 * pad + presets.Length * (pw + gap) - gap)
       Y := presets.Length ? pad + ph + gap * 2 : pad
-      this.Items.Push({ Track: true, X: pad, Y: Y, W: W - 2 * pad, H: this._Px(26)
+      th := this._Px(26) + (this._arg.HasOwnProp("Strip") ? this._Px(16) : 0)
+      this.Items.Push({ Track: true, X: pad, Y: Y, W: W - 2 * pad, H: th
          , Tip: this._arg.Title " (drag, or the mouse wheel; Esc: put it back)" })
       this.BarW := W
-      this.BarH := Y + this._Px(26) + pad
+      this.BarH := Y + th + pad
    }
    /**
-    * The track inside the track cell, left of the value text
+    * The track inside the track cell, left of the value text, in the cell's bottom 26 px
+    * (the opacity strip, if any, is above it)
     * @param {Object} item - the track cell
     * @returns {Object} {X, W, Y (center), R (knob radius)}
     */
    Static _Track(item) {
       r := this._Px(7), tw := this._Px(50)
-      Return { X: item.X + r, W: item.W - tw - 2 * r, Y: item.Y + item.H / 2, R: r }
+      Return { X: item.X + r, W: item.W - tw - 2 * r, Y: item.Y + item.H - this._Px(13), R: r }
    }
    /**
     * Close: hide now, destroy the window once its messages are done
@@ -228,13 +233,16 @@ Class SliderPop extends DrawnBar {
             T  := this._Track(item)
             th := Max(2, this._Px(3))
             kx := T.X + T.W * Constrain(0, 1, (live.Value - live.Min) / (live.Max - live.Min))
+            ; opacity strip above the track, lined up with it: the knob is under its value
+            If (live.HasOwnProp("Strip"))
+               this._DrawAlphaRamp(G, T.X, item.Y + this._Px(3), T.W, this._Px(12), live.Strip, Round(live.Min), Round(live.Max))
             GDIp.FillRoundedRectangle(G, bTrack, T.X - T.R, T.Y - th / 2, T.W + 2 * T.R, th, th / 2)
             If NOT live.Mixed {
                GDIp.FillRoundedRectangle(G, bAccent, T.X - T.R, T.Y - th / 2, Max(th, kx - T.X + T.R), th, th / 2)
                GDIp.FillEllipse(G, bAccent, kx - T.R, T.Y - T.R, 2 * T.R, 2 * T.R)
             }
             x0 := T.X + T.W + T.R + this._Px(4)
-            GDIp.CreateRectF(&rc, x0, item.Y, item.X + item.W - x0, item.H)
+            GDIp.CreateRectF(&rc, x0, T.Y - this._Px(13), item.X + item.W - x0, this._Px(26))
             GDIpText.DrawString(G, live.Mixed ? "Mixed" : live.Text.Call(live.Value), fValue, fmtR, bValue, &rc)
             Continue
          }
@@ -255,7 +263,7 @@ Class SliderPop extends DrawnBar {
             GDIp.DeletePen(pen)
          }
          GDIp.CreateRectF(&rc, item.X, item.Y + item.H * 0.55, item.W, item.H * 0.45)
-         GDIpText.DrawString(G, Format("{:g}", item.Value), fSmall, fmtC, bTitle, &rc)
+         GDIpText.DrawString(G, live.HasOwnProp("Label") ? live.Label.Call(item.Value) : Format("{:g}", item.Value), fSmall, fmtC, bTitle, &rc)
       }
       GDIpText.DeleteStringFormat(fmtC), GDIpText.DeleteStringFormat(fmtR)
       GDIpText.DeleteFont(fSmall), GDIpText.DeleteFont(fValue), GDIpText.DeleteFontFamily(family)

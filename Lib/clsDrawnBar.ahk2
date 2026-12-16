@@ -276,6 +276,41 @@ Class DrawnBar {
       GDIp.DeletePen(pen)
    }
    /**
+    * A color at an opacity, or fading from one opacity to another left to right, over a
+    * checkerboard so clear reads as clear (opacity strips and swatches), with an edge
+    * @param {Ptr} G - Graphics
+    * @param {Number} X - rectangle
+    * @param {Number} Y
+    * @param {Number} W
+    * @param {Number} H
+    * @param {Integer} rgb - the color (RGB)
+    * @param {Integer} [a1=0] - opacity at the left (0-255)
+    * @param {Integer} [a2=a1] - opacity at the right; the same as a1 = one solid fill
+    */
+   Static _DrawAlphaRamp(G, X, Y, W, H, rgb, a1 := 0, a2?) {
+      a2  := a2 ?? a1
+      rgb &= 0xFFFFFF
+      sq  := H / 2
+      bLight := GDIp.BrushCreateSolid(0xFFFFFFFF), bDark := GDIp.BrushCreateSolid(0xFFC8C8C8)
+      GDIp.FillRectangle(G, bLight, X, Y, W, H)
+      Loop Ceil(W / sq) {
+         c := A_Index - 1, cw := Min(sq, W - c * sq)
+         GDIp.FillRectangle(G, bDark, X + c * sq, Y + (Mod(c, 2) ? sq : 0), cw, sq)
+      }
+      GDIp.DeleteBrush(bLight), GDIp.DeleteBrush(bDark)
+      If (a1 = a2) {
+         brush := GDIp.BrushCreateSolid((a1 << 24) | rgb)
+         GDIp.FillRectangle(G, brush, X, Y, W, H)
+         GDIp.DeleteBrush(brush)
+      } Else If (brush := GDIp.CreateLineBrushFromRect(X - 1, Y, W + 2, H, (a1 << 24) | rgb, (a2 << 24) | rgb)) {
+         GDIp.FillRectangle(G, brush, X, Y, W, H)
+         GDIp.DeleteBrush(brush)
+      }
+      pen := GDIp.CreatePen(this.Colors.Edge, 1)
+      GDIp.DrawRectangle(G, pen, X, Y, W, H)
+      GDIp.DeletePen(pen)
+   }
+   /**
     * Icon from a file in the asset folders (Settings.Asset) at a size, loaded once (ReleaseIcons frees them)
     * @returns {Ptr} HICON, 0 if it can't be loaded
     */

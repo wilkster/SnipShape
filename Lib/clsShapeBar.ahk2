@@ -74,7 +74,7 @@ Class ShapeBar extends DrawnBar {
    ; Cell widths (at 96 DPI) of lists, by Param
    Static ListWidths := Map("FontName", 124, "FillOutline", 116, "Type", 128)
    ; Cell widths (at 96 DPI) of drop-down slider cells (Pop) whose title is longer, by key
-   Static PopWidths := Map("outlineThickFactor", 94)
+   Static PopWidths := Map("outlineThickFactor", 94, "fillOpacity", 86, "FTOpacity", 86, "TCOpacity", 98, "OLOpacity", 92, "FTOLFactor", 90, "FTPadding", 98, "OLFillThickness", 86, "OLBlur", 84, "TailFactor", 86)
    ; Opacity of the main color, by Param: set in the color popup (no slider cell), first one
    ; found in the definitions
    Static OpacityParams := Map("Opacity", 1, "TextOpacity", 1)
@@ -167,6 +167,21 @@ Class ShapeBar extends DrawnBar {
             , Labels: d.Labels, Show: d.Show, Presets: d.Presets, NoneValue: d.NoneValue, Apply: d.Apply, Range: rng, Keys: c.Keys })
       }
       Return defs
+   }
+   /**
+    * A cell whose property does nothing now: shown faded, ignores clicks, the wheel and
+    * right-click. Fill text with no border (the Border cell shows None, not mixed) has no
+    * Border Width or Padding. Worked out on each draw, so the bar keeps its size
+    * @param {Object} item - the cell
+    * @returns {Integer} true if disabled
+    */
+   Static _CellOff(item) {
+      If NOT (item AND item.Def AND (item.Def.Param = "FTOLFactor" OR item.Def.Param = "FTPadding"))
+         Return false
+      For cell in this.Items
+         If (cell.Def AND cell.Def.Param = "FillOutline")
+            Return (this._Get(cell.Def, &mixed) = "None" AND NOT mixed)
+      Return false
    }
    /**
     * Shape class whose types all the shapes can switch between (the Type list): TextShape
@@ -592,6 +607,8 @@ Class ShapeBar extends DrawnBar {
          SetTimer(this._ClickLater.Bind(this, item, x, y, tick), -20)
    }
    Static _ClickItem(item, x, y) {
+      If this._CellOff(item)
+         Return
       Switch item ? item.Kind : "Icon" {
          Case "Icon":   this._IconPress(item)
          Case "Slider": this._DragSlider(item, x, y)
@@ -642,7 +659,7 @@ Class ShapeBar extends DrawnBar {
    }
    ; Right click: list of values, also for sliders
    Static RightClick() {
-      If NOT (idx := this._MouseItem(&x, &y))
+      If (NOT (idx := this._MouseItem(&x, &y)) OR this._CellOff(this.Items[idx]))
          Return
       If (this.Items[idx].Kind = "AltColor")
          this.ShowAltColorMenu(this.Items[idx])
@@ -656,7 +673,7 @@ Class ShapeBar extends DrawnBar {
     * @param {Integer} dir - +1 up, -1 down
     */
    Static Wheel(dir) {
-      If NOT (idx := this._MouseItem(&x, &y))
+      If (NOT (idx := this._MouseItem(&x, &y)) OR this._CellOff(this.Items[idx]))
          Return
       ; Not the text type: a stray notch would change the shape. Not a color (no steps)
       ; or a check box. The Color cell: its opacity.
@@ -1011,6 +1028,12 @@ Class ShapeBar extends DrawnBar {
       arg := this._LiveArg(d)
       ; the presets drawn as the cell draws the value
       arg.Picture := (G, v, x1, x2, cy, maxW) => this._PopPicture(G, d, v, x1, x2, cy, maxW)
+      ; opacities and percentages: presets labeled in %; opacities also get the color
+      ; fading in above the track
+      If (d.Unit = "alpha" OR d.Unit = "%")
+         arg.Label := (v) => this.ValueText(d, v)
+      If (d.Unit = "alpha")
+         arg.Strip := this._OpacityRGB(d)
       WinGetPos(&bX, &bY,,, this.hWnd)
       DrawnBar.MenuSnip := this.snipHwnd
       this._menuObj := this.SnipObj
@@ -1018,19 +1041,65 @@ Class ShapeBar extends DrawnBar {
       SetTimer(this._colorTimer, 100)
    }
    /**
-    * Picture of a width value (Pop cells and the slider popup's presets): a line that
-    * thick, capped to maxW; for the outline width a line in the shape color with the
-    * outline behind it, wider by the factor (the core keeps one size so the border shows
-    * the proportion)
+    * Picture of a value (Pop cells and the slider popup's presets): a line that thick,
+    * capped to maxW; for the outline width a line in the shape color with the outline
+    * behind it, wider by the factor (the core keeps one size so the border shows the
+    * proportion); for a font size Aa in the shape's font (_PopFontPicture); for an
+    * opacity a swatch of the color it applies to at that opacity (_OpacityRGB); for the
+    * fill text border width and padding an A in a frame (_PopBoxPicture); for the
+    * outline text edge width and blur an outlined A (_PopEdgePicture); for roundness a
+    * rounded rectangle, square to pill; for the tail factor a tapered arrow with that tail
     * @param {Ptr} G - Graphics
     * @param {Object} d - definition
-    * @param {Number} value - the width (or outline factor)
+    * @param {Number} value - the width, outline factor, font size, opacity or %
     * @param {Number} x1 - line start
     * @param {Number} x2 - line end
     * @param {Number} cy - its center
-    * @param {Number} maxW - widest line to draw
+    * @param {Number} maxW - widest line to draw (font size: tallest letter; opacity:
+    *   the swatch height)
     */
    Static _PopPicture(G, d, value, x1, x2, cy, maxW) {
+      If (d.Param = "FontSize") {
+         this._PopFontPicture(G, d, value, (x1 + x2) / 2, cy, maxW)
+         Return
+      }
+      If (d.Unit = "alpha") {   ; a swatch of the color at that opacity
+         this._DrawAlphaRamp(G, x1, cy - maxW / 2, x2 - x1, maxW, this._OpacityRGB(d), Round(value))
+         Return
+      }
+      If (d.Param = "FTOLFactor" OR d.Param = "FTPadding") {
+         this._PopBoxPicture(G, d, value, (x1 + x2) / 2, cy, maxW)
+         Return
+      }
+      If (d.Param = "OLFillThickness" OR d.Param = "OLBlur") {
+         this._PopEdgePicture(G, d, value, (x1 + x2) / 2, cy, maxW)
+         Return
+      }
+      If (d.Param = "TailFactor") {
+         ; a tapered arrow pointing right: the flat tail (this % of the shaft at the head's
+         ; base; 0 = a point) widening to the shaft, then the head
+         shown := this._ColorsShown()
+         brush := GDIp.BrushCreateSolid(shown.Length ? 0xFF000000 | shown[1] : this.Colors.Value)
+         hh    := maxW / 2                ; head half height
+         s     := maxW * 0.22             ; shaft half width at the head's base
+         t     := s * Constrain(0, 1, value / 100)
+         xb    := x2 - maxW * 0.6         ; head's base
+         pts   := [x1, cy - t, xb, cy - s, xb, cy - hh, x2, cy, xb, cy + hh, xb, cy + s, x1, cy + t]
+         buf   := Buffer(pts.Length * 4)
+         For i, v in pts
+            NumPut("Float", v, buf, (i - 1) * 4)
+         GDIp.FillPolygon(G, brush, buf, pts.Length // 2)
+         GDIp.DeleteBrush(brush)
+         Return
+      }
+      If (d.Param = "Roundness") {   ; the rectangle's own rule: radius = shorter side x 0.05 x Roundness
+         h     := maxW * 0.9
+         shown := this._ColorsShown()
+         pen   := GDIp.CreatePen(shown.Length ? 0xFF000000 | shown[1] : this.Colors.Value, Max(1, this.Scale * 1.5))
+         GDIp.DrawRoundedRectangle(G, pen, x1, cy - h / 2, x2 - x1, h, h * 0.05 * value)
+         GDIp.DeletePen(pen)
+         Return
+      }
       If (d.Param = "OutlineFactor") {
          core  := maxW / 4
          shown := this._ColorsShown()
@@ -1051,6 +1120,182 @@ Class ShapeBar extends DrawnBar {
          GDIp.DrawLine(G, pen, x1, cy, x2, cy)
          GDIp.DeletePen(pen)
       }
+   }
+   /**
+    * Picture of a font size: Aa in the font shown on the bar, sized between the smallest
+    * preset (40% of maxW) and the largest (a capital about maxW tall). True sizes don't
+    * fit a preset button: 16 pt and up would all look the same
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition (its Presets give the scale)
+    * @param {Number} value - font size (pt)
+    * @param {Number} cx - center of the letter
+    * @param {Number} cy
+    * @param {Number} maxW - capital height of the largest preset (px)
+    */
+   Static _PopFontPicture(G, d, value, cx, cy, maxW) {
+      lo := d.Presets ? d.Presets[1] : d.Range.Min
+      hi := d.Presets ? d.Presets[d.Presets.Length] : d.Range.Max
+      ; smallest preset 40% of full height, largest 100%, spread in between
+      part := (hi > lo) ? Constrain(0.4, 1, 0.4 + 0.6 * (value - lo) / (hi - lo)) : 1
+      em   := Max(this._Px(5), maxW / 0.7 * part)   ; a capital is about 0.7 em
+      this._DrawLetter(G, "Aa", cx, cy, em)
+   }
+   /**
+    * Picture of the fill text border width or padding: an A in a frame in the border
+    * color. Border Width: the frame's thickness, Padding: the gap from the A to the frame,
+    * each in proportion to its range (true proportions don't fit a preset button)
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition (FTOLFactor or FTPadding)
+    * @param {Number} value - %
+    * @param {Number} cx - center
+    * @param {Number} cy
+    * @param {Number} maxW - size: the picture is about 1.35 x maxW tall
+    */
+   Static _PopBoxPicture(G, d, value, cx, cy, maxW) {
+      H    := maxW * 1.35
+      em   := maxW * 0.75
+      capH := em * 0.7, letW := em * 0.62   ; a capital A, about
+      part := Constrain(0, 1, value / d.Range.Max)
+      If (d.Param = "FTOLFactor") {   ; a fixed gap, the frame grows outward
+         gap   := Max(1, maxW * 0.12)
+         thick := value > 0 ? Max(1, ((H - capH) / 2 - gap) * part) : 0
+      } Else {                        ; a thin frame, the gap grows
+         thick := Max(1, maxW * 0.1)
+         gap   := ((H - capH) / 2 - thick) * part
+      }
+      hx := letW / 2 + gap, hy := capH / 2 + gap   ; half the frame's inside
+      If (thick)
+         pen := GDIp.CreatePen(0xFF000000 | this._BDColorRGB(), thick)
+      Else   ; no border: a faint outline where it would be
+         pen := GDIp.CreatePen(this.Colors.Track, 1), thick := 1
+      GDIp.DrawRectangle(G, pen, cx - hx - thick / 2, cy - hy - thick / 2, 2 * hx + thick, 2 * hy + thick)
+      GDIp.DeletePen(pen)
+      this._DrawLetter(G, "A", cx, cy, em)
+   }
+   /**
+    * Picture of the outline text edge: an A in the text color with its edge in the
+    * complement color, as TextShape draws it (a pen along the letter's outline, em x
+    * Edge Width %). Edge Width: the edge at that width, to scale. Edge Blur: the edge at
+    * 16% softened into a glow (wider, fainter passes; the shape blurs a bitmap), its
+    * spread in proportion to the range
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition (OLFillThickness or OLBlur)
+    * @param {Number} value - % (width) or blur amount
+    * @param {Number} cx - center
+    * @param {Number} cy - center of the capital
+    * @param {Number} maxW - size: the letter's em is about 1.05 x maxW
+    */
+   Static _PopEdgePicture(G, d, value, cx, cy, maxW) {
+      em    := maxW * 1.05
+      shown := this._ColorsShown()
+      main  := shown.Length ? shown[1] & 0xFFFFFF : 0x808080
+      edge  := Complementary(main, 0.75) & 0xFFFFFF
+      If NOT (family := GDIpText.FontFamilyCreate(this._FontShown()))
+         family := GDIpText.FontFamilyCreate("Segoe UI")
+      fmt := GDIpText.StringFormatCreate(0x1000)
+      GDIpText.SetStringFormatAlign(fmt, 1)
+      GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
+      path := GDIp.CreatePath(0)
+      GDIp.CreateRectF(&rc, cx - em, cy - em + em * 0.08, 2 * em, 2 * em)
+      GDIpText.AddPathString(path, "A", -1, family, 0, em, &rc, fmt)
+      If (d.Param = "OLFillThickness") {
+         passes := value > 0 ? [[Max(1, em * value / 100), 255]] : []
+      } Else {
+         base   := em * 0.16
+         spread := em * 0.25 * Constrain(0, 1, (value - d.Range.Min) / (d.Range.Max - d.Range.Min))
+         passes := []
+         n := spread > 0.5 ? 6 : 0
+         Loop n   ; widest and faintest first: they add up to a soft edge
+            passes.Push([base + 2 * spread * (n - A_Index + 1) / n, 60])
+         passes.Push([base, 255])
+      }
+      For p in passes {
+         pen := GDIp.CreatePen((p[2] << 24) | edge, p[1])
+         GDIp.SetPenLineJoin(pen, 2)   ; round, no spikes
+         GDIp.DrawPath(G, pen, path)
+         GDIp.DeletePen(pen)
+      }
+      brush := GDIp.BrushCreateSolid(0xFF000000 | main)
+      GDIp.FillPath(G, brush, path)
+      GDIp.DeleteBrush(brush)
+      GDIp.DeletePath(path)
+      GDIpText.DeleteStringFormat(fmt)
+      GDIpText.DeleteFontFamily(family)
+   }
+   /**
+    * Draw text centered on a point in the font shown on the bar (Segoe UI if that font
+    * can't be made), in the bar's value color
+    * @param {Ptr} G - Graphics
+    * @param {String} text
+    * @param {Number} cx - center
+    * @param {Number} cy - center of a capital
+    * @param {Number} em - font em size (px)
+    */
+   Static _DrawLetter(G, text, cx, cy, em) {
+      If NOT (family := GDIpText.FontFamilyCreate(this._FontShown()))
+         family := GDIpText.FontFamilyCreate("Segoe UI")
+      font  := GDIpText.FontCreate(family, em, 0, 2)   ; UnitPixel
+      fmt   := GDIpText.StringFormatCreate(0x1000)     ; no wrap
+      GDIpText.SetStringFormatAlign(fmt, 1)
+      GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
+      brush := GDIp.BrushCreateSolid(this.Colors.Value)
+      ; the line box is centred: a capital sits above its middle, so move it down a little
+      GDIp.CreateRectF(&rc, cx - em, cy - em + em * 0.08, 2 * em, 2 * em)
+      GDIpText.DrawString(G, text, font, fmt, brush, &rc)
+      GDIp.DeleteBrush(brush)
+      GDIpText.DeleteStringFormat(fmt)
+      GDIpText.DeleteFont(font)
+      GDIpText.DeleteFontFamily(family)
+   }
+   /**
+    * Border color shown: that of the BD Color cell (the first of the selected shapes, or
+    * the default), else the shape color
+    * @returns {Integer} RGB
+    */
+   Static _BDColorRGB() {
+      For item in this.Items
+         If (item.Kind = "AltColor" AND item.Def.Param = "BDColor" AND (list := this._AltColorsShown(item.Def)).Length)
+            Return list[1]
+      shown := this._ColorsShown()
+      Return shown.Length ? shown[1] & 0xFFFFFF : 0x808080
+   }
+   /**
+    * Color an opacity applies to, for its swatches and strip: the fill text fill is the
+    * border color with BD Fill on, else the color sampled under the text (a single
+    * selected shape's; gray otherwise); the outline text edge is the complement of the
+    * text color (as TextShape draws it); the rest (box fill, tag center) the shape color
+    * @param {Object} d - definition (unit "alpha")
+    * @returns {Integer} RGB
+    */
+   Static _OpacityRGB(d) {
+      shown := this._ColorsShown()
+      main  := shown.Length ? shown[1] & 0xFFFFFF : 0x808080
+      Switch d.Param {
+         Case "FTOpacity":
+            For item in this.Items {
+               If (item.Def AND item.Def.Param = "FillBorder") {
+                  If NOT (this._Get(item.Def, &mixed) AND NOT mixed)
+                     Break
+                  Return this._BDColorRGB()
+               }
+            }
+            Return (this.Single AND this.Single.HasProp("_BGColor")) ? this.Single._BGColor & 0xFFFFFF : 0x808080
+         Case "OLOpacity":
+            Return Complementary(main, 0.75) & 0xFFFFFF
+      }
+      Return main
+   }
+   /**
+    * Font shown on the bar (its Font cell), or Segoe UI when there is none or it is mixed
+    * @returns {String} font name
+    */
+   Static _FontShown() {
+      For item in this.Items
+         If (item.Def AND item.Def.Param = "FontName") {
+            font := this._Get(item.Def, &mixed)
+            Return (mixed OR font = "") ? "Segoe UI" : font
+         }
+      Return "Segoe UI"
    }
    /**
     * Outline color shown: that of the Outline cell (the first of the selected shapes, or
@@ -1354,6 +1599,8 @@ Class ShapeBar extends DrawnBar {
             tip .= " (click again: " d.NoneValue ")"
          Return tip
       }
+      If this._CellOff(item)
+         Return item.Def.Title " (off: Fill Text has no border; choose a Border to use it)"
       If (item.Kind = "Pop")
          Return item.Def.Title " (click: presets and a slider; wheel: step; right-click: list)"
       ; A picture alone: name the value (not the Labels glyphs)
@@ -1761,9 +2008,15 @@ Class ShapeBar extends DrawnBar {
             ; the width as a line, the value, the chevron
             chev := this._Px(8)
             ; a short stub of the width (_PopPicture), then the value right of it
-            stub := this._Px(14)
-            If NOT mixed
-               this._PopPicture(G, d, value, item.X + ins, item.X + ins + stub, item.Y + this._Px(27), this._Px(d.Param = "OutlineFactor" ? 12 : 8))
+            stub := this._Px(d.Param = "FontSize" ? 18 : 14)
+            ; (font size: Aa at full size, a fixed mark: the value is the text). Mixed: none,
+            ; "Mixed" takes the whole width
+            If NOT mixed {
+               If (d.Param = "FontSize")
+                  this._PopFontPicture(G, d, d.Range.Max, item.X + ins + stub / 2, item.Y + this._Px(27), this._Px(10))
+               Else
+                  this._PopPicture(G, d, value, item.X + ins, item.X + ins + stub, item.Y + this._Px(27), this._Px(d.Unit = "px" ? 8 : 12))   ; widths: a line; the rest: a picture
+            }
             tx := item.X + ins + (mixed ? 0 : stub + this._Px(4))
             GDIp.CreateRectF(&rc, tx, item.Y + this._Px(17), item.X + item.W - ins - chev - this._Px(2) - tx, this._Px(19))
             GDIpText.DrawString(G, text, fValue, mixed ? fmtL : fmtR, bValue, &rc)
@@ -1786,6 +2039,16 @@ Class ShapeBar extends DrawnBar {
             this._DrawChevron(G, item, C, ins, chev)
          }
       }
+      ; Cells that do nothing now (_CellOff): faded under the bar's background color
+      bOff := 0
+      For item in this.Items {
+         If NOT this._CellOff(item)
+            Continue
+         bOff := bOff ? bOff : GDIp.BrushCreateSolid((C.Back & 0xFFFFFF) | 0xB0000000)
+         GDIp.FillRectangle(G, bOff, item.X, item.Y, item.W, item.H)
+      }
+      If (bOff)
+         GDIp.DeleteBrush(bOff)
       GDIpText.DeleteStringFormat(fmtL), GDIpText.DeleteStringFormat(fmtR), GDIpText.DeleteStringFormat(fmtC)
       GDIpText.DeleteFont(fTitle), GDIpText.DeleteFont(fValue), GDIpText.DeleteFont(fList)
       GDIpText.DeleteFontFamily(family)

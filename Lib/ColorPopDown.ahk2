@@ -454,23 +454,8 @@ Class ColorPopDown extends DrawnBar {
       opa := this._opa
       T   := this._StripTrack(item)
       clr := (this.current >= 0) ? this.current & 0xFFFFFF : 0x808080
-      ; checkerboard, so clear reads as clear
-      sq := T.H / 2
-      bLight := GDIp.BrushCreateSolid(0xFFFFFFFF), bDark := GDIp.BrushCreateSolid(0xFFC8C8C8)
-      GDIp.FillRectangle(G, bLight, T.X, T.Y, T.W, T.H)
-      cols := Ceil(T.W / sq)
-      Loop cols {
-         c := A_Index - 1, w := Min(sq, T.W - c * sq)
-         GDIp.FillRectangle(G, bDark, T.X + c * sq, T.Y + (Mod(c, 2) ? sq : 0), w, sq)
-      }
-      GDIp.DeleteBrush(bLight), GDIp.DeleteBrush(bDark)
-      If (bGrad := GDIp.CreateLineBrushFromRect(T.X - 1, T.Y, T.W + 2, T.H, clr, 0xFF000000 | clr)) {
-         GDIp.FillRectangle(G, bGrad, T.X, T.Y, T.W, T.H)
-         GDIp.DeleteBrush(bGrad)
-      }
-      pen := GDIp.CreatePen(this.Colors.Edge, 1)
-      GDIp.DrawRectangle(G, pen, T.X, T.Y, T.W, T.H)
-      GDIp.DeletePen(pen)
+      ; the color from clear to solid over a checkerboard
+      this._DrawAlphaRamp(G, T.X, T.Y, T.W, T.H, clr, 0, 255)
       ; knob: a ring in the text color around the background color
       If NOT opa.Mixed {
          kx  := T.X + T.W * Constrain(0, 1, opa.Value / opa.Max)
