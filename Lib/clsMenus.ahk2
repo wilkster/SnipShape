@@ -392,10 +392,36 @@ Class ShapeMenus {
          }
       }
       shapeMenu.Delete()
+      ; Lines and arrows: curve points where the mouse is. Ctrl+right-click adds one there
+      ; (on a point's handle: removes it) with no menu; the menu has the same, plus Straighten.
+      hasCurve := false
+      If (ShapeObj is LineShape AND ShapeObj.Bendable) {
+         mX := mY := "", curveAt := 0
+         If (IsRightClick) {
+            MouseGetWindowPos(ShapeObj.Gui.hWnd, &mX, &mY)
+            curveAt := ShapeObj.CurvePointAt(mX, mY)
+         }
+         If (IsRightClick AND GetKeyState("Ctrl", "P")) {
+            If (curveAt)
+               ShapeMenus.CurveEdit(ShapeObj, "Remove", curveAt)
+            Else
+               ShapeMenus.CurveEdit(ShapeObj, "Add", mX, mY)
+            Return
+         }
+         If (curveAt)
+            shapeMenu.AddEntry("Remove Curve Point", (*) => ShapeMenus.CurveEdit(ShapeObj, "Remove", curveAt), "Clear.ico")
+         Else If (ShapeObj.CurveList.Length < LineShape.MaxCurvePts)
+            shapeMenu.AddEntry("Add Curve Point (Ctrl+Right-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Add", mX, mY), "AddControl.ico")
+         If (ShapeObj.IsCurved)
+            shapeMenu.AddEntry("Straighten (Double-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Straighten"), "Reset.ico")
+         hasCurve := true
+      }
       ; Everything about the shape itself is on the shape bar (click the shape): properties,
       ; Edit, rotate/flip, Duplicate, Copy, Delete, and in its ... menu reset, z-order,
       ; transparent background and the tag numbering. Here: copy its style to paste onto
       ; other shapes (or a group, from the group box's menu).
+      If (hasCurve AND (ShapeStyles.CanCopy(ShapeObj) OR ShapeStyles.CanPaste(ShapeObj)))
+         shapeMenu.Add()   ; separator
       If ShapeStyles.CanCopy(ShapeObj) {
          ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Copy Style", "colors.ico")
          ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Set Shape Defaults", "SetImage.ico")
@@ -433,6 +459,35 @@ Class ShapeMenus {
          }
       }
       ShapeBar.Redraw()
+   }
+   /**
+    * Change a line/arrow's curve points (shape menu, Ctrl+right-click), then what any
+    * shape change needs: the focus border, the snip marked changed, the auto clipboard copy
+    * @param {LineShape} ShapeObj
+    * @param {String} what - "Add" (at X/Y), "Remove" (point number in X) or "Straighten"
+    * @param {Number|String} [X=""] - Snip X of the click ("" = no position), or the point number
+    * @param {Number|String} [Y=""] - Snip Y of the click
+    * @returns {Integer} true if the shape changed
+    */
+   Static CurveEdit(ShapeObj, what, X := "", Y := "") {
+      Switch what {
+         Case "Add":
+            done := ShapeObj.AddCurvePoint(X, Y)
+            If (NOT done AND ShapeObj.CurveList.Length >= LineShape.MaxCurvePts)
+               qToolTip("A line can have up to " LineShape.MaxCurvePts " curve points")
+         Case "Remove":     done := ShapeObj.RemoveCurvePoint(X)
+         Case "Straighten": done := ShapeObj.Straighten()
+         Default:           done := false
+      }
+      If (done) {
+         snip := ShapeObj.Gui
+         snip.Dirty++
+         If (Snips.UpdateClipboard) {
+            snip.flashBorder()
+            snip.Snip2Clipboard()
+         }
+      }
+      Return done ? true : false
    }
    /**
     * Add a menu entry with an optional icon to a shape context menu

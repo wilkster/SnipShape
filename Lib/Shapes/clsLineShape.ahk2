@@ -335,11 +335,12 @@ Class LineShape extends commonShape {
       }
       ; NOTE: Adjust the constant below to determine when they hit their target size, smaller is sooner
       full := 2 * hl * GDIp.GetPenWidth(this.pPrime)
-      ; Bent: the length through the bend point (a little more than the curve's)
-      If (bend)
-         L := Sqrt((bend[2][1] - bend[1][1]) ** 2 + (bend[2][2] - bend[1][2]) ** 2)
-            + Sqrt((bend[3][1] - bend[2][1]) ** 2 + (bend[3][2] - bend[2][2]) ** 2)
-      Else
+      ; Curved: the length through the curve points (a little less than the curve's)
+      If (bend) {
+         L := 0
+         Loop bend.Length - 1
+            L += Sqrt((bend[A_Index + 1][1] - bend[A_Index][1]) ** 2 + (bend[A_Index + 1][2] - bend[A_Index][2]) ** 2)
+      } Else
          L := Sqrt((X2 - X1) ** 2 + (Y2 - Y1) ** 2)
       ; NOTE: Adjust the last constant below for the starting size factor
       Return (full <= 0 OR L >= full) ? 1 : Max(L / full, 0.33)
@@ -477,7 +478,8 @@ Class LineShape extends commonShape {
       return info
    }
    /**
-    * Copy the control point state (connector MidPos, bracket BrPos/BrDepth) into info.
+    * Copy the control point state (connector MidPos, bracket BrPos/BrDepth, line/arrow
+    * CurvePts) into info.
     * Always included for the shape that owns them, "" meaning "default", so undo of
     * the first drag can put an untouched shape back.
     */
@@ -490,7 +492,8 @@ Class LineShape extends commonShape {
                info.HasDirection := this.HasDirection
          Case Shapes.SHAPE_BRACKET: ctlProps := ["BrPos", "BrDepth"]
          Case Shapes.SHAPE_LINE, Shapes.SHAPE_ARROW, Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW, Shapes.SHAPE_TAPARROW:
-            ctlProps := ["BendT", "BendD"]
+            ; A list: the shape never changes it in place (see CurvePts), so sharing it is safe
+            ctlProps := ["CurvePts"]
          Default: Return
       }
       For prop in ctlProps
@@ -536,10 +539,15 @@ Class LineShape extends commonShape {
          mid := this.ConnectMidPoint()
          pts.Push({ C: 9, Ctrl: "Mid", Cur: mid.Horz ? "SizeEW" : "SizeNS", X: mid.X - C.X, Y: mid.Y - C.Y })
       } Else If (this.Bendable) {
-         ; Middle of the line: drag it to bend the line/arrow into a curve.
+         ; Curve points: a handle on each ("Bend1".."BendN"). A straight line has one in
+         ; its middle ("Bend"): dragging it adds the first point, so it bends at once.
          ; Listed after the end points so they win where they overlap on short lines.
-         M := this.BendPoint(C.X1, C.Y1, C.X2, C.Y2)
-         pts.Push({ C: 9, Ctrl: "Bend", Cur: "SizeAll", X: M.X - C.X, Y: M.Y - C.Y })
+         cp := this.CurvePoints(C.X1, C.Y1, C.X2, C.Y2)
+         If (cp.Length) {
+            For q in cp
+               pts.Push({ C: 9, Ctrl: "Bend" A_Index, Cur: "SizeAll", X: q[1] - C.X, Y: q[2] - C.Y })
+         } Else
+            pts.Push({ C: 9, Ctrl: "Bend", Cur: "SizeAll", X: (C.X1 + C.X2) / 2 - C.X, Y: (C.Y1 + C.Y2) / 2 - C.Y })
       } Else If (this.Shape = Shapes.SHAPE_BRACKET) {
          ; Tip of the centre triangle: along the bracket moves it, across sets its depth
          tip := this.BracketTip()
@@ -567,31 +575,80 @@ Class LineShape extends commonShape {
              OR this.Shape = Shapes.SHAPE_OARROW OR this.Shape = Shapes.SHAPE_ODARROW
              OR this.Shape = Shapes.SHAPE_TAPARROW)
 
+   ; Most curve points a line/arrow can have (Ctrl+right-click or the menu adds them)
+   Static MaxCurvePts := 8
+
    /**
-    * Snip position of the "Bend" control point for a line from X1,Y1 to X2,Y2.
-    * Stored relative to the line (BendT: fraction along it, BendD: pixels to its left
-    * side looking from start to end) so resizing by the ends keeps the curve's shape.
-    * @returns {Object} {X, Y}
+    * The line's curve points, in order from start to end: [[t, d], ...], each stored
+    * relative to the line (t: fraction along it, d: pixels to its left looking from
+    * start to end) so resizing by the ends keeps the curve's shape. Empty = straight.
+    * The list in CurvePts is never changed in place (undo, duplicate and saved data may
+    * share it): changes build a new list and assign it.
+    * @type {Array}
     */
-   BendPoint(X1, Y1, X2, Y2) {
-      t := (this.HasOwnProp("BendT") AND this.BendT != "") ? this.BendT : 0.5
-      d := (this.HasOwnProp("BendD") AND this.BendD != "") ? this.BendD : 0
+   CurveList => (this.HasOwnProp("CurvePts") AND IsObject(this.CurvePts)) ? this.CurvePts : []
+
+   /**
+    * True if the line/arrow has curve points (it is drawn as a curve)
+    * @type {Integer}
+    */
+   IsCurved => (this.Bendable AND this.CurveList.Length > 0)
+
+   /**
+    * Snip point in a line's own frame: t of the way from X1,Y1 to X2,Y2, then d pixels
+    * to the left of it (looking from start to end)
+    * @param {Number} t - Fraction along the line (0 = start, 1 = end)
+    * @param {Number} d - Pixels to the line's left side
+    * @returns {Array} [x, y]
+    */
+   _LinePoint(X1, Y1, X2, Y2, t, d) {
       len := Sqrt((X2 - X1) ** 2 + (Y2 - Y1) ** 2)
       If (len < 1)
-         Return { X: X1, Y: Y1 }
+         Return [X1, Y1]
       ux := (X2 - X1) / len, uy := (Y2 - Y1) / len
-      Return { X: X1 + (X2 - X1) * t - uy * d, Y: Y1 + (Y2 - Y1) * t + ux * d }
+      Return [X1 + (X2 - X1) * t - uy * d, Y1 + (Y2 - Y1) * t + ux * d]
    }
 
    /**
-    * Curve points for a bent line, or 0 if the line is straight (or not bendable)
-    * @returns {Array|Integer} [[start], [control point], [end]] or 0
+    * A snip point in the shape's line frame (the inverse of _LinePoint, for shapeCoord):
+    * t kept a little inside the ends so a point never sits on an end
+    * @param {Number} X - Snip X
+    * @param {Number} Y - Snip Y
+    * @returns {Array|Integer} [t, d], or 0 for a line too short to have a frame
+    */
+   _LineFrame(X, Y) {
+      C := this.shapeCoord
+      len := Sqrt((C.X2 - C.X1) ** 2 + (C.Y2 - C.Y1) ** 2)
+      If (len < 1)
+         Return 0
+      ux := (C.X2 - C.X1) / len, uy := (C.Y2 - C.Y1) / len
+      vx := X - C.X1, vy := Y - C.Y1
+      Return [Constrain(0.02, 0.98, (vx * ux + vy * uy) / len), -vx * uy + vy * ux]
+   }
+
+   /**
+    * Snip positions of the curve points for a line from X1,Y1 to X2,Y2
+    * @returns {Array} [[x, y], ...], empty for a straight line
+    */
+   CurvePoints(X1, Y1, X2, Y2) {
+      out := []
+      If (this.Bendable)
+         For p in this.CurveList
+            out.Push(this._LinePoint(X1, Y1, X2, Y2, p[1], p[2]))
+      Return out
+   }
+
+   /**
+    * Points the curve passes through, or 0 if the line is straight (or not bendable)
+    * @returns {Array|Integer} [[start], [curve point], ..., [end]] or 0
     */
    _BendPoints(X1, Y1, X2, Y2) {
-      If (NOT this.Bendable OR NOT this.HasOwnProp("BendD") OR this.BendD = "" OR this.BendD = 0)
+      cp := this.CurvePoints(X1, Y1, X2, Y2)
+      If (NOT cp.Length)
          Return 0
-      M := this.BendPoint(X1, Y1, X2, Y2)
-      Return [[X1, Y1], [M.X, M.Y], [X2, Y2]]
+      cp.InsertAt(1, [X1, Y1])
+      cp.Push([X2, Y2])
+      Return cp
    }
 
    /**
@@ -626,39 +683,61 @@ Class LineShape extends commonShape {
    }
 
    /**
-    * A bent line's curve as cubic Bezier segments, by the "Use Bezier curve" setting
-    * (Shapes.BendBezier): one segment (_BendBezier), or the cardinal curve through start,
-    * Bend handle and end at LineShape.CurveTension: two segments, the same ones GDI+
-    * draws for AddPathCurve2 (controls tension/3 along the neighbouring chords).
-    * The two handles at the Bend point keep the cardinal direction (P2 - P0) but are
-    * sized by their own segment's length (2 d0/(d0+d1) and 2 d1/(d0+d1) of the cardinal
-    * length): with the handle off-centre, the short side gets a short handle, so the
-    * curve no longer overshoots the near end and hooks back into it. A centred handle
-    * (d0 = d1) gives exactly the cardinal curve.
+    * A curved line as cubic Bezier segments. One curve point and "Use Bezier curve"
+    * (Shapes.BendBezier) on: one segment (_BendBezier, a parabola through the point).
+    * Otherwise the cardinal curve through every point (_CardinalSegs).
     * Everything that draws or measures the curve uses this, so they always match.
-    * @param {Array} pts - [[start], [Bend handle], [end]] from _BendPoints
+    * @param {Array} pts - [[start], [curve point], ..., [end]] from _BendPoints
     * @returns {Array} of [[start], [control 1], [control 2], [end]]
     */
    _BendSegs(pts) {
-      If (Shapes.BendBezier)
+      If (Shapes.BendBezier AND pts.Length = 3)
          Return [this._BendBezier(pts)]
+      Return this._CardinalSegs(pts)
+   }
+
+   /**
+    * The cardinal curve through all the points at LineShape.CurveTension: one segment
+    * per gap, the same ones GDI+ draws for AddPathCurve2 (controls tension/3 along the
+    * neighbouring chords). The two handles at an inner point keep the cardinal direction
+    * (next - previous point) but are sized by their own segment's length (2 dIn/(dIn+dOut)
+    * and 2 dOut/(dIn+dOut) of the cardinal length): with a point off-centre, the short
+    * side gets a short handle, so the curve doesn't overshoot the near point and hook
+    * back into it. Evenly spaced points give exactly the cardinal curve.
+    * @param {Array} pts - [[start], [curve point], ..., [end]]
+    * @returns {Array} of [[start], [control 1], [control 2], [end]], one per gap
+    */
+   _CardinalSegs(pts) {
       k := LineShape.CurveTension / 3
-      P0 := pts[1], P1 := pts[2], P2 := pts[3]
-      d0 := Sqrt((P1[1] - P0[1]) ** 2 + (P1[2] - P0[2]) ** 2)
-      d1 := Sqrt((P2[1] - P1[1]) ** 2 + (P2[2] - P1[2]) ** 2)
-      k0 := k1 := k
-      If (d0 + d1 > 0)
-         k0 := 2 * k * d0 / (d0 + d1), k1 := 2 * k * d1 / (d0 + d1)
-      Return [[P0, [P0[1] + k * (P1[1] - P0[1]), P0[2] + k * (P1[2] - P0[2])]
-                 , [P1[1] - k0 * (P2[1] - P0[1]), P1[2] - k0 * (P2[2] - P0[2])], P1]
-            , [P1, [P1[1] + k1 * (P2[1] - P0[1]), P1[2] + k1 * (P2[2] - P0[2])]
-                 , [P2[1] + k * (P1[1] - P2[1]), P2[2] + k * (P1[2] - P2[2])], P2]]
+      cnt := pts.Length
+      ; Handles on each side of every point (none before the start or after the end)
+      hIn := [], hOut := []
+      hIn.Length := hOut.Length := cnt
+      P0 := pts[1], P1 := pts[2]
+      hOut[1] := [P0[1] + k * (P1[1] - P0[1]), P0[2] + k * (P1[2] - P0[2])]
+      P0 := pts[cnt], P1 := pts[cnt - 1]
+      hIn[cnt] := [P0[1] + k * (P1[1] - P0[1]), P0[2] + k * (P1[2] - P0[2])]
+      Loop cnt - 2 {
+         ix := A_Index + 1
+         Pa := pts[ix - 1], Pb := pts[ix], Pc := pts[ix + 1]
+         dIn  := Sqrt((Pb[1] - Pa[1]) ** 2 + (Pb[2] - Pa[2]) ** 2)
+         dOut := Sqrt((Pc[1] - Pb[1]) ** 2 + (Pc[2] - Pb[2]) ** 2)
+         kIn := kOut := k
+         If (dIn + dOut > 0)
+            kIn := 2 * k * dIn / (dIn + dOut), kOut := 2 * k * dOut / (dIn + dOut)
+         hIn[ix]  := [Pb[1] - kIn * (Pc[1] - Pa[1]), Pb[2] - kIn * (Pc[2] - Pa[2])]
+         hOut[ix] := [Pb[1] + kOut * (Pc[1] - Pa[1]), Pb[2] + kOut * (Pc[2] - Pa[2])]
+      }
+      segs := []
+      Loop cnt - 1
+         segs.Push([pts[A_Index], hOut[A_Index], hIn[A_Index + 1], pts[A_Index + 1]])
+      Return segs
    }
 
    /**
     * Add a bent line's curve (_BendSegs) to a path
     * @param {GDIp.Path} oPath
-    * @param {Array} pts - [[start], [Bend handle], [end]]
+    * @param {Array} pts - [[start], [curve point], ..., [end]]
     */
    _AddBendPath(oPath, pts) {
       For sg in this._BendSegs(pts)
@@ -667,7 +746,7 @@ Class LineShape extends commonShape {
 
    /**
     * Bounding box of a bent line's curve (sampled), to make room for it
-    * @param {Array} pts - [[start], [Bend handle], [end]]
+    * @param {Array} pts - [[start], [curve point], ..., [end]]
     * @returns {Object} {L, T, R, B}
     */
    _BendBox(pts) {
@@ -689,11 +768,11 @@ Class LineShape extends commonShape {
     * from tailW at the start (a flat tail, Tail Factor; 0 = a point) to T where it meets the
     * head; the head (base width W, length H, shaft joins I in front of the base) points
     * from the curve point H before the end to the end.
-    * @param {Array} pts - [[start], [control point], [end]]
+    * @param {Array} pts - [[start], [curve point], ..., [end]]
     * @returns {Array|Integer} polygon points, or 0 if the curve is too short for a head
     */
    _TaperCurvePolygon(pts, T, W, H, I, tailW := 0) {
-      P0 := pts[1], P2 := pts[3]
+      P0 := pts[1], P2 := pts[pts.Length]
       ; (AHK names are case-insensitive: no t/n/i locals, they would be T/N/I)
       segs := this._BendSegs(pts)
       ; Sample the curve with cumulative arc length
@@ -756,7 +835,7 @@ Class LineShape extends commonShape {
     * Pull in the ends that have an open arrowhead (ArrowStart/ArrowEnd "Open Arrow"), so
     * the head's stroked point lands on the end point instead of past it: by
     * commonShape.OpenHeadReach pen widths along the line's direction at that end. A bent
-    * arrow's curve ends (bend[1], bend[3]) are moved too. Not on lines too short for it.
+    * arrow's curve ends (the first and last of bend) are moved too. Not on lines too short for it.
     * @param {VarRef} X1, Y1, X2, Y2 - the line's ends, changed in place
     * @param {Array|Integer} bend - curve points from _BendPoints, or 0
     */
@@ -778,11 +857,11 @@ Class LineShape extends commonShape {
             X1 -= (X1 - fx) / len * d, Y1 -= (Y1 - fy) / len * d
       }
       If (bend)
-         bend[1] := [X1, Y1], bend[3] := [X2, Y2]
+         bend[1] := [X1, Y1], bend[bend.Length] := [X2, Y2]
    }
 
    /**
-    * Draw a bent line's curve (_BendSegs) through start, Bend handle and end.
+    * Draw a bent line's curve (_BendSegs) through start, its curve points and end.
     * Pen caps (arrowheads) follow the curve's direction at its ends.
     */
    _DrawCurve(G, pen, pts) {
@@ -833,20 +912,158 @@ Class LineShape extends commonShape {
                    , R: Ceil(Max(P.R, X - (C.X + C.W) + m)), B: Ceil(Max(P.B, Y - (C.Y + C.H) + m)) }
    }
    /**
-    * Make a bent line/arrow straight again (double-click on it). Can be undone.
-    * @returns {Boolean} true if it was bent (and is now straight)
+    * Make a curved line/arrow straight again (double-click on it, or the shape menu):
+    * removes all its curve points. Can be undone.
+    * @returns {Boolean} true if it was curved (and is now straight)
     */
    Straighten() {
-      If (NOT this.Bendable OR NOT this.HasOwnProp("BendD") OR this.BendD = "" OR this.BendD = 0)
+      If (NOT this.IsCurved)
          Return false
       this.PostAction(UnDo.RESIZE_SHAPE)
-      this.BendT := "", this.BendD := ""   ; unset = default: straight, handle in the middle
+      this.CurvePts := ""   ; unset = straight, one handle in the middle
       this.Refresh()
       focusBorder.Sync(this)
       Return true
    }
    /**
+    * Add a curve point on the curve (shape menu, Ctrl+right-click) where it is nearest to
+    * X/Y, between the two points around it, so the line keeps its shape there. With no
+    * X/Y (the menu opened from the keyboard): in the middle of the longest stretch.
+    * Can be undone.
+    * @param {Number} [X=""] - Snip X of the click
+    * @param {Number} [Y=""] - Snip Y of the click
+    * @returns {Integer} the new point's number (1 = nearest the start), 0 if none was
+    *   added (not a line/arrow, too short, or LineShape.MaxCurvePts reached)
+    */
+   AddCurvePoint(X := "", Y := "") {
+      list := this.CurveList
+      If (NOT this.Bendable OR list.Length >= LineShape.MaxCurvePts)
+         Return 0
+      C := this.shapeCoord
+      If (Sqrt((C.X2 - C.X1) ** 2 + (C.Y2 - C.Y1) ** 2) < 1)
+         Return 0
+      ; Gaps between the points the curve passes through. The cardinal curve is used
+      ; even for a one-point Bezier curve: two points and more are always cardinal.
+      bend := this._BendPoints(C.X1, C.Y1, C.X2, C.Y2) || [[C.X1, C.Y1], [C.X2, C.Y2]]
+      segs := this._CardinalSegs(bend)
+      If (X = "" OR Y = "") {
+         ; The longest stretch, at its middle
+         gap := 1, best := -1
+         For sg in segs
+            If ((dd := (sg[4][1] - sg[1][1]) ** 2 + (sg[4][2] - sg[1][2]) ** 2) > best)
+               best := dd, gap := A_Index
+         p := this._SegPoint(segs[gap], 0.5)
+      } Else {
+         ; The nearest of 32 samples on each stretch
+         best := ""
+         For sg in segs {
+            sIx := A_Index
+            Loop 31 {
+               q := this._SegPoint(sg, A_Index / 32)
+               dd := (q[1] - X) ** 2 + (q[2] - Y) ** 2
+               If (best = "" OR dd < best)
+                  best := dd, gap := sIx, p := q
+            }
+         }
+      }
+      If NOT (f := this._LineFrame(p[1], p[2]))
+         Return 0
+      this.PostAction(UnDo.RESIZE_SHAPE)
+      list := list.Clone()   ; never change the stored list in place
+      list.InsertAt(gap, f)
+      this.CurvePts := list
+      this._EnsureCurvePad()
+      this.Refresh()
+      focusBorder.Sync(this)
+      Return gap
+   }
+   /**
+    * Remove a curve point (shape menu, Ctrl+right-click on its handle). Can be undone.
+    * @param {Integer} n - The point's number (1 = nearest the start)
+    * @returns {Boolean} true if it was removed
+    */
+   RemoveCurvePoint(n) {
+      list := this.CurveList
+      If (NOT this.Bendable OR n < 1 OR n > list.Length)
+         Return false
+      this.PostAction(UnDo.RESIZE_SHAPE)
+      this._DropCurvePoint(n)
+      focusBorder.Sync(this)
+      Return true
+   }
+   /**
+    * Take curve point n out of the list (a new list) and redraw; no undo entry
+    * @param {Integer} n - The point's number
+    */
+   _DropCurvePoint(n) {
+      list := this.CurveList.Clone()
+      list.RemoveAt(n)
+      this.CurvePts := list.Length ? list : ""
+      this.Refresh()
+   }
+   /**
+    * The curve point number whose handle is at a snip position, or 0
+    * @param {Number} X - Snip X
+    * @param {Number} Y - Snip Y
+    * @returns {Integer}
+    */
+   CurvePointAt(X, Y) {
+      CI := this.CornerInfo(X, Y)
+      Return (CI.HasOwnProp("Ctrl") AND RegExMatch(CI.Ctrl, "^Bend(\d+)$", &mt)) ? Integer(mt[1]) : 0
+   }
+   /**
+    * A point on one cubic Bezier segment
+    * @param {Array} sg - [[start], [control 1], [control 2], [end]]
+    * @param {Number} tt - Curve parameter 0..1
+    * @returns {Array} [x, y]
+    */
+   _SegPoint(sg, tt) {
+      u := 1 - tt
+      a := u * u * u, b := 3 * u * u * tt, c := 3 * u * tt * tt, d := tt * tt * tt
+      Return [a * sg[1][1] + b * sg[2][1] + c * sg[3][1] + d * sg[4][1]
+            , a * sg[1][2] + b * sg[2][2] + c * sg[3][2] + d * sg[4][2]]
+   }
+   /**
+    * Grow the padding for a curved line's whole curve (it can bulge past its points)
+    * and for the end caps, which turn with it
+    */
+   _EnsureCurvePad() {
+      C := this.shapeCoord
+      margin := this.shapeThickness * 2 + Shapes.shapePad
+      If (bend := this._BendPoints(C.X1, C.Y1, C.X2, C.Y2)) {
+         box := this._BendBox(bend)
+         this._EnsurePadFor(box.L, box.T, margin)
+         this._EnsurePadFor(box.R, box.B, margin)
+      }
+      cap := this.shapeThickness * 6 + Shapes.shapePad
+      this._EnsurePadFor(C.X1, C.Y1, cap)
+      this._EnsurePadFor(C.X2, C.Y2, cap)
+   }
+   /**
+    * End of a control point drag. A curve point let go near the straight line between
+    * the points on either side of it (4 px) is removed: the line is straight there.
+    * @param {String} name - Ctrl name
+    */
+   ControlDragEnd(name) {
+      If (this.Bendable AND RegExMatch(name, "^Bend(\d*)$", &mt)) {
+         n := (mt[1] = "") ? 1 : Integer(mt[1])
+         C := this.shapeCoord
+         If ((bend := this._BendPoints(C.X1, C.Y1, C.X2, C.Y2)) AND n + 1 < bend.Length) {
+            ; bend[n + 1] is the point; its neighbours are bend[n] and bend[n + 2]
+            Pa := bend[n], Pb := bend[n + 1], Pc := bend[n + 2]
+            len := Sqrt((Pc[1] - Pa[1]) ** 2 + (Pc[2] - Pa[2]) ** 2)
+            off := (len < 1) ? Sqrt((Pb[1] - Pa[1]) ** 2 + (Pb[2] - Pa[2]) ** 2)
+                 : Abs((Pc[1] - Pa[1]) * (Pa[2] - Pb[2]) - (Pa[1] - Pb[1]) * (Pc[2] - Pa[2])) / len
+            If (off < 4 * this.DPIFactor)
+               this._DropCurvePoint(n)
+         }
+      }
+      super.ControlDragEnd(name)
+   }
+   /**
     * Control point drag (see commonShape):
+    *  "Bend1".."BendN" - moves that curve point; the curve passes through it
+    *  "Bend"  - a straight line's middle handle: its first drag adds curve point 1
     *  "Mid"   - slides the connector's middle segment; kept between the end points so
     *            the shape stays inside its drawing area
     *  "Notch" - bracket triangle: along the bracket moves it, across sets its depth
@@ -855,32 +1072,20 @@ Class LineShape extends commonShape {
     * @param {Number} Y - Snip Y of the mouse
     */
    ControlDrag(name, X, Y) {
-      If (name = "Bend" AND this.Bendable) {
-         C := this.shapeCoord
-         len := Sqrt((C.X2 - C.X1) ** 2 + (C.Y2 - C.Y1) ** 2)
-         If (len < 1)
+      If (this.Bendable AND RegExMatch(name, "^Bend(\d*)$", &mt)) {
+         If NOT (f := this._LineFrame(X, Y))
             Return
-         ux := (C.X2 - C.X1) / len, uy := (C.Y2 - C.Y1) / len
-         vx := X - C.X1, vy := Y - C.Y1
-         ; Along the line (kept off the ends so the curve stays well formed) and across it
-         this.BendT := Constrain(0.1, 0.9, (vx * ux + vy * uy) / len)
-         d := -vx * uy + vy * ux
-         ; Back near the straight line: snap straight
-         this.BendD := (Abs(d) < 4 * this.DPIFactor) ? 0 : d
-         ; Make room for the curve and for the end caps, which turn with it
-         ; (AHK names are case-insensitive: don't call these M and m)
-         bp     := this.BendPoint(C.X1, C.Y1, C.X2, C.Y2)
-         margin := this.shapeThickness * 2 + Shapes.shapePad
-         this._EnsurePadFor(bp.X, bp.Y, margin)
-         ; The curve can bulge past the handle (an off-centre one): make room for all of it
-         If (bend := this._BendPoints(C.X1, C.Y1, C.X2, C.Y2)) {
-            box := this._BendBox(bend)
-            this._EnsurePadFor(box.L, box.T, margin)
-            this._EnsurePadFor(box.R, box.B, margin)
-         }
-         cap := this.shapeThickness * 6 + Shapes.shapePad
-         this._EnsurePadFor(C.X1, C.Y1, cap)
-         this._EnsurePadFor(C.X2, C.Y2, cap)
+         list := this.CurveList.Clone()   ; never change the stored list in place
+         n := (mt[1] = "") ? 1 : Integer(mt[1])
+         If (n > list.Length) {
+            If (name != "Bend" OR list.Length)
+               Return
+            list.Push(f)
+         } Else
+            list[n] := f
+         this.CurvePts := list
+         ; Make room for the curve (it can bulge past its points) and the end caps
+         this._EnsureCurvePad()
          this.Refresh()
          Return
       }

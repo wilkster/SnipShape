@@ -1049,7 +1049,7 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 
 | Shape                                   | Control point                    | Dragging it                                                                                     |
 | --------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Line, Arrow, Tapered Arrow             | Middle of the line               | Bends the line into a smooth curve through that point. Drag it back near the straight line, or double-click the line, to straighten it again. Arrowheads follow the curve. **Use Bezier curve** (Shapes: General page of the [Settings window](#️-settings-window)) picks the curve's shape: a single even arc (on, the default) or a fuller curve (off). |
+| Line, Arrow, Tapered Arrow              | Middle, then each curve point    | Bends the line into a smooth curve through that point. For S-curves and waves, add more points: **Ctrl+Right-Click** on the line (or **Add Curve Point** on its right-click menu) puts one there, up to 8. Each point moves on its own and the curve passes through all of them. To remove a point, Ctrl+Right-Click its handle (or use **Remove Curve Point**), or drop it back near the straight line between its neighbors. Double-click the line (or **Straighten**) to remove them all. Arrowheads follow the curve. **Use Bezier curve** (Shapes: General page of the [Settings window](#️-settings-window)) picks the shape of a one-point curve: a single even arc (on, the default) or a fuller curve (off); two or more points always make the fuller kind. |
 | Bracket                                 | Tip of the center triangle       | Along the bracket moves the triangle; away from or towards the bracket makes it deeper or shallower. |
 | Connector                               | Middle of the center segment     | Slides the middle segment left/right (or up/down), between the two ends.                        |
 | Text shapes                             | Callout tip                      | See [💬 Callouts](#-callouts).                                                                       |
@@ -1181,6 +1181,9 @@ leaves the turned text toward it.
     shape is set to its largest. Shown once a style is copied and the paste would change something.
   - With a group selected, the group box's right-click menu has **Paste Style to N Shapes**, one undo step for all.
   - Pictures have no style to copy; a shape with nothing to copy or paste shows no menu.
+- On a line or arrow, the right-click menu also has **Add Curve Point**, **Remove Curve Point** (when you right-click
+  a point's handle) and **Straighten**. **Ctrl+Right-Click** adds or removes a point without the menu. See
+  [Reshaping shapes](#reshaping-shapes-control-points).
 - On a numbered Tag, the shape bar's **⋯** menu has **Renumber Tags**: it renumbers the snip's numbered tags 1, 2, 3... in their current order, closing any
   gaps left by deleted tags. Tags whose text you edited to something else are left alone, each tag stays where it is, the next
   tag you add continues the sequence, and a single undo restores the old numbers.

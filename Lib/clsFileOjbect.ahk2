@@ -424,6 +424,15 @@ Class FileObject {
             ; Tapered arrows saved before Tail Factor had a pointed tail
             If (Info.Shape = Shapes.SHAPE_TAPARROW)
                Info.TailFactor ??= 0
+            ; Lines/arrows bent before they had curve points: the one Bend point
+            ; (BendT along, BendD across) is curve point 1
+            If (Info.HasOwnProp("BendD")) {
+               If (IsNumber(Info.BendD) AND Info.BendD != 0 AND NOT Info.HasOwnProp("CurvePts"))
+                  Info.CurvePts := [[IsNumber(Info.BendT ?? "") ? Info.BendT : 0.5, Info.BendD]]
+               Info.DeleteProp("BendD")
+               If (Info.HasOwnProp("BendT"))
+                  Info.DeleteProp("BendT")
+            }
             ; Fill and arrow text saved before the border and padding were % of the font
             ; size (FTOLFactor, FTPadding)
             If (NOT Info.HasOwnProp("FTOLFactor") AND (Info.Shape = Shapes.SHAPE_FILLTEXT
