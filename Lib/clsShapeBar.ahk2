@@ -61,7 +61,7 @@ Class ShapeBar extends DrawnBar {
    Static ShortTitles := Map("outlineThickFactor", "Outline Width", "FillOutline", "Border",
       "TCOpacity", "Center Opacity", "TagScheme", "Numbering", "OLOpacity", "Edge Opacity",
       "OLBlur", "Edge Blur", "OLFillThickness", "Edge Width", "FillBorder", "BD Fill",
-      "outlineColor", "Outline", "BDColor", "BD Color")
+      "outlineColor", "Outline", "BDColor", "BD Color", "TagBDColor", "BD Color")
    ; Color cells of other colors (unit "color") that carry an opacity, by Param: color ->
    ; its opacity, set in the color popup (no slider cell)
    Static AltOpacity := Map("OutlineColor", "OutlineOpacity", "BDColor", "FTOLOpacity")
@@ -74,7 +74,7 @@ Class ShapeBar extends DrawnBar {
    ; Cell widths (at 96 DPI) of lists, by Param
    Static ListWidths := Map("FontName", 124, "FillOutline", 116, "Type", 128)
    ; Cell widths (at 96 DPI) of drop-down slider cells (Pop) whose title is longer, by key
-   Static PopWidths := Map("outlineThickFactor", 94, "fillOpacity", 86, "FTOpacity", 86, "TCOpacity", 98, "OLOpacity", 92, "FTOLFactor", 90, "FTPadding", 98, "OLFillThickness", 86, "OLBlur", 84, "TailFactor", 86)
+   Static PopWidths := Map("outlineThickFactor", 94, "fillOpacity", 86, "FTOpacity", 86, "TCOpacity", 98, "OLOpacity", 92, "FTOLFactor", 90, "TagBDWidth", 90, "FTPadding", 98, "OLFillThickness", 86, "OLBlur", 84, "TailFactor", 86)
    ; Opacity of the main color, by Param: set in the color popup (no slider cell), first one
    ; found in the definitions. A tag's is its circle's (Tag Center Opacity, in the tag color).
    Static OpacityParams := Map("Opacity", 1, "TextOpacity", 1, "TCOpacity", 1)
@@ -172,7 +172,8 @@ Class ShapeBar extends DrawnBar {
     * A cell whose property does nothing now: shown faded, ignores clicks, the wheel and
     * right-click. Fill text with no border (the Border cell shows None, not mixed) has no
     * Border Width or Padding; with BD Fill off as well, no use for the BD Color (and its
-    * opacity) either. Worked out on each draw, so the bar keeps its size
+    * opacity) either. A Border Width of 0 (fill text or tag) with BD Fill off leaves no
+    * use for the BD Color. Worked out on each draw, so the bar keeps its size
     * @param {Object} item - the cell
     * @returns {String} why it is off ("" = on)
     */
@@ -182,6 +183,8 @@ Class ShapeBar extends DrawnBar {
       p := item.Def.Param
       If NOT (p = "FTOLFactor" OR p = "FTPadding" OR p = "BDColor")
          Return ""
+      If (p = "BDColor" AND this._CellValue("FTOLFactor") = 0 AND this._CellValue("FillBorder") != 1)
+         Return "Border Width is 0; set a width to use it"
       If (this._CellValue("FillOutline") != "None")
          Return ""
       If (p != "BDColor")
@@ -1575,11 +1578,17 @@ Class ShapeBar extends DrawnBar {
    ; (undo, groups, defaults, Copy/Paste Style through SetValue), picked from the color
    ; popup. -1 = the shape's own Color (the text color).
    ;----------------------------------------------------------------------
-   ; Colors shown for a color property: -1 shows as the shape's color
+   /**
+    * Colors shown for a color property: -1 shows as the shape's text color, which for a
+    * tag is its number's (black or white on the tag's color, as TextShape draws it)
+    * @param {Object} d - the cell's definition (unit "color")
+    * @returns {Array} RGB colors, one per distinct value
+    */
    Static _AltColorsShown(d) {
       If NOT this.Group {
-         v := ShapeStyles.GetDefault(d.Key)
-         Return [(v >= 0) ? (v & 0xFFFFFF) : Shapes.DefaultColor(this.Shape)]
+         key := d.Keys.Get(this.Shape, d.Key)
+         v := ShapeStyles.GetDefault(key)
+         Return [(v >= 0) ? (v & 0xFFFFFF) : this._TextRGB(this.Shape, Shapes.DefaultColor(this.Shape))]
       }
       list := [], seen := Map()
       For ShapeObj in this._List() {
@@ -1587,12 +1596,20 @@ Class ShapeBar extends DrawnBar {
             Continue
          prop := ShapeStyles.Def(key).Prop
          v    := ShapeObj.%prop%
-         clr  := (v >= 0) ? (v & 0xFFFFFF) : RGBval(ShapeObj.Color)
+         clr  := (v >= 0) ? (v & 0xFFFFFF) : this._TextRGB(ShapeObj.Shape, RGBval(ShapeObj.Color))
          If NOT seen.Has(clr)
             seen[clr] := 1, list.Push(clr)
       }
       Return list
    }
+   /**
+    * Color of a shape's text, from its main color: a tag's number is black or white
+    * (whichever reads on the tag's color); other text is the main color
+    * @param {Integer} shape - shape type number
+    * @param {Integer} rgb - the shape's main color (RGB)
+    * @returns {Integer} RGB
+    */
+   Static _TextRGB(shape, rgb) => (shape = Shapes.SHAPE_TAG) ? BlackOrWhite(rgb & 0xFFFFFF) & 0xFFFFFF : rgb
    /**
     * Click on an AltColor cell: the color popup (focus handling as ShowColors), with an
     * opacity strip when the cell carries an opacity (Opa)

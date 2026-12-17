@@ -587,6 +587,7 @@ Some defaults are shared by several kinds of shape:
 | Tail Factor                | Tapered arrow only: 0 starts the tail at a point; more makes it flat, that wide as a % of the shaft width where it meets the head (0 to 100%) |
 | Shape, Magnify             | Magnify only: rectangle or ellipse, and how much it enlarges. Its Border Width and Border Opacity are its Thickness and Opacity, so a group with lines or boxes shares them |
 | Border Width, Padding Factor | Fill Text and Left/Right Arrow Text, each a % of the font size, so they grow with the text: the border width (0 to 50%), and the space from the text to the border's inner edge (0 to 200%; none for Fill Text without a border). Changing one doesn't change the other: a wider border grows outward. Fill Text borders fit the letters themselves (capital height to baseline, wider for accents and descenders), not the line's empty spacing |
+| Border Width (Tag)         | Tags: a ring outside the circle (and around a callout's tail), as a % of the font size (0 to 50%). 0 = no border, the default. It shares the cell with Fill Text's Border Width in a group |
 | Font, size, style, alignment | Text, Fill Text and Arrow Text. Outline Text and Tags have their own               |
 | Text opacity               | All text except tags                                                                 |
 
@@ -600,11 +601,13 @@ Some defaults are shared by several kinds of shape:
   bottom of the color popup, and the thin bar under the color dots shows it. Turn the mouse wheel over the Color cell
   to change it in 5% steps. The outline and border opacities are set the same way from their color cells; the
   other opacities (fill, outline text edge) are drop-downs (below).
-- **BD Color** (Fill Text and Left/Right Arrow Text, next to Color): the color of the border. Click to choose it from
+- **BD Color** (Fill Text, Left/Right Arrow Text and Tags, next to Color): the color of the border. Click to choose it from
   the color popup. It follows the text color until one is chosen; right-click and choose **Same as Text Color** to go
   back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings. The
   border's opacity is set in the same popup (the opacity strip), and the thin bar under the dot shows it. With no
-  border (Border None) and BD Fill off the color isn't used, so the cell is faded and does nothing when clicked.
+  border (Border None) and BD Fill off the color isn't used, so the cell is faded and does nothing when clicked; the
+  same when Border Width is 0. On a Tag it is a ring drawn outside the circle, so a see-through circle never shows
+  it twice, and "text color" means the number's color (black or white), the default.
 - **Outline** (arrows with an outline and boxes, next to Color): the outline's color and opacity, chosen in the color
   popup and its opacity strip; the thin bar under the dot shows the opacity, and the wheel over the cell steps it.
   Each shape keeps its own outline color (saved with the snip, undo, Copy/Paste Style). Right-click and choose
@@ -868,7 +871,7 @@ have one, since it already points.
   Drag that handle out of the box and a callout follows it to where you release. Drag it back inside the box to
   remove the callout.
 - The callout style depends on the text type:
-  - **Tag**: the circle and its tail form a filled pin.
+  - **Tag**: the circle and its tail form a filled pin. A tag border (Border Width above 0) runs around the whole pin.
   - **Fill Text with a border** (Rectangle / Rounded Rectangle / Ellipse): a triangular tail with the same fill, and one border
     running around both the box and the tail.
   - **Text, Outline Text and Fill Text without a border**: a straight arrow in the text color, from the edge of the

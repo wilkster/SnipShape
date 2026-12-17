@@ -25,6 +25,14 @@ Class TextShape extends CommonShape {
    Static TagFontStyle    := IniReadValue("Text", "Tag Font Style", "Bold")
    Static TagFontSize     := IniReadValue("Text", "Tag Font Size", 15)
    Static TCOpacity       := IniReadValue("Text", "Tag Center Opacity", 160)
+   ; Tag border, a ring outside the circle (and its callout tail): width as % of the font
+   ; size (0 = none), color (RGB; -1 = the number's color, black or white: the default)
+   ; and opacity.
+   ; On the shape bar it shares the cells of fill text's border (Params FTOLFactor,
+   ; BDColor, FTOLOpacity) but has its own properties and defaults.
+   Static TagBDWidth      := IniReadValue("Text", "Tag Border Percent", 0)
+   Static TagBDColor      := IniReadValue("Text", "Tag Border Color", -1)
+   Static TagBDOpacity    := IniReadValue("Text", "Tag Border Opacity", 255)
    ; Label scheme for new numbered tags: Numbers, Upper Case, Lower Case, Roman
    Static TagScheme       := IniReadValue("Text", "Tag Scheme", "Numbers")
 
@@ -73,6 +81,9 @@ Class TextShape extends CommonShape {
       this._fontColor           := Shapes.DefaultColor(this.Shape)
       this.textOpacity          := TextShape.textOpacity
       this.TCOpacity            := TextShape.TCOpacity
+      this.TagBDWidth           := TextShape.TagBDWidth
+      this.TagBDColor           := TextShape.TagBDColor
+      this.TagBDOpacity         := TextShape.TagBDOpacity
       this.FTOpacity            := TextShape.FTOpacity
       this.FillOutline          := TextShape.FillOutline
       this.FTPadding            := TextShape.FTPadding
@@ -364,7 +375,8 @@ Class TextShape extends CommonShape {
          If (this._IsArrowCallout)
             m := Max(this._ArrowWidth() * 3, this._ArrowGrabWidth() / 2) + 3
          Else
-            m := this._HasFillOutline() ? L.outlineThickness + 3 : 3
+            ; (a tag's border ring: its tip, mitred, reaches up to 2.5 widths past the tip)
+            m := this._HasFillOutline() ? L.outlineThickness + 3 : Ceil(2.5 * (L.tagBorder ?? 0)) + 3
          tip := L.tail[2]
          pts.Push([tip[1], tip[2], Max(m, Cursor.ResizeBox + 2)])
       }
@@ -459,7 +471,7 @@ Class TextShape extends CommonShape {
    _CalloutBase(L) {
       R := L.RCTextF
       If (this.Shape = Shapes.SHAPE_TAG)
-         Return { Kind: "Ellipse", X: R.X1, Y: R.Y1, W: R.W, H: R.H }
+         Return { Kind: "Ellipse", X: R.X1, Y: R.Y1, W: R.X2, H: R.Y2 }   ; a RectF: X2/Y2 = width/height
       If (this._HasFillOutline() AND this.FillOutline = "Ellipse")
          Return { Kind: "Ellipse", X: 0, Y: 0, W: L.bodyW, H: L.bodyH }
       Return { Kind: "Rect", X: 0, Y: 0, W: L.bodyW, H: L.bodyH }
@@ -542,6 +554,79 @@ Class TextShape extends CommonShape {
       U.FillPath(fillBrush)
       If (pen)
          U.DrawPath(pen)
+   }
+
+   /**
+    * ARGB of a tag's border: TagBDColor (-1 = the number's color, black or white, as
+    * the number is drawn: the shape bar's Same as Text Color) at TagBDOpacity
+    * @type {Integer}
+    */
+   _TagBorderARGB {
+      get {
+         rgb := ((this.TagBDColor ?? -1) >= 0) ? (this.TagBDColor & 0xFFFFFF) : BlackOrWhite(this._fontColor & 0xFFFFFF)
+         Return ((this.TagBDOpacity ?? 255) << 24) | (rgb & 0xFFFFFF)
+      }
+   }
+
+   /**
+    * Outline of a callout tag (circle and tail as one shape), grown outward by d pixels
+    * (shrunk for d < 0): the circle grown by d and the tail's sides moved out by d
+    * (_OffsetTail), joined as _FillUnion joins them
+    * @param {Ptr} G - Graphics handle
+    * @param {Object} L - Layout (L.tail set)
+    * @param {Number} d - Pixels outward
+    * @returns {Array} polygon [[x, y], ...]
+    */
+   _TagOutline(G, L, d) {
+      R := L.RCTextF
+      P := GDIp.Path(G)
+      P.AddPathEllipse(R.X1 - d, R.Y1 - d, R.X2 + 2 * d, R.Y2 + 2 * d)   ; RectF: X2/Y2 = width/height
+      body := this._PathPolygon(P)
+      Return this._UnionOutline(body, this._OffsetTail(L.tail, d)) || body
+   }
+
+   /**
+    * A tail triangle with its two sides moved outward by d pixels (inward for d < 0).
+    * The sides meet in a mitre at the tip, limited to 2.5 d from the old tip so a narrow
+    * tail doesn't get a long spike. The base, across the shape's centre, stays hidden.
+    * @param {Array} tail - [[base1], [tip], [base2]] (_TailPolygon)
+    * @param {Number} d - Pixels outward
+    * @returns {Array} [[base1], [tip], [base2]]
+    */
+   _OffsetTail(tail, d) {
+      b1 := tail[1], tp := tail[2], b2 := tail[3]
+      ; Outward unit normal of each side (pointing away from the other base point)
+      n1 := this._SideNormal(b1, tp, b2), n2 := this._SideNormal(b2, tp, b1)
+      ; New tip: on the bisector of the two normals, where the moved sides meet
+      sx := n1[1] + n2[1], sy := n1[2] + n2[2]
+      sl := Sqrt(sx * sx + sy * sy)
+      If (sl < 1e-6)
+         tip := [tp[1] + n1[1] * d, tp[2] + n1[2] * d]
+      Else {
+         ux := sx / sl, uy := sy / sl
+         cosH := ux * n1[1] + uy * n1[2]   ; cos of half the angle between the normals
+         dist := Abs(d) / Max(cosH, 0.4)   ; mitre length, at most 2.5 |d|
+         tip := [tp[1] + ux * dist * (d < 0 ? -1 : 1), tp[2] + uy * dist * (d < 0 ? -1 : 1)]
+      }
+      Return [[b1[1] + n1[1] * d, b1[2] + n1[2] * d], tip, [b2[1] + n2[1] * d, b2[2] + n2[2] * d]]
+   }
+
+   /**
+    * Unit normal of the side from p to tip, on the side away from point q
+    * @param {Array} p - [x, y] start of the side
+    * @param {Array} tip - [x, y] end of the side
+    * @param {Array} q - [x, y] a point on the inner side
+    * @returns {Array} [nx, ny]
+    */
+   _SideNormal(p, tip, q) {
+      dx := tip[1] - p[1], dy := tip[2] - p[2]
+      ln := Sqrt(dx * dx + dy * dy)
+      If (ln < 1e-9)
+         Return [0, 0]
+      nx := -dy / ln, ny := dx / ln
+      If (nx * (q[1] - p[1]) + ny * (q[2] - p[2]) > 0)
+         nx := -nx, ny := -ny
+      Return [nx, ny]
    }
 
    /**
@@ -750,6 +835,7 @@ Class TextShape extends CommonShape {
       emPx             := this.DPIFactor * this._fontSize / 100   ; 1% of the font size, px
       outlineThickness := Round(emPx * (this.FTOLFactor ?? TextShape.FTOLFactor))
       gap := 0   ; text to the body's edge (fill text with a border, arrow text)
+      tagBW := 0 ; a tag's border width (px), a ring outside its circle
       outlineOpacity   := this.FTOLOpacity << 24
       ;----------------------------------------------------------------------
       ; Some preliminary adjustments for certain shapes
@@ -759,7 +845,10 @@ Class TextShape extends CommonShape {
          Case Shapes.SHAPE_TAG:
             ; Tags will be square, enlarge box
             txt.W := txt.H := Max(txt.W, txt.H)
-            pad.l := pad.r := pad.t := pad.b := 0
+            ; The border is a ring outside the circle: room for it all round (0 = none)
+            tagBW := Max(0, emPx * (this.TagBDWidth ?? 0))
+            pad.l := pad.r := pad.t := pad.b := Ceil(tagBW)
+            txt.x += pad.l, txt.y += pad.t
             ; txt.x += pad.r + 1, txt.y += pad.t + 2
          Case Shapes.SHAPE_LEFTARROWTEXT, Shapes.SHAPE_RIGHTARROWTEXT:
             ahFactor.x := 0.95 ; how far the point sticks out (rel to height)
@@ -837,7 +926,7 @@ Class TextShape extends CommonShape {
       Return {
          hFamily: hFamily, hFont: hFont, hFormat: hFormat, StyleCode: StyleCode, Rendering: Rendering,
          RCTextF: RCTextF, txt: txt, pad: pad, ahLen: ahLen, Inset: Inset, gap: gap,
-         outlineThickness: outlineThickness, outlineOpacity: outlineOpacity,
+         outlineThickness: outlineThickness, outlineOpacity: outlineOpacity, tagBorder: tagBW,
          ; Body size: the text rectangle plus the shape's own padding
          bodyW: txt.iW + pad.l + pad.r, bodyH: txt.iH + pad.t + pad.b
       }
@@ -1096,14 +1185,39 @@ Class TextShape extends CommonShape {
          Case Shapes.SHAPE_TAG:
             ; Simplier solid background with black/white text
             fillBrush := GDIp.BrushCreateSolid((this.TCOpacity << 24) | (this._fontColor & 0xFFFFFF))
+            bw := L.tagBorder   ; border ring outside the circle (px), 0 = none
+            ; RCTextF is a GDI+ RectF: X2/Y2 hold its width/height (its .W/.H are X2-X1,
+            ; wrong once the border pads the circle away from 0,0)
             If (L.tail) {
                ; Callout: circle and tail filled as one shape (pin style)
                bodyPath := GDIp.Path(G)
-               bodyPath.AddPathEllipse(RCTextF.X1, RCTextF.Y1, RCTextF.W, RCTextF.H)
+               bodyPath.AddPathEllipse(RCTextF.X1, RCTextF.Y1, RCTextF.X2, RCTextF.Y2)
                this._FillUnion(G, L, bodyPath, fillBrush)
                bodyPath := ""
-            } Else
-               GDIp.FillEllipse(G, fillBrush, RCTextF.X1, RCTextF.Y1, RCTextF.W, RCTextF.H)
+               ; Border: the ring between the pin grown by bw and shrunk half a pixel (it
+               ; overlaps the fill's edge by that, so no light seam shows between them).
+               ; Even-odd fill of the two outlines: no overlap with a see-through fill.
+               If (bw > 0) {
+                  bdBrush := GDIp.BrushCreateSolid(this._TagBorderARGB)
+                  ring := GDIp.Path(G)
+                  ring.SetPathFillMode(0)
+                  ring.AddPathArray(this._TagOutline(G, L, bw), 1)
+                  ring.AddPathArray(this._TagOutline(G, L, -0.5), 1)
+                  ring.FillPath(bdBrush)
+                  ring := ""
+                  GDIp.DeleteBrush(bdBrush)
+               }
+            } Else {
+               GDIp.FillEllipse(G, fillBrush, RCTextF.X1, RCTextF.Y1, RCTextF.X2, RCTextF.Y2)
+               ; Border: a ring from half a pixel inside the circle's edge (no seam) to
+               ; bw outside it, the pen centred between
+               If (bw > 0) {
+                  bdPen := GDIp.CreatePen(this._TagBorderARGB, bw + 0.5)
+                  o := (bw - 0.5) / 2
+                  GDIp.DrawEllipse(G, bdPen, RCTextF.X1 - o, RCTextF.Y1 - o, RCTextF.X2 + 2 * o, RCTextF.Y2 + 2 * o)
+                  GDIp.DeletePen(bdPen)
+               }
+            }
             cColor := BlackOrWhite(this._fontColor & 0xFFFFFF)
             textAltBrush := GDIp.BrushCreateSolid(0xFF000000 | cColor)
             GDIpText.DrawString(G, this._Text, hFont, hFormat, textAltBrush, &RCTextF)

@@ -63,7 +63,7 @@ See [Snipping Overview](UserGuide.md#-snipping-overview).
 - Freehand pens and markers, with smoothing, line types, and convert to line, rectangle or ellipse.
 - Highlighters that adapt to light and dark backgrounds, and a magnifier with an optional callout.
 - Pixelate, blur, Gaussian blur, smudge, and white out/redact tools that adapt to the background.
-- Text, outline text, fill text, arrow text and numbered tags, with callouts.
+- Text, outline text, fill text, arrow text and numbered tags (with an optional border), with callouts.
 - Picture shapes ("stickies") from a folder, a file or the clipboard, with optional drop shadow.
 - Rotate pictures, text, rectangles and ellipses; bend lines and arrows into smooth curves through as many control points as you add.
 - Group selection, align, copy and paste shapes between snips, copy and paste styles.
