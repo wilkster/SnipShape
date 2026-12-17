@@ -287,7 +287,7 @@ Class Shapes {
    /**
     * @description OnEvent DoubleClick callback for an existing shape control: a plain
     *   double-click on a text shape edits its text, on a bent line/arrow makes it
-    *   straight. Anything else is handled as the second click of a pair would have been
+    *   straight, on a bracket puts its tip back (LineShape.Straighten). Anything else is handled as the second click of a pair would have been
     *   (once a DoubleClick handler is registered the control raises it instead of Click).
     *   Only a press that follows a finished click on the same shape, within the system
     *   double-click time, counts as a double-click: a single click on a snip that wasn't
@@ -954,9 +954,13 @@ Class Shapes {
             ; Only add padding for line and body shapes, blurshapes recompute each move
             ;----------------------------------------------------------------------
             pad := ShapeObj.Source = "BlurShape" ? 0 : Shapes.shapePad
-            bndBx := surfSource.FindExtent(X, Y, W, H, pad)
             redraw := lastDraw
             seed   := [X, Y, W, H, pad]
+            ; Line shapes: searched from their whole geometry (a dashed bracket has gaps)
+            If (ShapeObj.Source = "LineShape")
+               bndBx := ShapeObj.DrawnExtent(surfSource, [X1, Y1, X2, Y2], seed*)
+            Else
+               bndBx := surfSource.FindExtent(seed*)
             ; Save the padding (if shape used it) so we know the shape vs window
             ; size differences for moving
          }
@@ -971,7 +975,8 @@ Class Shapes {
             ; (a margin past the edge, so pixels that reached it fit this time)
             Frame({ L: bndBx.X1 - 32, T: bndBx.Y1 - 32, R: bndBx.X2 + 33, B: bndBx.Y2 + 33 })
             redraw(surfSource.G)
-            bndBx := surfSource.FindExtent(seed*)
+            bndBx := ShapeObj.Source = "LineShape" ? ShapeObj.DrawnExtent(surfSource, [X1, Y1, X2, Y2], seed*)
+                                                   : surfSource.FindExtent(seed*)
          }
          ShapeObj.savePadding(bndBx.L, bndBx.T, bndBx.R, bndBx.B)
          ;----------------------------------------------------------------------

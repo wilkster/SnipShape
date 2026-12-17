@@ -367,6 +367,52 @@ Class LineShape extends commonShape {
    }
 
    /**
+    * Box of the shape's geometry, pen width not included: the end points, a bent line's
+    * curve and a bracket's triangle and end ticks. Seeds the pixel extent search
+    * (DrawnExtent), which walks outward only while every column/row has pixels, so on its
+    * own it stops at the first gap of a dashed or dotted line.
+    * @param {Number} X1, Y1, X2, Y2 - end points in drawing order
+    * @returns {Object} {L, T, R, B} in snip coordinates
+    */
+   GeomBox(X1, Y1, X2, Y2) {
+      L := Min(X1, X2), R := Max(X1, X2), T := Min(Y1, Y2), B := Max(Y1, Y2)
+      If (bend := this._BendPoints(X1, Y1, X2, Y2)) {
+         bb := this._BendBox(bend)
+         L := Min(L, bb.L), R := Max(R, bb.R), T := Min(T, bb.T), B := Max(B, bb.B)
+      }
+      If (this.Shape = Shapes.SHAPE_BRACKET) {
+         g := this.BracketGeom(X1, Y1, X2, Y2)
+         ; the bracket's points in its own frame (as Draw), rotated and moved to X1/Y1
+         For pt in [[0, g.notch], [g.s1, 0], [g.c, -g.depth], [g.s1 + g.s2, 0], [g.dX, g.notch]] {
+            x := X1 + pt[1] * g.cos - pt[2] * g.sin, y := Y1 + pt[1] * g.sin + pt[2] * g.cos
+            L := Min(L, x), R := Max(R, x), T := Min(T, y), B := Max(B, y)
+         }
+      }
+      Return { L: L, T: T, R: R, B: B }
+   }
+
+   /**
+    * Pixel extent of the drawn shape, searched outward from its geometry (GeomBox) so the
+    * gaps of a dashed line past the end-point box (bracket triangle, curve) don't stop it
+    * @param {DIBSurface} Surf - surface the shape was drawn on
+    * @param {Array} ends - [X1, Y1, X2, Y2] end points in drawing order (snip coordinates)
+    * @param {Number} X, Y, W, H - end-point box in Surf.FindExtent's coordinates
+    * @param {Number} pad - margin added around the pixels found
+    * @param {Number} [dX=0] - add to a snip X to get Surf.FindExtent's X
+    * @param {Number} [dY=0] - add to a snip Y to get Surf.FindExtent's Y
+    * @returns {Object} Surf.FindExtent's box, with L/T/R/B = the padding past X/Y/W/H
+    */
+   DrawnExtent(Surf, ends, X, Y, W, H, pad, dX := 0, dY := 0) {
+      g := this.GeomBox(ends*)
+      gL := Min(X, Floor(g.L + dX)), gT := Min(Y, Floor(g.T + dY))
+      gR := Max(X + W, Ceil(g.R + dX)), gB := Max(Y + H, Ceil(g.B + dY))
+      ext := Surf.FindExtent(gL, gT, gR - gL, gB - gT, pad)
+      ext.L := Max(0, X - ext.X1), ext.T := Max(0, Y - ext.Y1)
+      ext.R := Max(0, ext.X2 - (X + W)), ext.B := Max(0, ext.Y2 - (Y + H))
+      Return ext
+   }
+
+   /**
     * Redraw a line shape based on existing coordinates and properties
     * Adjust padding dynamicily to ensure we can spill shape beyound coordinates
     */
@@ -392,7 +438,9 @@ Class LineShape extends commonShape {
                Break
             ; Padding the drawn extent needs
             ; NOTE - if we jumped our pen thickness too much this won't be enough padding
-            ext := r.Surf.FindExtent(P.L, P.T, C.W, C.H, Shapes.shapePad)
+            ; (searched from the whole geometry: a dashed line has gaps)
+            ext := this.DrawnExtent(r.Surf, [C.X1, C.Y1, C.X2, C.Y2], P.L, P.T, C.W, C.H
+                                  , Shapes.shapePad, P.L - C.X, P.T - C.Y)
             If (ext.L = P.L AND ext.T = P.T AND ext.R = P.R AND ext.B = P.B)
                Break
             this.savePadding(ext.L, ext.T, ext.R, ext.B)
@@ -912,11 +960,24 @@ Class LineShape extends commonShape {
                    , R: Ceil(Max(P.R, X - (C.X + C.W) + m)), B: Ceil(Max(P.B, Y - (C.Y + C.H) + m)) }
    }
    /**
-    * Make a curved line/arrow straight again (double-click on it, or the shape menu):
-    * removes all its curve points. Can be undone.
-    * @returns {Boolean} true if it was curved (and is now straight)
+    * True if a bracket's tip (Notch control point) was moved from its default place
+    * @returns {Boolean}
+    */
+   NotchMoved => this.Shape = Shapes.SHAPE_BRACKET AND ((this.BrPos ?? "") != "" OR (this.BrDepth ?? "") != "")
+   /**
+    * Make a curved line/arrow straight again, or put a bracket's tip back to its default
+    * place and depth (double-click on it, or the shape menu): removes all the curve
+    * points, or the moved tip. Can be undone.
+    * @returns {Boolean} true if it changed (was curved, or its tip was moved)
     */
    Straighten() {
+      If (this.NotchMoved) {
+         this.PostAction(UnDo.RESIZE_SHAPE)
+         this.BrPos := this.BrDepth := ""   ; "" = default (BracketGeom)
+         this.Refresh()
+         focusBorder.Sync(this)
+         Return true
+      }
       If (NOT this.IsCurved)
          Return false
       this.PostAction(UnDo.RESIZE_SHAPE)
