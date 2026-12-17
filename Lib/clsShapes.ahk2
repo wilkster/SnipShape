@@ -323,8 +323,10 @@ Class Shapes {
    /**
     * Called from lButton callback if we have an active Snip
     * and a drawing mode is active.
-    * 
-    * Calls either the Draw function or differernt Text functions
+    *
+    * Calls either the Draw function or differernt Text functions. For drawn shapes a
+    * press that is released without dragging (a click) exits draw mode instead, before
+    * any shape control is made (_DragStart).
     * @param {GuiSnip} SnipObj - Snip Object that is currently active
     */
    Static InitateDrawHandler(SnipObj) {
@@ -354,7 +356,8 @@ Class Shapes {
             ; DllCall("ReleaseCapture")
             PostMessage(WM_NCLBUTTONDOWN, 2, , hWnd)
          Case Shapes.SHAPE_CROP, Shapes.SHAPE_SLICE, Shapes.SHAPE_EXTEND:
-            changed := Shapes.Draw(SnipObj,DrawMode)
+            If (pressPoint := this._DragStart(SnipObj))
+               changed := Shapes.Draw(SnipObj, DrawMode, , pressPoint)
             Snips.SetDrawMode(0)
          Case Shapes.SHAPE_TAG:
             changed := Shapes.DrawTag(SnipObj, Shapes.DefaultColor(Shapes.SHAPE_TAG), Factor)
@@ -362,7 +365,12 @@ Class Shapes {
             changed := Shapes.AddDispText(SnipObj.hWnd, DrawMode, , Factor)
 
          Default : ; All other shapes
-            changed := Shapes.Draw(SnipObj, DrawMode, Factor)
+            ; A click without a drag exits draw mode before any shape is made
+            If NOT (pressPoint := this._DragStart(SnipObj)) {
+               Snips.SetDrawMode(0)
+               Return
+            }
+            changed := Shapes.Draw(SnipObj, DrawMode, Factor, pressPoint)
       }
       ; Update the clipboard automatically if that mode is enabled
       If (changed AND Snips.UpdateClipboard) {
@@ -370,6 +378,21 @@ Class Shapes {
          SnipObj.flashBorder()
       }
       Return
+   }
+
+   /**
+    * With the left button down on a snip, wait until the mouse leaves the system drag
+    * rectangle (SM_CXDRAG x SM_CYDRAG) or the button is released (SnipDrag.DragDetect).
+    * The press point is taken first: by the time a drag is detected the mouse has
+    * already moved a few pixels from it.
+    * @param {GuiSnip} SnipObj - Snip that was pressed on
+    * @returns {Object|Integer} the press point {X, Y} in snip window coordinates if the
+    *   press became a drag, 0 if it was a click (button released first)
+    */
+   Static _DragStart(SnipObj) {
+      MouseGetWindowPos(SnipObj.hWnd, &wX, &wY)
+      MouseGetScreenPos(&sX, &sY)
+      Return SnipDrag.DragDetect(SnipObj.hWnd, sX, sY) ? {X: wX, Y: wY} : 0
    }
 
    /**
@@ -519,9 +542,12 @@ Class Shapes {
     * @param {GuiSnip} SnipObj Object Handle for the snip
     * @param {commonShape} ShapeObj Canned Shape Number or Existing Shape Object
     * @param baseThicknessOrFactor Factor to pass to shape (thickness, blur values...)
-    * @returns Nothing
+    * @param {Object} [pressPoint=0] - New shapes: where the button was pressed {X, Y}
+    *   (snip window coordinates), used as the start point instead of the mouse position
+    *   (after DragDetect the mouse is already a few pixels away)
+    * @returns {Integer} 1 when the draw ran (valid shape or not), nothing if no shape was given
     */
-   static Draw(SnipObj, ShapeObj, baseThicknessOrFactor := 1) {
+   static Draw(SnipObj, ShapeObj, baseThicknessOrFactor := 1, pressPoint := 0) {
       Static canvasGui := 0, canvasHwnd := 0
       ; All window relative
       Static shapeStart := {X:0, Y:0} ; Location where first click is done (window)
@@ -529,7 +555,10 @@ Class Shapes {
       Static mouseOld   := {X:0, Y:0} ; Copy of prior mouseNew, used to detect delta movement
       Static pressedKey :="lButton"
       this.ColorQueue.Length := 0
-      MouseGetWindowPos(SnipObj.hWnd, &shapeStart.X, &shapeStart.Y)
+      If (pressPoint)
+         shapeStart.X := pressPoint.X, shapeStart.Y := pressPoint.Y
+      Else
+         MouseGetWindowPos(SnipObj.hWnd, &shapeStart.X, &shapeStart.Y)
       SnipObj.GetPos(&winX, &winY, &winW, &winH)
       DPIFactor      := WinDPI(SnipObj.hWnd)/96
       snapGrid       := DPIFactor * 10
@@ -999,11 +1028,9 @@ Class Shapes {
          ShapeObj.Cleanup()
       } else {
          ;----------------------------------------------------------------------
-         ; Not valid shape, reset draw mode and hide this shape if visible. We
-         ; can fall through here with a visible shape if we only click on the
-         ; surface to exit draw mode. Control will be recycled. Normally not
-         ; used since shape shouldn't be visible yet anyway.
-         ; This can happen if we just click on the surface to exit draw mode
+         ; Not valid shape (too small), reset draw mode and close the shape (the
+         ; control is recycled). A plain click no longer gets here: InitateDrawHandler
+         ; exits draw mode on a click before a shape is made (_DragStart)
          ;----------------------------------------------------------------------
          If IsSet(ShapeObj) {
             ShapeObj.Close(true)
