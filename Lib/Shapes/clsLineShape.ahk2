@@ -46,6 +46,8 @@ Class LineShape extends commonShape {
             this.LineType := Shapes.ShapeLineType
             If (this.Shape = Shapes.SHAPE_CONNECT)
                this.ConnectStart := Shapes.ConnectStart, this.ConnectEnd := Shapes.ConnectEnd
+            If (this.Shape = Shapes.SHAPE_BRACKET)
+               this.BracketForm := Shapes.BracketForm   ; "Bracket" or "Brace"
          Default:
       }
    }
@@ -88,7 +90,10 @@ Class LineShape extends commonShape {
          Case Shapes.SHAPE_BRACKET:
             GDIp.SetPenLineJoin(this.pPrime, 2)  ;1=bevel, 2=rounded
             GDIp.SetPenAlignment(this.pPrime, 0) ; center
-            GDIp.SetPenLineCaps(this.pPrime, 3, 3) ; triangles
+            ; Bracket: triangle ends; brace: flat ends, cut square across the stroke (as
+            ; a typeset brace)
+            cap := (this.BracketForm ?? "Bracket") = "Brace" ? 0 : 3
+            GDIp.SetPenLineCaps(this.pPrime, cap, cap)
 
          Case Shapes.SHAPE_LINE:
             GDIp.SetPenAlignment(this.pPrime, 0) ; doesn't matter
@@ -288,10 +293,21 @@ Class LineShape extends commonShape {
             ; pArray := [[0, notch], [0, 0], [(0.5 - pOffset) * dX, 0], [dX / 2, -notch], [(0.5 + pOffset) * dX, 0], [dX, 0], [dX, +notch]]
             ;    |_____________  _______________|
             ;                  \/
-            pArray := [[0, notch], [0, 0], [s1, 0], [B.c, -B.depth], [s1 + B.s2, 0], [dX, 0], [dX, +notch]]
-            ; Translate/Rotate and Draw the points into the current context
             oPath := GDIp.Path(G)
-            oPath.AddPathArray(pArray, 0)
+            If (this.BracketForm ?? "Bracket") = "Brace" {
+               ; Curly brace: curls at the ends and into the tip. Each half is one figure
+               ; (GDI+ joins its curls with a straight line); the right half starts a new
+               ; one, so both end at the tip with a flat cap: a flat tip, as typeset
+               For bz in this._BraceSegs(B) {
+                  If (A_Index = 3)
+                     GDIp.StartPathFigure(oPath.pPath)
+                  oPath.AddPathBezier(bz)
+               }
+            } Else {
+               pArray := [[0, notch], [0, 0], [s1, 0], [B.c, -B.depth], [s1 + B.s2, 0], [dX, 0], [dX, +notch]]
+               oPath.AddPathArray(pArray, 0)
+            }
+            ; Translate/Rotate and Draw the points into the current context
             ; Rotate the bracket (around graphics origin), then translate to the start point
             oPath.TranslateRotatePath(B.Ang, X1, Y1)
             oPath.DrawPath(this.pPrime)
@@ -938,6 +954,37 @@ Class LineShape extends commonShape {
       Ang := myAngle(Y2 - Y1, X2 - X1)
       Return { dX: dX, notch: notchSize, s2: s2, c: c, s1: (dX - s2) / 2 + (c - dX / 2), depth: depth
              , Ang: Ang, cos: Cos(Ang * 0.017453292519943), sin: Sin(Ang * 0.017453292519943) }
+   }
+   /**
+    * Curly brace (BracketForm "Brace") in the bracket's own frame (BracketGeom): from each
+    * end tick a quarter curl onto the line, and from the line a quarter curl up into the
+    * tip at (c, -depth), where the two halves meet in a point. Curl sizes follow the end
+    * tick depth and the tip depth, limited by the length of each half. The points stay
+    * inside the bracket's box (GeomBox).
+    * @param {Object} B - BracketGeom
+    * @returns {Array} four cubic Beziers [[p0], [c1], [c2], [p3]], start to end
+    */
+   _BraceSegs(B) {
+      Static k := 0.448   ; 1 - 0.552: control points of a quarter ellipse
+      c := B.c, n := B.notch, dp := Max(B.depth, 0)
+      segs := []
+      ; Each half from its end (e) toward the tip: dir = +1 for the left, -1 for the right
+      For e in [0, B.dX] {
+         dir  := (e = 0) ? 1 : -1
+         half := Abs(c - e)
+         rEnd := Min(n, half * 0.4)    ; end curl, along the line
+         rMid := Min(dp, half * 0.5)   ; tip curl, along the line
+         endCurl := [[e, n], [e, k * n], [e + dir * k * rEnd, 0], [e + dir * rEnd, 0]]
+         tipCurl := [[c - dir * rMid, 0], [c - dir * k * rMid, 0], [c, -k * dp], [c, -dp]]
+         If (dir = 1) {
+            segs.Push(endCurl, tipCurl)
+         } Else {
+            ; drawn from the tip to the end: both curves reversed, in reverse order
+            For bz in [tipCurl, endCurl]
+               segs.Push([bz[4], bz[3], bz[2], bz[1]])
+         }
+      }
+      Return segs
    }
    /**
     * Snip position of the bracket's triangle tip

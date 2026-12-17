@@ -21,7 +21,8 @@ Class StylePics {
    Static Has(d) => this._Drawers.Has(d.Param)
    ; Param -> drawer method name
    Static _Drawers := Map("ConnectStart", "_End", "ConnectEnd", "_End", "ArrowStart", "_End", "ArrowEnd", "_End",
-      "MagnifyForm", "_Form", "Alignment", "_Align", "LineType", "_Line", "FontStyle", "_FontStyle", "FontName", "_FontName", "FillOutline", "_Form")
+      "MagnifyForm", "_Form", "Alignment", "_Align", "LineType", "_Line", "FontStyle", "_FontStyle", "FontName", "_FontName", "FillOutline", "_Form",
+      "BracketForm", "_Bracket")
    ; Picture popups (ShapeStyles Show "Gallery"), by Param: columns, cell size in the popup
    ; and the bar cell's width (96 DPI). Line width in the popup: Pen (x scale).
    Static Gallery := Map(
@@ -113,6 +114,45 @@ Class StylePics {
       cy := rc.Y + rc.H / 2
       x1 := rc.X + inset, x2 := rc.X + rc.W - inset
       GDIp.DrawLine(G, pen, x1, cy, x2, cy)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Bracket form: a straight bracket with a triangle tip, or a curly brace, lying flat
+    * with its tip up (the same geometry LineShape draws)
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - "Bracket" or "Brace"
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width
+    */
+   Static _Bracket(G, d, value, rc, argb, scale, pw) {
+      w := rc.W * 0.8, h := rc.H * 0.6
+      ; LineShape.BracketGeom's fields, for a bracket w long: ticks down, tip up
+      s2 := w * 0.2
+      B := { dX: w, notch: h * 0.4, c: w / 2, depth: h * 0.6, s2: s2, s1: (w - s2) / 2 }
+      x0 := rc.X + (rc.W - w) / 2, y0 := rc.Y + (rc.H - h) / 2 + B.depth
+      pen := GDIp.CreatePen(argb, 1.5 * scale)
+      GDIp.SetPenLineJoin(pen, 2)
+      oPath := GDIp.Path(G)
+      If (value = "Brace") {
+         For bz in LineShape.Prototype._BraceSegs(B) {
+            If (A_Index = 3)   ; right half: its own figure, as LineShape draws it
+               GDIp.StartPathFigure(oPath.pPath)
+            pts := []
+            For p in bz
+               pts.Push([x0 + p[1], y0 + p[2]])
+            oPath.AddPathBezier(pts)
+         }
+      } Else {
+         pts := []
+         For p in [[0, B.notch], [0, 0], [B.s1, 0], [B.c, -B.depth], [B.s1 + s2, 0], [w, 0], [w, B.notch]]
+            pts.Push([x0 + p[1], y0 + p[2]])
+         oPath.AddPathArray(pts, 0)
+      }
+      oPath.DrawPath(pen)
+      oPath := ""
       GDIp.DeletePen(pen)
    }
    /**

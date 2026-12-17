@@ -581,6 +581,7 @@ Some defaults are shared by several kinds of shape:
 | Outline color, opacity and width | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline). The color starts as `Outline Color` in Settings (Silver) |
 | Start, End                 | Arrow and arc arrow: each end is a filled or open arrowhead, flat, round, pointed, or a circle, square or diamond |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
+| Form (bracket)             | Bracket only: a straight bracket with a triangle tip, or a curly brace. Both have the same ends and tip, so switching keeps the tip where it is. The default for new brackets is `Bracket form` in Settings (Shapes: General) |
 | Line                       | The line type: solid, dash, dot, dash dot or dash dot dot (the bar and its picture popup draw each one; the right-click list shows them as ──── ─ ─ ─ ···· ─ · ─ · ─ ·· ─ ··). Arrow and arc arrow share one default; lines, connectors, brackets, rectangles and ellipses share another; Pen and Wide Pen share a third (`Pen line type` in Settings). A pen stroke converted to a shape keeps its line type. A group of both shares the cell. Outlines follow the dashes |
 | Blur amount, Block Size    | Blur, Gaussian Blur and Smudge; Pixelate. One scale (1 to 60, in picture pixels) for all three, so the same value obscures about as much with each, on any monitor scale |
 | Roundness                  | Rectangles only                                                                      |
@@ -762,7 +763,7 @@ can be changed); plain arrows still open and can be edited.
 | R   | Creates an outlined rectangle, shift to keep square. Set its corners with **Roundness** on the shape bar |
 | E   | Creates an outlined ellipse/circle, shift to keep a circle, draws from center out |
 | [   | Creates a connector line (vert/horz segments only)                                |
-| ]   | Creates a bracket/brace                                                           |
+| ]   | Creates a bracket/brace (**Form** on the shape bar picks which)                   |
 
 There is one rectangle. Its **Roundness** (0 to 10) sets the corners: 0 is square, 2 is the look of the old rounded
 rectangle, 10 gives fully round ends. The separate rounded rectangle (D) is gone. Square rectangles in saved snips open
