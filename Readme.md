@@ -48,7 +48,7 @@ mark up the snip.
 - Snip a window or a control by pointing at it, the active window, the window under the mouse, or the whole monitor.
   Windows 11 rounded corners are kept.
 - Snip the last area again, or capture after a 3, 5 or 10 second delay for menus and tooltips.
-- Scrolling capture: scroll a long page down or up and it is grabbed each time it stops (or grab by hand), with an
+- Scrolling capture: scroll a long page down or up and it is grabbed as you go and each time it stops (or grab by hand), with an
   overlap meter showing how far is safe; the pieces are joined into one tall snip (up to 16384 pixels).
 - Capture straight to the clipboard, or OCR the selected area to text or a table (HTML and tab-separated text; tilted photos and scans are straightened first).
 - Open pictures from the clipboard, a file dialog, or Explorer's right-click menu as snips.

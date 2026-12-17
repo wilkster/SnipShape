@@ -46,8 +46,18 @@
    (repeating content: list rows, table cells), or the fuzzy result isn't distinct (a
    blank band). Both shifts are returned; the caller can pick by the previous step.
 
+   In place: shift 0 is scored like the others (votes over the band) but never stitched.
+   When it scores MIN_SCORE or more and comes within 90% of the best exact shift (a
+   repeating table fits a whole period off about as well), or no shift is accepted (exact
+   or fuzzy), nothing scrolled: only something changed where it stands (a minimap or
+   scrollbar highlight fading out, a caret, a hover). With no shift accepted, frames that
+   differ in only one strip of four or more count too, even when the rest is too blank to
+   vote. That is NOCHANGE with score = shift 0's (or the share of unchanged strips) and
+   top/bottom as found, not NOMATCH.
+
    Returns
-      0  NOCHANGE   every row is equal at the same place (top = height)
+      0  NOCHANGE   every row is equal at the same place (top = height), or nothing moved
+                    and only a strip changed in place (score > 0, see In place)
       1  EXACT      shift, score, votes (shift2/score2: the best shift more than 1 row away)
       2  FUZZY      shift + half / 2, diff (shift2/diff2: the best more than 2 rows away)
      -1  NOMATCH    no shift good enough (scrolled too far, or a different page)
@@ -110,6 +120,9 @@ static void RowHashes(const uint8_t *bits, int width, int height, int stride, in
 static int StaticRow(const uint32_t *hA, const uint32_t *hB, int height, int strips, int y);
 static int PlainRow(const uint32_t *iA, const uint32_t *iB, int height, int strips, int y);
 static inline int CountVotes(const uint32_t *hB, const uint32_t *hA, const uint32_t *iB, int n);
+static int InPlace(ScrollCtx *ctx, int score0);
+static int NotMoved(ScrollCtx *ctx, int score0, const uint32_t *hA, const uint32_t *hB,
+                    int height, int strips, int fail);
 static inline uint32_t SumAbsDiff(const uint16_t *a, const uint16_t *b, int n);
 static inline uint32_t SumAbsDiffHalf(const uint16_t *b, const uint16_t *a, int n);
 
@@ -179,6 +192,24 @@ __stdcall int ScrollMatch(ScrollCtx *ctx)
       return SM_NOMATCH;
    int *byShift = perShift + 2 * h + 1;
 
+   // Shift 0 over the whole band: only ever answers NOCHANGE (see In place)
+   int score0 = 0;
+   {
+      int votes = 0;
+      for (int s = 0; s < S; s++)
+      {
+         intptr_t i = (intptr_t)s * h + top;
+         votes += CountVotes(hashB + i, hashA + i, infoB + i, band);
+      }
+      int possB = cntB[hb] - cntB[top];
+      int possA = cntA[hb] - cntA[top];
+      int poss = possA > possB ? possA : possB;
+      if (votes >= MIN_VOTES && poss > 0)
+         score0 = (int)((int64_t)votes * 1000 / poss);
+      if (score0 < MIN_SCORE)
+         score0 = 0;
+   }
+
    // Exact: count votes for every shift, both ways
    int best = 0, bestScore = -1, bestVotes = 0;
    for (int d = -maxShift; d <= maxShift; d++)
@@ -224,6 +255,8 @@ __stdcall int ScrollMatch(ScrollCtx *ctx)
    ctx->votes = bestVotes;
    if (bestScore >= MIN_SCORE)
    {
+      if (score0 && score0 * 10 >= bestScore * 9)
+         return InPlace(ctx, score0);
       if (secondScore * 10 >= bestScore * 9)
          return SM_AMBIGUOUS;
       return best < 0 ? SM_UP : SM_EXACT;
@@ -235,13 +268,13 @@ __stdcall int ScrollMatch(ScrollCtx *ctx)
    // padding (blank page in both frames), that band is too short to trust: no fuzzy match.
    // Needs a quarter of the band to overlap: a luma match over a few rows proves little.
    if ((topRun - top) + (bottomRun - bottom) > band / 4)
-      return SM_NOMATCH;
+      return NotMoved(ctx, score0, hashA, hashB, h, S, SM_NOMATCH);
    top = topRun;
    hb = h - bottomRun;
    band = hb - top;
    int fuzzyMax = band - (minOverlap > band / 4 ? minOverlap : band / 4);
    if (fuzzyMax < 1)
-      return SM_NOMATCH;
+      return NotMoved(ctx, score0, hashA, hashB, h, S, SM_NOMATCH);
    int *byHalf = perShift + 2 * h + 1;
    int64_t bestDiff = -1;
    best = 0;
@@ -292,10 +325,10 @@ __stdcall int ScrollMatch(ScrollCtx *ctx)
    ctx->diff = (int)bestDiff;
    ctx->diff2 = (int)secondDiff;
    if (best == 0 || bestDiff > fuzzyLimit)
-      return SM_NOMATCH;
+      return NotMoved(ctx, score0, hashA, hashB, h, S, SM_NOMATCH);
    // Distinct: the next best more than 2 rows away at least 1.5x and 0.2 luma worse
    if (second && secondDiff < bestDiff * 3 / 2 + 20)
-      return SM_AMBIGUOUS;
+      return NotMoved(ctx, score0, hashA, hashB, h, S, SM_AMBIGUOUS);
    return best < 0 ? SM_UP : SM_FUZZY;
 }
 
@@ -303,6 +336,45 @@ __stdcall int ScrollMatch(ScrollCtx *ctx)
    Hash and informative flag of every strip row, luma sum of every block row, and prefix
    counts of informative strip rows: prefix[y] = count in rows 0 .. y - 1.
 */
+/*
+   Answer NOCHANGE for a frame where nothing scrolled but a strip changed in place: shift 0
+   scored score0 (see In place in the header)
+*/
+static int InPlace(ScrollCtx *ctx, int score0)
+{
+   ctx->shift = ctx->shift2 = ctx->score2 = 0;
+   ctx->half = ctx->diff = ctx->diff2 = 0;
+   ctx->score = score0;
+   return SM_NOCHANGE;
+}
+
+/*
+   No shift was accepted: NOCHANGE if shift 0 scored (score0), or if every difference
+   between the frames is in one strip of four or more (the rest is equal row for row, even
+   where too blank to vote: a minimap beside a mostly blank page); else fail
+*/
+static int NotMoved(ScrollCtx *ctx, int score0, const uint32_t *hA, const uint32_t *hB,
+                    int height, int strips, int fail)
+{
+   if (!score0 && strips >= 4)
+   {
+      int changed = 0;
+      for (int s = 0; s < strips; s++)
+      {
+         const uint32_t *a = hA + (intptr_t)s * height, *b = hB + (intptr_t)s * height;
+         for (int y = 0; y < height; y++)
+            if (a[y] != b[y])
+            {
+               changed++;
+               break;
+            }
+      }
+      if (changed * 4 <= strips)
+         score0 = 1000 * (strips - changed) / strips;
+   }
+   return score0 ? InPlace(ctx, score0) : fail;
+}
+
 static void RowHashes(const uint8_t *bits, int width, int height, int stride, int strips,
                       int blocks, uint32_t *hash, uint16_t *luma, uint32_t *info, int *prefix)
 {

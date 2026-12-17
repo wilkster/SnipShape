@@ -153,7 +153,8 @@ and joins the pieces into one tall snip.
 2. A ring marks the area and a small bar appears under it (above it, or inside it, when there is no room). The ring
    and bar are never in the picture. Drag the bar by its text to move it.
 3. Scroll, keeping part of the last view on screen, and pause. With **Auto** on (the button on the bar, on by
-   default) the view is grabbed by itself once it stops moving; moves of a few pixels are not grabbed. You can also
+   default) the view is grabbed by itself once it stops moving, and also while you are still scrolling once half of
+   the last grab has gone by, so a long steady scroll doesn't lose its place; moves of a few pixels are not grabbed. You can also
    grab by hand at any time with **Grab** (or right-click or press Space with the mouse inside the area). Repeat.
    Other keys, and Space with the mouse outside the area, still go to the app, so you can scroll with the keyboard.
    - **Overlap meter:** while the view is away from the last grab, the bar shows how much of the last grab is still
@@ -190,7 +191,8 @@ The bar shows the height so far and what the last grab did:
 - The picture is at most 16384 pixels tall. That is the largest snip window SnipShape can show.
 - Whether Auto starts on is **Scrolling capture: grab automatically** on the Capture page of the
   [Settings window](#️-settings-window). The Auto button changes it for the current capture only.
-- With Auto on, wait for the grab (the bar says "Added N px") before scrolling on. Content that keeps moving by itself
+- With Auto on you can scroll steadily: grabs are taken as you go. A single jump of more than the area (Page Down, a
+  hard flick) can still leave nothing in common: scroll back a little. Content that keeps moving by itself
   (a video, an animation) still settles once the scroll position has held for a few polls.
 - Animations, videos, blinking cursors and pop-ups that move as you scroll can stop a grab from matching. Pause them or
   pick an area without them.

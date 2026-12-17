@@ -16,7 +16,8 @@
  *   - a poll timer (PollMs) that captures the region while it runs: the overlap meter on the
  *     bar and the ring's color say how much of the last grab is still showing, and with
  *     Auto on (the bar's Auto button; AutoGrab setting = its start state) a frame is grabbed
- *     by itself once the view stops moving
+ *     by itself once the view stops moving, or while it still moves once the overlap is down
+ *     to MovingGrabAt
  * The first frame is grabbed at once. A grab that matches the last accepted frame (EXACT or
  * FUZZY) adds the rows that are new; any other answer (no change, wrong way, too far, not
  * sure) is reported on the bar and the frame is dropped.
@@ -66,6 +67,7 @@ Class ScrollCapture extends DrawnBar {
    Static SettleShifts := 3     ; or: the same shift this many polls in a row (an animation
                                 ; or a blinking caret in view keeps the pixels changing)
    Static AutoMinShift := 8     ; px at 100%: a smaller move isn't grabbed by itself
+   Static MovingGrabAt := 0.5   ; Auto: grab while still scrolling once the overlap is down to this
    ; Meter / ring colors: overlap at least OverlapTick, at least half that, too little
    Static MeterColors := { Good: 0xFF22B14C, Low: 0xFFFFB000, Bad: 0xFFE53935 }
 
@@ -321,8 +323,9 @@ Class ScrollCapture extends DrawnBar {
    ; Poll timer: overlap meter and auto grab
    ;----------------------------------------------------------------------
    /**
-    * Capture the region; when it changed, match it with the last grab (meter); when it has
-    * stopped moving and Auto is on, grab it or say why not, once per resting view
+    * Capture the region; when it changed, match it with the last grab (meter). With Auto on:
+    * grab it while still moving once the overlap is down to MovingGrabAt, and when it has
+    * stopped moving grab it or say why not, once per resting view
     */
    Static _Tick() {
       ; Keys wait for it (a few ms), so Cancel/Done never run in the middle of a poll
@@ -343,6 +346,15 @@ Class ScrollCapture extends DrawnBar {
             this._shiftRun := run ? this._shiftRun + 1 : 0
             this._live := r
             this._SetMeter()
+            ; Still moving but half the overlap is gone: grab now, before the next polls
+            ; carry the view past the last grab (Auto only; a refused grab keeps the meter)
+            If (this._auto AND NOT this._cut AND IsObject(r) AND (r.Status = 1 OR r.Status = 2)
+               AND this._OverlapPct(r) <= 100 * this.MovingGrabAt) {
+               this._poll := 0              ; hNow goes to _Accept: kept or freed here
+               If NOT this._Accept(hNow, r)
+                  this._poll := hNow
+               this.Redraw()
+            }
          } Else
             this._stable++
          settled := this._stable >= this.SettlePolls - 1 OR this._shiftRun >= this.SettleShifts - 1
@@ -368,6 +380,17 @@ Class ScrollCapture extends DrawnBar {
       }
    }
    /**
+    * Share of the scrolling band the view still has in common with the last grab
+    * @param {Object} r - An EXACT or FUZZY result from _Match
+    * @returns {Integer} 0..100
+    */
+   Static _OverlapPct(r) {
+      hdr := this._hdr >= 0 ? this._hdr : Max(r.TopRun, r.Top)
+      ftr := this._ftr >= 0 ? this._ftr : Max(r.BottomRun, r.Bottom)
+      band := Max(1, this.Region.H - hdr - ftr)
+      Return Max(0, Min(100, Round(100 * (band - r.Shift) / band)))
+   }
+   /**
     * Meter text and color from the last changed poll's match, on the bar and the ring
     */
    Static _SetMeter() {
@@ -376,11 +399,7 @@ Class ScrollCapture extends DrawnBar {
          C := this.MeterColors
          Switch r.Status {
             Case 1, 2:
-               H := this.Region.H
-               hdr := this._hdr >= 0 ? this._hdr : Max(r.TopRun, r.Top)
-               ftr := this._ftr >= 0 ? this._ftr : Max(r.BottomRun, r.Bottom)
-               band := Max(1, H - hdr - ftr)
-               pct := Max(0, Min(100, Round(100 * (band - r.Shift) / band)))
+               pct := this._OverlapPct(r)
                meter := { Text: "Overlap " pct "%",
                   Color: pct >= 100 * this.OverlapTick ? C.Good : pct >= 50 * this.OverlapTick ? C.Low : C.Bad }
             Case -4:
