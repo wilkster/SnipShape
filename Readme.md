@@ -12,7 +12,8 @@ additional windows.
 
 Editing works differently from most editors: moving the cursor over a shape
 shows its focus rectangle, and you can move or resize it right away without
-clicking on it first.
+clicking on it first. Editing mode is full time, annotation is never baked
+into the snip unless you export or copy to clipboard.
 
 It has full Undo/Redo, and saves PNG files with sidecar data to allow round-trip
 editing, while still preserving the normal PNG screenshot/annotation data for use
