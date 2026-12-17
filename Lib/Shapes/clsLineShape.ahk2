@@ -187,12 +187,25 @@ Class LineShape extends commonShape {
                Else
                   oPath.AddPathLine(dX1, dY1, dX2, dY2)
                oPath.WidenPath(this.pPrime)
-               oPath.DrawPath(this.pOutline)
-               ; If we are not opaque we have to remove the arrow-head inside lines from the shape
-               ; by overwriting the inside of the path before drawing the translucent line to fill it
+               ; The widened shaft and head are overlapping figures: merge them into their
+               ; outer edge only, or the outline (and the seam band below) follows their
+               ; inside edges too, which show through a translucent line
+               oPath.PathOutline(0.25)
+               ; Not opaque: the outline's inner half and the head's inside lines would show
+               ; through the translucent line, so draw the outline only outside the fill
                If (this.shapeOpacity < 255) {
-                   oPath.SolidFillPath(this.blankBrush)
-               }
+                  GDIp.SetClipPath(G, oPath.pPath, 4)       ; exclude the fill
+                  ; Add back a band 1px each side of the fill's edge, so the outline reaches under the
+                  ; fill's antialiased edge (the clip edge is not antialiased: background showed through)
+                  pSeam := GDIp.ClonePath(oPath.pPath)
+                  pPen := GDIp.CreatePen(0xFF000000, 2)
+                  GDIp.WidenPath(pSeam, pPen)
+                  GDIp.SetClipPath(G, pSeam, 2)             ; 2 = CombineModeUnion
+                  GDIp.DeletePen(pPen), GDIp.DeletePath(pSeam)
+                  oPath.DrawPath(this.pOutline)
+                  GDIp.ResetClip(G)
+               } Else
+                  oPath.DrawPath(this.pOutline)
                oPath := ""
             }
             If (bend)
@@ -231,14 +244,23 @@ Class LineShape extends commonShape {
                Ang := myAngle(Y2 - Y1, X2 - X1)
                oPath.TranslateRotatePath(Ang, X1, Y1)
             }
-            ; HACK - we center on the path, so we overlap it by half. Which is ok for opacity=255, but we get blending otherwise
             If (this.pOutline) {
-               If (this.shapeOpacity < 255)
-                   GDIp.SetCompositingMode(G, 1) ; not a fan, but will work to stop the blending
-               ; oPath.WidenPath(this.pOutline) ; Leaves a hole in the middle since the path is replaced by the outline of the pen
-               oPath.DrawPath(this.pOutline)
-            }
-            oPath.FillPath(this.fBrush)
+               If (this.shapeOpacity < 255) {
+                  GDIp.SetClipPath(G, oPath.pPath, 4)       ; exclude the fill
+                  ; Add back a band 1px each side of the fill's edge, so the outline reaches under the
+                  ; fill's antialiased edge (the clip edge is not antialiased: background showed through)
+                  pSeam := GDIp.ClonePath(oPath.pPath)
+                  pPen := GDIp.CreatePen(0xFF000000, 2)
+                  GDIp.WidenPath(pSeam, pPen)
+                  GDIp.SetClipPath(G, pSeam, 2)             ; 2 = CombineModeUnion
+                  GDIp.DeletePen(pPen), GDIp.DeletePath(pSeam)
+                  oPath.DrawPath(this.pOutline)
+                  GDIp.ResetClip(G)
+               } else
+                  oPath.DrawPath(this.pOutline) ; Outline
+            }            
+
+            oPath.FillPath(this.fBrush) ; colored fill
             oPath := ""
 
          Case Shapes.SHAPE_CONNECT:
