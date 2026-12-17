@@ -596,10 +596,10 @@ Some defaults are shared by several kinds of shape:
   drawing it is the color of that kind of shape, see [🌈 Colors](#-colors). Several dots mean the selected shapes have
   different colors. Right-click it and choose **Use This Color for All New Shapes** to make the color shown the default
   for every kind of shape except highlighters (not offered when it shows several colors).
-  The color's **opacity** (Opacity, or Text Opacity for text) has no slider of its own: it is set with the strip at the
+  The color's **opacity** (Opacity, Text Opacity for text, or Center Opacity for a Tag's circle) has no slider of its own: it is set with the strip at the
   bottom of the color popup, and the thin bar under the color dots shows it. Turn the mouse wheel over the Color cell
   to change it in 5% steps. The outline and border opacities are set the same way from their color cells; the
-  other opacities (fill, tag center, outline text edge) are drop-downs (below).
+  other opacities (fill, outline text edge) are drop-downs (below).
 - **BD Color** (Fill Text and Left/Right Arrow Text, next to Color): the color of the border. Click to choose it from
   the color popup. It follows the text color until one is chosen; right-click and choose **Same as Text Color** to go
   back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings. The
@@ -618,10 +618,10 @@ Some defaults are shared by several kinds of shape:
   font at sizes in proportion): click a preset to use it, or drag the slider (the shapes change as you drag, and
   releasing the button closes the drop-down). The mouse wheel over the drop-down or the cell steps the value; `Esc`
   puts the old value back and closes it. One opening is one undo step. Right-click the cell for a list of values.
-- **Fill Opacity** (boxes, Fill Text and Arrow Text), **Center Opacity** (Tag) and **Edge Opacity** (Outline Text)
+- **Fill Opacity** (boxes, Fill Text and Arrow Text) and **Edge Opacity** (Outline Text)
   are drop-downs too: the cell shows a swatch of the color at that opacity over a checkerboard and the %, the presets
   are swatches, and the color fades from clear to solid above the slider, so the knob sits under the opacity it sets.
-  The color is the one the opacity applies to: the shape color for boxes and tags, the complement of the text color
+  The color is the one the opacity applies to: the shape color for boxes, the complement of the text color
   for the outline text edge, and for fill text the BD Color with BD Fill on, else the color under the text (gray when
   several shapes are selected). The wheel over the cell steps it 5%.
 - **Border Width** and **Padding Factor** (Fill Text and Left/Right Arrow Text) are drop-downs as well: the cell and
