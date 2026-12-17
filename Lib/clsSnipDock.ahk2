@@ -64,6 +64,7 @@ Class SnipDock extends DrawnBar {
    Static _first   := 1       ; first entry shown (the wheel scrolls)
    Static _fit     := 1       ; entries that fit (set by _Layout)
    Static _raise   := false   ; next refresh brings the dock forward (shown, snip minimized)
+   Static _menuFront := false ; the dock was in front when its menu opened (_NoteFront)
    Static _queue   := []      ; entries waiting for a thumbnail
    Static _tray    := 0       ; NotifyIcon
    Static TrayID   := 0x5D0C
@@ -985,25 +986,50 @@ Class SnipDock extends DrawnBar {
          }
       }
    }
+   /**
+    * Note whether the dock is in front (shown and not covered) as a menu opens. The menu
+    * takes the foreground, and when it closes Windows activates the window that had it,
+    * raising that window above the (not topmost) dock: _Stay puts the dock back.
+    */
+   Static _NoteFront() {
+      this._menuFront := this.gui AND IsWindowVisible(this.hWnd) AND NOT this._Covered()
+   }
+   /**
+    * A menu callback for an action that leaves the dock showing (pin, remove, copy...):
+    * runs it, then brings the dock forward again if it was in front when the menu opened
+    * @param {Func} fn - the action, called with no parameters
+    * @returns {Func} the menu callback
+    */
+   Static _Stay(fn) => this._StayRun.Bind(this, fn)
+   /**
+    * Run a menu action and keep the dock in front if it was (see _Stay)
+    * @param {Func} fn - the action
+    */
+   Static _StayRun(fn, *) {
+      fn()
+      If (this._menuFront)
+         SetTimer(this._frontTimer, -200)   ; after the previous window is activated again
+   }
    ; Right button: menu for the snip under the mouse and the dock
    Static RightClick() {
       idx := this._MouseItem(&x, &y)
       e := (idx AND this.Items[idx].HasOwnProp("Entry")) ? this.Items[idx].Entry : 0
+      this._NoteFront()
       m := Menu()
       If (e AND e.Disk) {
          file := e.File
          m.AddEntry("Open", (*) => this.OpenFile(e), "Edit.ico")
          this._AddPinItem(m, e)
          m.AddEntry("Show in Folder", (*) => Run('explorer.exe /select,"' file '"'), "History.ico")
-         m.AddEntry("Remove from Dock", (*) => this.RemoveFromDock(e), "Close.ico")
+         m.AddEntry("Remove from Dock", this._Stay(() => this.RemoveFromDock(e)), "Close.ico")
          If History.IsHistoryFile(file)   ; not a pinned snip's own saved file
-            m.AddEntry("Remove from History (to the Recycle Bin)`tDel", (*) => this.DeleteHistory(e), "Recycle.ico")
+            m.AddEntry("Remove from History (to the Recycle Bin)`tDel", this._Stay(() => this.DeleteHistory(e)), "Recycle.ico")
          m.Add()
       } Else If (e) {
          m.AddEntry("Restore", (*) => this.RestoreSnip(e), "Restore.ico")
          this._AddPinItem(m, e)
-         m.AddEntry("Copy to Clipboard", (*) => this._SnipDo(e, "Copy"), "Clipboard.ico")
-         m.AddEntry("Save", (*) => this._SnipDo(e, "Save"), "SaveAs.ico")
+         m.AddEntry("Copy to Clipboard", this._Stay(() => this._SnipDo(e, "Copy")), "Clipboard.ico")
+         m.AddEntry("Save", this._Stay(() => this._SnipDo(e, "Save")), "SaveAs.ico")
          m.AddEntry("Close", (*) => this.CloseSnip(e), "Close.ico")
          If this._CanDelete(e)
             m.AddEntry("Close and Remove from History (to the Recycle Bin)`tDel", (*) => this.DeleteSnip(e), "Recycle.ico")
@@ -1017,12 +1043,12 @@ Class SnipDock extends DrawnBar {
    ; saved) can't be pinned: the item is shown disabled.
    Static _AddPinItem(m, e) {
       If this._Pinned(e) {
-         m.AddEntry("Unpin from Dock", (*) => this.Unpin(e), "UnPin.ico")
+         m.AddEntry("Unpin from Dock", this._Stay(() => this.Unpin(e)), "UnPin.ico")
          Return
       }
       canPin := e.Disk OR (e.Snip AND this._PinTarget(e.Snip) != "")
       title := canPin ? "Pin to Dock" : "Pin to Dock (save the snip first)"
-      m.AddEntry(title, (*) => this.Pin(e), "Pin.ico")
+      m.AddEntry(title, this._Stay(() => this.Pin(e)), "Pin.ico")
       If NOT canPin
          m.Disable(title)
    }
@@ -1034,6 +1060,7 @@ Class SnipDock extends DrawnBar {
          Case 0x202:   ; WM_LBUTTONUP
             this.TrayClick()
          Case 0x205:   ; WM_RBUTTONUP
+            this._NoteFront()
             m := Menu()
             m.AddEntry(this.Hidden ? "Show Dock" : "Hide Dock", (*) => this.Toggle(), "Gallery.ico")
             m.Add()
@@ -1045,13 +1072,13 @@ Class SnipDock extends DrawnBar {
    ; Menu items for all minimized snips and the dock's side
    Static _AddDockItems(m, withHide := true) {
       m.AddEntry("Restore All Minimized", (*) => this.RestoreAll(), "Restore.ico")
-      m.AddEntry("Close All Minimized", (*) => this.CloseAll(), "Close.ico")
+      m.AddEntry("Close All Minimized", this._Stay(() => this.CloseAll()), "Close.ico")
       this._Counts(&live, &disk)
       If (disk)
-         m.AddEntry("Remove Earlier Snips from Dock", (*) => this.RemoveHistory(), "History.ico")
+         m.AddEntry("Remove Earlier Snips from Dock", this._Stay(() => this.RemoveHistory()), "History.ico")
       m.Add()
-      m.Add("Dock on Left", (*) => this.SetEdge("Left"))
-      m.Add("Dock on Right", (*) => this.SetEdge("Right"))
+      m.Add("Dock on Left", this._Stay(() => this.SetEdge("Left")))
+      m.Add("Dock on Right", this._Stay(() => this.SetEdge("Right")))
       m.Check(this.Edge = "Left" ? "Dock on Left" : "Dock on Right")
       If (withHide) {
          m.Add()
