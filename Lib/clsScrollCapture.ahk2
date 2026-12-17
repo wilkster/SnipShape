@@ -93,6 +93,7 @@ Class ScrollCapture extends DrawnBar {
    Static _auto     := false   ; Auto grab on for this capture
    Static _timer    := 0       ; bound poll function
    Static _poll     := 0       ; last polled frame (hBitmap; 0 = the same as _prev)
+   Static _spare    := 0       ; a freed frame kept for the next capture (_Frame, _Free)
    Static _live     := 0       ; match of the last changed poll with _prev ({.., Up})
    Static _stable   := 0       ; equal polls in a row
    Static _shiftRun := 0       ; polls in a row with the same shift
@@ -171,10 +172,8 @@ Class ScrollCapture extends DrawnBar {
     * limit, poll state) and grab the view now as the first frame. Begin and Redo.
     */
    Static _Restart() {
-      If (this._prev)
-         GDI.DeleteObject(this._prev)
-      If (this._poll)
-         GDI.DeleteObject(this._poll)
+      this._Free(this._prev)
+      this._Free(this._poll)
       For strip In this._strips
          GDI.DeleteObject(strip.hBmp)
       this._strips   := []
@@ -195,8 +194,30 @@ Class ScrollCapture extends DrawnBar {
       this._handled  := true
       this._pending  := false
       this._meter    := ""
-      this._prev     := BitMap.HBitmapFromScreen(this.Region)
+      this._prev     := this._Frame()
       this._grabs    := 1
+   }
+   /**
+    * Capture the region: into the spare frame when there is one (the poll timer captures
+    * every PollMs: no new DIB each time), else into a new one
+    * @returns {Integer} hBitmap (the caller owns it: keep it, or give it to _Free)
+    */
+   Static _Frame() {
+      h := this._spare, this._spare := 0
+      Return BitMap.HBitmapFromScreen(this.Region, h)
+   }
+   /**
+    * A frame is no longer needed: kept as the spare for the next capture, or deleted when
+    * there is one already
+    * @param {Integer} h - hBitmap, 0 = nothing
+    */
+   Static _Free(h) {
+      If NOT h
+         Return
+      If (this._spare)
+         GDI.DeleteObject(h)
+      Else
+         this._spare := h
    }
    /**
     * Bar text at the start, for the Auto state
@@ -227,9 +248,9 @@ Class ScrollCapture extends DrawnBar {
       }
       this._busy := true
       Try {
-         hCur := BitMap.HBitmapFromScreen(this.Region)
+         hCur := this._Frame()
          If NOT this._Accept(hCur, this._Match(hCur))
-            GDI.DeleteObject(hCur)
+            this._Free(hCur)
       } Catch as e {
          elog(e, "ScrollCapture.Grab")
          this._msg := "Grab failed"
@@ -285,10 +306,10 @@ Class ScrollCapture extends DrawnBar {
             this._msg := "Grab failed (" r.Status ")"
       }
       If (keep) {
-         GDI.DeleteObject(this._prev)
+         this._Free(this._prev)
          this._prev := hCur
          If (this._poll AND this._poll != hCur)
-            GDI.DeleteObject(this._poll)
+            this._Free(this._poll)
          this._poll := 0                ; the screen is _prev now
          this._live := 0, this._shiftRun := 0, this._handled := true
          this._SetMeter()
@@ -310,10 +331,9 @@ Class ScrollCapture extends DrawnBar {
          Return
       this._busy := true
       Try {
-         hNow := BitMap.HBitmapFromScreen(this.Region)
+         hNow := this._Frame()
          same := BitMap.SameDIB(hNow, this._poll ? this._poll : this._prev)
-         If (this._poll)
-            GDI.DeleteObject(this._poll)
+         this._Free(this._poll)
          this._poll := hNow
          If NOT same {
             this._stable := 0, this._handled := false
@@ -453,7 +473,9 @@ Class ScrollCapture extends DrawnBar {
       this._prev := 0
       If (this._poll)
          GDI.DeleteObject(this._poll)
-      this._poll := 0, this._live := 0, this._meter := ""
+      If (this._spare)
+         GDI.DeleteObject(this._spare)
+      this._poll := 0, this._spare := 0, this._live := 0, this._meter := ""
       this._pending := false
       For strip In this._strips
          GDI.DeleteObject(strip.hBmp)

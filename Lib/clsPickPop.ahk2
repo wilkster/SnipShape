@@ -26,11 +26,6 @@ Class PickPop extends DrawnBar {
    Static _pw      := 0      ; line width of the pictures
    Static _extra   := 0      ; StylePics.Draw's extra argument (e.g. {Font})
    /**
-    * True if the popup is showing
-    * @type {Integer}
-    */
-   Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
-   /**
     * Make the popup and show it with its top left at X, Y (kept on the monitor)
     * @param {Object} d - style definition with a gallery (StylePics.HasGallery)
     * @param {Any} value - current value
@@ -43,20 +38,14 @@ Class PickPop extends DrawnBar {
     * @param {Object|Integer} [extra=0] - passed to StylePics.Draw (e.g. {Font} for font styles)
     */
    Static Show(d, value, mixed, X, Y, scale, onPick, parent := 0, extra := 0) {
-      this._DestroyBar()
       this.Scale := scale
-      this._InitBar(false)   ; takes the focus: losing it closes the popup
-      this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
+      this._InitPopup()
       this.gui.OnEvent("Escape", (*) => this.Close(true))
-      this._d := d, this._value := mixed ? "" : value, this._onPick := onPick, this._parent := parent, this._extra := extra
+      this._d := d, this._value := mixed ? "" : value, this._onPick := onPick, this._extra := extra
       this._Layout(StylePics.Gallery[d.Param])
-      If (parent AND WinExist(parent))
-         this.gui.Opt("+Owner" parent)
-      KeepOnMonitor(X, Y, this.BarW, this.BarH, &pX, &pY)
-      ; CalculatePopupWindowPosition flips above the point when there is no room below
-      this._Render(pX, pY, true, true)
-      SetWindowTop(this.hWnd)
-      this._WatchRelease(true)
+      ; font pictures (one family per font) are made once while it is open, not per redraw
+      StylePics.CacheFonts(true)
+      this._ShowPopup(X, Y, parent)
    }
    /**
     * Grid of cells, one per value
@@ -81,27 +70,14 @@ Class PickPop extends DrawnBar {
     * @param {Integer} [activate=false] - give the focus back to the parent (pick, Esc)
     */
    Static Close(activate := false) {
-      If NOT this.gui
-         Return
-      SetTimer(this._hoverTimer, 0)
-      If (this._hover)
-         ToolTip
-      this._hover := 0
-      this._WatchRelease(false)
-      this.gui.Hide()
-      If (activate AND this._parent AND WinExist(this._parent))
-         WinActivate(this._parent)
-      SetTimer(ObjBindMethod(this, "_DestroyHidden"), -50)
+      this._ClosePopup(activate)
    }
-   ; Destroy the window if it wasn't shown again meanwhile
-   Static _DestroyHidden() {
-      If (this.gui AND NOT this.IsShown)
-         this._DestroyBar()
-   }
-   ; Losing the focus closes it
-   Static _WM_ACTIVATE(GuiObj, wParam, *) {
-      If ((wParam & 0xFFFF) = 0)
-         this.Close()
+   /**
+    * Destroy the window (DrawnBar), and free the font pictures' families with it
+    */
+   Static _DestroyBar() {
+      StylePics.CacheFonts(false)
+      super._DestroyBar()
    }
    ; Pressed on the popup (Snips.WM_LBUTTONDOWN): the pick is on release (ButtonUp)
    Static Click() {
@@ -130,10 +106,7 @@ Class PickPop extends DrawnBar {
       Surf.GraphicsClear(0)
       GDIp.SetSmoothingMode(G, 4)
       GDIpText.SetTextRenderingHint(G, 3)   ; grid fit (font style pictures)
-      this._DrawBack(G, this._Px(6))
-      pen := GDIp.CreatePen(C.Edge, 1)
-      GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW - 1, this.BarH - 1, this._Px(6))
-      GDIp.DeletePen(pen)
+      this._DrawPopupBack(G)
       bHover := GDIp.BrushCreateSolid(C.Hover)
       pOn    := GDIp.CreatePen(C.Accent, Max(1, this.Scale))
       rad    := this._Px(4)

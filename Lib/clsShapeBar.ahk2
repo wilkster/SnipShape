@@ -580,18 +580,8 @@ Class ShapeBar extends DrawnBar {
    Static Click() {
       ; The color or picture popup is open (the bar doesn't take the focus, so it stays):
       ; close it
-      If (DrawnBar.MenuSnip AND ColorPopDown.IsShown) {
-         ColorPopDown._hideMe()
-         WinActivate(DrawnBar.MenuSnip)
-         Return
-      }
-      If (DrawnBar.MenuSnip AND PickPop.IsShown) {
-         PickPop.Close()
-         WinActivate(DrawnBar.MenuSnip)
-         Return
-      }
-      If (DrawnBar.MenuSnip AND SliderPop.IsShown) {
-         SliderPop.Close()
+      If (DrawnBar.MenuSnip AND (pop := this._ShownPopup())) {
+         pop.Close()
          WinActivate(DrawnBar.MenuSnip)
          Return
       }
@@ -985,76 +975,213 @@ Class ShapeBar extends DrawnBar {
    ;----------------------------------------------------------------------
    ; Color
    ;----------------------------------------------------------------------
-   ; Colors shown: the default for the draw mode, or the different ones of the group
+   ; Colors shown: the default for the draw mode, or the different ones of the group (the
+   ; list may be shared through _memo: read it, don't change it)
    Static _ColorsShown() {
+      If (this._memo AND this._memo.Has("Colors"))
+         Return this._memo["Colors"]
       If NOT this.Group
-         Return [Shapes.DefaultColor(this.Shape)]
-      list := [], seen := Map()
-      For ShapeObj in this._List() {
-         If (ShapeGroup._HasColor(ShapeObj) AND NOT seen.Has(clr := RGBval(ShapeObj.Color)))
-            seen[clr] := 1, list.Push(clr)
+         list := [Shapes.DefaultColor(this.Shape)]
+      Else {
+         list := [], seen := Map()
+         For ShapeObj in this._List() {
+            If (ShapeGroup._HasColor(ShapeObj) AND NOT seen.Has(clr := RGBval(ShapeObj.Color)))
+               seen[clr] := 1, list.Push(clr)
+         }
       }
+      If (this._memo)
+         this._memo["Colors"] := list
       Return list
    }
    /**
-    * Color popup, with an opacity strip when the Color cell carries the opacity. It takes
-    * the focus, so the snip ignores being deactivated until the popup (or a color dialog
-    * it opened) is gone: see _WatchColors
+    * The first color shown (RGB), gray when there is none
+    * @returns {Integer}
     */
-   Static ShowColors() {
-      If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
-         Return
-      list := this._ColorsShown()
-      opa  := 0
+   Static _MainRGB() {
+      shown := this._ColorsShown()
+      Return shown.Length ? shown[1] & 0xFFFFFF : 0x808080
+   }
+   /**
+    * The first color shown, opaque (ARGB), the bar's text color when there is none
+    * @returns {Integer}
+    */
+   Static _MainARGB() {
+      shown := this._ColorsShown()
+      Return shown.Length ? 0xFF000000 | shown[1] : this.Colors.Value
+   }
+
+   ;----------------------------------------------------------------------
+   ; Values worked out once per render (_memo). The cells and the popup presets ask for the
+   ; colors and font shown, and the values, many times in one Draw; each answer walks the
+   ; selected shapes. While a render runs (_Render), or the slider popup draws its presets
+   ; (_PopPictureMemo), _memo holds the answers: "Colors", "Font", "Family" (font family
+   ; of Font, freed with the memo), "Outline", "BD", "Opa:<Param>", and during a render
+   ; only, the values (_Get) by ObjPtr of their definition. Values can change while a
+   ; popup is open, so a popup's memo never holds them.
+   ;----------------------------------------------------------------------
+   Static _memo    := 0   ; Map while a render or a preset picture draws, else 0
+   Static _getMemo := 0   ; Map of the values (_Get) while a render runs, else 0
+   Static _popMemo := 0   ; the slider popup's memo (open popup), freed by _WatchColors
+   /**
+    * A value from the memo, worked out and kept there the first time (no memo: worked out)
+    * @param {String} key
+    * @param {Func} fn - Func() -> the value
+    * @returns {Any}
+    */
+   Static _Cached(key, fn) {
+      If NOT this._memo
+         Return fn()
+      If NOT this._memo.Has(key)
+         this._memo[key] := fn()
+      Return this._memo[key]
+   }
+   /**
+    * Free what a memo owns (the font family)
+    * @param {Map|Integer} memo
+    */
+   Static _MemoFree(memo) {
+      If (memo AND memo.Has("Family") AND memo["Family"])
+         GDIpText.DeleteFontFamily(memo["Family"])
+   }
+   /**
+    * Font family of the font shown on the bar (Segoe UI if it can't be made). Kept in the
+    * memo when there is one, else the caller frees it.
+    * @param {VarRef} owned - set true when the caller must delete the family
+    * @returns {Ptr} font family
+    */
+   Static _ShownFamily(&owned) {
+      owned := false
+      If (this._memo AND this._memo.Has("Family"))
+         Return this._memo["Family"]
+      If NOT (family := GDIpText.FontFamilyCreate(this._FontShown()))
+         family := GDIpText.FontFamilyCreate("Segoe UI")
+      If (this._memo)
+         this._memo["Family"] := family
+      Else
+         owned := true
+      Return family
+   }
+   /**
+    * Draw a preset's picture for the slider popup with the popup's memo
+    * @param {Map} memo - the popup's memo
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition
+    * @param {Number} value
+    * @param {Number} x1 - as _PopPicture
+    * @param {Number} x2
+    * @param {Number} cy
+    * @param {Number} maxW
+    */
+   Static _PopPictureMemo(memo, G, d, value, x1, x2, cy, maxW) {
+      old := this._memo
+      this._memo := memo
+      Try this._PopPicture(G, d, value, x1, x2, cy, maxW)
+      Finally this._memo := old
+   }
+   /**
+    * The first cell whose definition has this Param
+    * @param {String} param
+    * @param {String} [kind] - and this Kind
+    * @returns {Object|Integer} the cell, or 0
+    */
+   Static _ItemFor(param, kind?) {
       For item in this.Items
-         If (item.Kind = "Color" AND (d := item.Opa ?? 0))
-            opa := this._LiveArg(d)
+         If (item.Def AND item.Def.Param = param AND (NOT IsSet(kind) OR item.Kind = kind))
+            Return item
+      Return 0
+   }
+   /**
+    * The color, picture or slider popup that is showing, 0 if none
+    * @returns {Class|Integer}
+    */
+   Static _ShownPopup() {
+      For pop in [ColorPopDown, PickPop, SliderPop]
+         If pop.IsShown
+            Return pop
+      Return 0
+   }
+   /**
+    * Open a popup from the bar. It takes the focus, so the snip keeps its draw mode until
+    * the popup (or a color dialog it opened) is gone: see _WatchColors
+    * @param {Func} show - Func() that shows the popup
+    */
+   Static _PopupFromBar(show) {
+      If (NOT this.snipHwnd OR DrawnBar.MenuSnip OR NOT this.hWnd)
+         Return
       DrawnBar.MenuSnip := this.snipHwnd
       this._menuObj := this.SnipObj
-      ColorPopDown.ShowColorPopup((cb, clr, *) => this._ColorPicked(clr), list.Length ? list[1] : -1, this.snipHwnd, opa)
+      show()
       SetTimer(this._colorTimer, 100)
    }
    /**
-    * Picture popup of a Pick cell's values (arrow ends, line types), under the cell. Like
-    * the color popup it takes the focus: the snip keeps its mode meanwhile (_WatchColors).
+    * Screen point just under a cell, where its popup goes
+    * @param {Object} item - the cell
+    * @param {VarRef} X
+    * @param {VarRef} Y
+    */
+   Static _BelowCell(item, &X, &Y) {
+      WinGetPos(&bX, &bY,,, this.hWnd)
+      X := bX + item.X, Y := bY + item.Y + item.H + this._Px(2)
+   }
+   /**
+    * Color popup, with an opacity strip when the Color cell carries the opacity
+    */
+   Static ShowColors() {
+      this._PopupFromBar(ShowIt)
+      ShowIt() {
+         list := this._ColorsShown()
+         opa  := (item := this._ItemOfKind("Color")) AND (d := item.Opa ?? 0) ? this._LiveArg(d) : 0
+         ColorPopDown.ShowColorPopup((cb, clr, *) => this._ColorPicked(clr), list.Length ? list[1] : -1, this.snipHwnd, opa)
+      }
+   }
+   /**
+    * The first cell of a Kind
+    * @param {String} kind
+    * @returns {Object|Integer} the cell, or 0
+    */
+   Static _ItemOfKind(kind) {
+      For item in this.Items
+         If (item.Kind = kind)
+            Return item
+      Return 0
+   }
+   /**
+    * Picture popup of a Pick cell's values (arrow ends, line types), under the cell
     * @param {Object} item - the Pick cell
     */
    Static ShowPick(item) {
-      If (NOT this.snipHwnd OR DrawnBar.MenuSnip OR NOT this.hWnd)
-         Return
-      d     := item.Def
-      value := this._Get(d, &mixed)
-      WinGetPos(&bX, &bY,,, this.hWnd)
-      DrawnBar.MenuSnip := this.snipHwnd
-      this._menuObj := this.SnipObj
-      PickPop.Show(d, value, mixed, bX + item.X, bY + item.Y + item.H + this._Px(2), this.Scale
-         , this._PickPicked.Bind(this, d), this.snipHwnd, this._PicExtra(d))
-      SetTimer(this._colorTimer, 100)
+      this._PopupFromBar(ShowIt)
+      ShowIt() {
+         d     := item.Def
+         value := this._Get(d, &mixed)
+         this._BelowCell(item, &X, &Y)
+         PickPop.Show(d, value, mixed, X, Y, this.Scale, this._PickPicked.Bind(this, d), this.snipHwnd, this._PicExtra(d))
+      }
    }
    /**
     * Slider popup of a Pop cell (thickness): presets and a slider under the cell, changing
-    * the value live (_LiveArg: one undo step per opening, Esc puts it back). It takes the
-    * focus like the color popup: the snip keeps its mode meanwhile (_WatchColors).
+    * the value live (_LiveArg: one undo step per opening, Esc puts it back)
     * @param {Object} item - the Pop cell
     */
    Static ShowSlider(item) {
-      If (NOT this.snipHwnd OR DrawnBar.MenuSnip OR NOT this.hWnd)
-         Return
-      d   := item.Def
-      arg := this._LiveArg(d)
-      ; the presets drawn as the cell draws the value
-      arg.Picture := (G, v, x1, x2, cy, maxW) => this._PopPicture(G, d, v, x1, x2, cy, maxW)
-      ; opacities and percentages: presets labeled in %; opacities also get the color
-      ; fading in above the track
-      If (d.Unit = "alpha" OR d.Unit = "%")
-         arg.Label := (v) => this.ValueText(d, v)
-      If (d.Unit = "alpha")
-         arg.Strip := this._OpacityRGB(d)
-      WinGetPos(&bX, &bY,,, this.hWnd)
-      DrawnBar.MenuSnip := this.snipHwnd
-      this._menuObj := this.SnipObj
-      SliderPop.Show(arg, bX + item.X, bY + item.Y + item.H + this._Px(2), this.Scale, this.snipHwnd)
-      SetTimer(this._colorTimer, 100)
+      this._PopupFromBar(ShowIt)
+      ShowIt() {
+         d   := item.Def
+         arg := this._LiveArg(d)
+         ; the presets drawn as the cell draws the value; the colors and font they show
+         ; don't change while it is open: worked out once (memo)
+         this._MemoFree(this._popMemo)
+         memo := this._popMemo := Map()
+         arg.Picture := (G, v, x1, x2, cy, maxW) => this._PopPictureMemo(memo, G, d, v, x1, x2, cy, maxW)
+         ; opacities and percentages: presets labeled in %; opacities also get the color
+         ; fading in above the track
+         If (d.Unit = "alpha" OR d.Unit = "%")
+            arg.Label := (v) => this.ValueText(d, v)
+         If (d.Unit = "alpha")
+            arg.Strip := this._OpacityRGB(d)
+         this._BelowCell(item, &X, &Y)
+         SliderPop.Show(arg, X, Y, this.Scale, this.snipHwnd)
+      }
    }
    /**
     * Picture of a value (Pop cells and the slider popup's presets): a line that thick,
@@ -1094,9 +1221,8 @@ Class ShapeBar extends DrawnBar {
       If (d.Param = "TailFactor") {
          ; a tapered arrow pointing right: the flat tail (this % of the shaft at the head's
          ; base; 0 = a point) widening to the shaft, then the head
-         shown := this._ColorsShown()
-         brush := GDIp.BrushCreateSolid(shown.Length ? 0xFF000000 | shown[1] : this.Colors.Value)
-         hh    := maxW / 2                ; head half height
+         brush := GDIp.BrushCreateSolid(this._MainARGB())
+         hh    := maxW / 2               ; head half height
          s     := maxW * 0.22             ; shaft half width at the head's base
          t     := s * Constrain(0, 1, value / 100)
          xb    := x2 - maxW * 0.6         ; head's base
@@ -1110,17 +1236,15 @@ Class ShapeBar extends DrawnBar {
       }
       If (d.Param = "Roundness") {   ; the rectangle's own rule: radius = shorter side x 0.05 x Roundness
          h     := maxW * 0.9
-         shown := this._ColorsShown()
-         pen   := GDIp.CreatePen(shown.Length ? 0xFF000000 | shown[1] : this.Colors.Value, Max(1, this.Scale * 1.5))
+         pen   := GDIp.CreatePen(this._MainARGB(), Max(1, this.Scale * 1.5))
          GDIp.DrawRoundedRectangle(G, pen, x1, cy - h / 2, x2 - x1, h, h * 0.05 * value)
          GDIp.DeletePen(pen)
          Return
       }
       If (d.Param = "OutlineFactor") {
          core  := maxW / 4
-         shown := this._ColorsShown()
-         argb  := shown.Length ? 0xFF000000 | shown[1] : this.Colors.Value
-         back  := Min(maxW, core * (1 + value))
+         argb  := this._MainARGB()
+         back := Min(maxW, core * (1 + value))
          If (value > 0) {
             pen := GDIp.CreatePen(0xFF000000 | this._OutlineRGB(), back)
             GDIp.DrawLine(G, pen, x1, cy, x2, cy)
@@ -1203,11 +1327,9 @@ Class ShapeBar extends DrawnBar {
     */
    Static _PopEdgePicture(G, d, value, cx, cy, maxW) {
       em    := maxW * 1.05
-      shown := this._ColorsShown()
-      main  := shown.Length ? shown[1] & 0xFFFFFF : 0x808080
+      main  := this._MainRGB()
       edge  := Complementary(main, 0.75) & 0xFFFFFF
-      If NOT (family := GDIpText.FontFamilyCreate(this._FontShown()))
-         family := GDIpText.FontFamilyCreate("Segoe UI")
+      family := this._ShownFamily(&owned)
       fmt := GDIpText.StringFormatCreate(0x1000)
       GDIpText.SetStringFormatAlign(fmt, 1)
       GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
@@ -1236,7 +1358,8 @@ Class ShapeBar extends DrawnBar {
       GDIp.DeleteBrush(brush)
       GDIp.DeletePath(path)
       GDIpText.DeleteStringFormat(fmt)
-      GDIpText.DeleteFontFamily(family)
+      If (owned)
+         GDIpText.DeleteFontFamily(family)
    }
    /**
     * Draw text centered on a point in the font shown on the bar (Segoe UI if that font
@@ -1248,8 +1371,7 @@ Class ShapeBar extends DrawnBar {
     * @param {Number} em - font em size (px)
     */
    Static _DrawLetter(G, text, cx, cy, em) {
-      If NOT (family := GDIpText.FontFamilyCreate(this._FontShown()))
-         family := GDIpText.FontFamilyCreate("Segoe UI")
+      family := this._ShownFamily(&owned)
       font  := GDIpText.FontCreate(family, em, 0, 2)   ; UnitPixel
       fmt   := GDIpText.StringFormatCreate(0x1000)     ; no wrap
       GDIpText.SetStringFormatAlign(fmt, 1)
@@ -1261,19 +1383,25 @@ Class ShapeBar extends DrawnBar {
       GDIp.DeleteBrush(brush)
       GDIpText.DeleteStringFormat(fmt)
       GDIpText.DeleteFont(font)
-      GDIpText.DeleteFontFamily(family)
+      If (owned)
+         GDIpText.DeleteFontFamily(family)
    }
    /**
     * Border color shown: that of the BD Color cell (the first of the selected shapes, or
     * the default), else the shape color
     * @returns {Integer} RGB
     */
-   Static _BDColorRGB() {
-      For item in this.Items
-         If (item.Kind = "AltColor" AND item.Def.Param = "BDColor" AND (list := this._AltColorsShown(item.Def)).Length)
-            Return list[1]
-      shown := this._ColorsShown()
-      Return shown.Length ? shown[1] & 0xFFFFFF : 0x808080
+   Static _BDColorRGB() => this._Cached("BD", () => this._AltRGB("BDColor", () => this._MainRGB()))
+   /**
+    * First color shown by an AltColor cell, else a fallback
+    * @param {String} param - the cell's Param (BDColor, OutlineColor)
+    * @param {Func} fallback - Func() -> RGB when there is no such cell (or no color)
+    * @returns {Integer} RGB
+    */
+   Static _AltRGB(param, fallback) {
+      If ((item := this._ItemFor(param, "AltColor")) AND (list := this._AltColorsShown(item.Def)).Length)
+         Return list[1]
+      Return fallback()
    }
    /**
     * Color an opacity applies to, for its swatches and strip: the fill text fill is the
@@ -1283,63 +1411,51 @@ Class ShapeBar extends DrawnBar {
     * @param {Object} d - definition (unit "alpha")
     * @returns {Integer} RGB
     */
-   Static _OpacityRGB(d) {
-      shown := this._ColorsShown()
-      main  := shown.Length ? shown[1] & 0xFFFFFF : 0x808080
+   Static _OpacityRGB(d) => this._Cached("Opa:" d.Param, () => this._OpacityRGBNow(d))
+   /**
+    * _OpacityRGB worked out (no memo)
+    * @param {Object} d - definition (unit "alpha")
+    * @returns {Integer} RGB
+    */
+   Static _OpacityRGBNow(d) {
       Switch d.Param {
          Case "FTOpacity":
-            For item in this.Items {
-               If (item.Def AND item.Def.Param = "FillBorder") {
-                  If NOT (this._Get(item.Def, &mixed) AND NOT mixed)
-                     Break
-                  Return this._BDColorRGB()
-               }
-            }
+            If ((item := this._ItemFor("FillBorder")) AND this._Get(item.Def, &mixed) AND NOT mixed)
+               Return this._BDColorRGB()
             Return (this.Single AND this.Single.HasProp("_BGColor")) ? this.Single._BGColor & 0xFFFFFF : 0x808080
          Case "OLOpacity":
-            Return Complementary(main, 0.75) & 0xFFFFFF
+            Return Complementary(this._MainRGB(), 0.75) & 0xFFFFFF
       }
-      Return main
+      Return this._MainRGB()
    }
    /**
     * Font shown on the bar (its Font cell), or Segoe UI when there is none or it is mixed
     * @returns {String} font name
     */
-   Static _FontShown() {
-      For item in this.Items
-         If (item.Def AND item.Def.Param = "FontName") {
-            font := this._Get(item.Def, &mixed)
-            Return (mixed OR font = "") ? "Segoe UI" : font
-         }
-      Return "Segoe UI"
+   Static _FontShown() => this._Cached("Font", () => this._FontShownNow())
+   /**
+    * _FontShown worked out (no memo)
+    * @returns {String} font name
+    */
+   Static _FontShownNow() {
+      If NOT (item := this._ItemFor("FontName"))
+         Return "Segoe UI"
+      font := this._Get(item.Def, &mixed)
+      Return (mixed OR font = "") ? "Segoe UI" : font
    }
    /**
     * Outline color shown: that of the Outline cell (the first of the selected shapes, or
     * the default), else the default
     * @returns {Integer} RGB
     */
-   Static _OutlineRGB() {
-      For item in this.Items
-         If (item.Kind = "AltColor" AND item.Def.Param = "OutlineColor" AND (list := this._AltColorsShown(item.Def)).Length)
-            Return list[1]
-      Return Shapes.outlineColor & 0xFFFFFF
-   }
+   Static _OutlineRGB() => this._Cached("Outline", () => this._AltRGB("OutlineColor", () => Shapes.outlineColor & 0xFFFFFF))
    /**
     * What a definition's pictures need besides the value (StylePics.Draw's extra): the font
-    * shown on the bar for font styles
+    * shown on the bar for font styles (Segoe UI when there is none or it is mixed)
     * @param {Object} d - definition
     * @returns {Object|Integer} {Font}, or 0
     */
-   Static _PicExtra(d) {
-      If (d.Param != "FontStyle")
-         Return 0
-      For item in this.Items
-         If (item.Def AND item.Def.Param = "FontName") {
-            font := this._Get(item.Def, &mixed)
-            Return { Font: mixed ? "" : font }
-         }
-      Return { Font: "" }
-   }
+   Static _PicExtra(d) => (d.Param = "FontStyle") ? { Font: this._FontShown() } : 0
    /**
     * A picture was picked in the picture popup: set it
     * @param {Object} d - definition
@@ -1407,7 +1523,7 @@ Class ShapeBar extends DrawnBar {
    }
    Static _WatchColors() {
       hwnd := DrawnBar.MenuSnip
-      If (ColorPopDown.IsShown OR PickPop.IsShown OR SliderPop.IsShown)
+      If this._ShownPopup()
          Return
       fg := DllCall("GetForegroundWindow", "Ptr")
       ; A color dialog of this script (right-click on a color): wait for it
@@ -1418,6 +1534,8 @@ Class ShapeBar extends DrawnBar {
          Return
       SetTimer(this._colorTimer, 0)
       this._LiveDone()
+      this._MemoFree(this._popMemo)   ; the slider popup's presets
+      this._popMemo := 0
       snip := this._menuObj
       DrawnBar.MenuSnip := 0
       this._menuObj := 0
@@ -1481,16 +1599,14 @@ Class ShapeBar extends DrawnBar {
     * @param {Object} item - the AltColor cell
     */
    Static ShowAltColor(item) {
-      If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
-         Return
-      d    := item.Def
-      list := this._AltColorsShown(d)
-      DrawnBar.MenuSnip := this.snipHwnd
-      this._menuObj := this.SnipObj
-      ; with an opacity strip when the cell carries one
-      opa := (item.Opa ?? 0) ? this._LiveArg(item.Opa) : 0
-      ColorPopDown.ShowColorPopup((cb, clr, *) => this._AltColorPicked(d, clr), list.Length ? list[1] : -1, this.snipHwnd, opa)
-      SetTimer(this._colorTimer, 100)
+      this._PopupFromBar(ShowIt)
+      ShowIt() {
+         d    := item.Def
+         list := this._AltColorsShown(d)
+         ; with an opacity strip when the cell carries one
+         opa := (item.Opa ?? 0) ? this._LiveArg(item.Opa) : 0
+         ColorPopDown.ShowColorPopup((cb, clr, *) => this._AltColorPicked(d, clr), list.Length ? list[1] : -1, this.snipHwnd, opa)
+      }
    }
    Static _AltColorPicked(d, clr) {
       snip := this.SnipObj
@@ -1668,6 +1784,11 @@ Class ShapeBar extends DrawnBar {
     * @param {VarRef} [mixed] - receives true if the shapes' values differ
     */
    Static _Get(d, &mixed?) {
+      ; In a render the answer is kept (_getMemo): Draw and _ValueSig both ask for each cell
+      If (this._getMemo AND (got := this._getMemo.Get(ObjPtr(d), 0))) {
+         mixed := got[2]
+         Return got[1]
+      }
       mixed := false
       list  := this._Values(d)
       first := list.Length ? list[1] : ShapeStyles.GetDefault(d.Key)
@@ -1677,6 +1798,8 @@ Class ShapeBar extends DrawnBar {
          Else
             mixed := mixed OR value != first
       }
+      If (this._getMemo)
+         this._getMemo[ObjPtr(d)] := [first, mixed]
       Return first
    }
    /**
@@ -1914,10 +2037,29 @@ Class ShapeBar extends DrawnBar {
    ;----------------------------------------------------------------------
    ; Drawing (Hover, Redraw: DrawnBar)
    ;----------------------------------------------------------------------
-   ; Draw and show (DrawnBar), and remember the values drawn (SyncGroup)
+   /**
+    * Draw and show (DrawnBar), and remember the values drawn (SyncGroup). The colors,
+    * font and values shown are worked out once for both (_memo, _getMemo).
+    * @param {Integer} sX - screen position
+    * @param {Integer} sY
+    * @param {Integer} [raise=false] - as DrawnBar._Render
+    * @param {Integer} [activate=false]
+    */
    Static _Render(sX, sY, raise := false, activate := false) {
-      super._Render(sX, sY, raise, activate)
-      this._valSig := this._ValueSig()
+      ; Uninterrupted: a value changed meanwhile (wheel, timer) would be drawn from the memo
+      ; as it was. A few ms.
+      wasCritical := A_IsCritical
+      Critical
+      oldMemo := this._memo, oldGet := this._getMemo
+      this._memo := Map(), this._getMemo := Map()
+      Try {
+         super._Render(sX, sY, raise, activate)
+         this._valSig := this._ValueSig()
+      } Finally {
+         this._MemoFree(this._memo)
+         this._memo := oldMemo, this._getMemo := oldGet
+         Critical(wasCritical)
+      }
    }
    /**
     * Draw the bar
@@ -1930,7 +2072,7 @@ Class ShapeBar extends DrawnBar {
       Surf.GraphicsClear(0)
       GDIpText.SetTextRenderingHint(G, 3)   ; grid fit: ClearType needs an opaque surface
       brushes := GDIp.Brushes()
-      bBack   := brushes.Add(C.Back),  bHover := brushes.Add(C.Hover)
+      bHover  := brushes.Add(C.Hover)
       bTitle  := brushes.Add(C.Title), bValue := brushes.Add(C.Value)
       bTrack  := brushes.Add(C.Track), bAccent := brushes.Add(C.Accent)
       pOn     := GDIp.CreatePen(C.Accent, 1)   ; outline of a toggle button that is on
@@ -1942,11 +2084,7 @@ Class ShapeBar extends DrawnBar {
       GDIpText.SetStringFormatAlign(fmtR, 2)
       GDIpText.SetStringFormatTrimming(fmtL, 3)
 
-      rad := this._Px(6)
-      GDIp.FillRoundedRectangle(G, bBack, 0, 0, this.BarW, this.BarH, rad)
-      pen := GDIp.CreatePen(C.Edge, 1)
-      GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW, this.BarH, rad)
-      GDIp.DeletePen(pen)
+      this._DrawBack(G, this._Px(6))
 
       fmtC := GDIpText.StringFormatCreate(0x1000)
       GDIpText.SetStringFormatAlign(fmtC, 1)

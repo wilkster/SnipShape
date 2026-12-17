@@ -784,13 +784,15 @@ Class BitMap {
    /**
     * Capture a rectangular screen area as an hBitmap using GDI BitBlt with CAPTUREBLT.
     * @param {Object} Area Object with X, Y, W, H properties defining the screen region
-    * @returns {Integer} hBitmap handle to the captured screen bitmap
+    * @param {Integer} [hInto=0] A DIB section of Area's size to copy into (reused, e.g. by a
+    *   poll timer: no allocation per capture); 0 = make a new one
+    * @returns {Integer} hBitmap handle to the captured screen bitmap (hInto when given)
     */
-   Static HBitmapFromScreen(Area) {
+   Static HBitmapFromScreen(Area, hInto := 0) {
       hdcScreen := GDI.GetDC(0) ; 0 makes no difference than GetDesktopWindow
       ; Using either a DIB or Compatible bitmap is about the same, 60ms on fast computer
       hdcMem := GDI.CreateCompatibleDC(hdcScreen)
-      hBitmap := GDI.CreateDIBSection(Area.W, Area.H, hdcMem)
+      hBitmap := hInto ? hInto : GDI.CreateDIBSection(Area.W, Area.H, hdcMem)
       ogBM := GDI.SelectObject(hdcMem, hBitmap)
       ; Copy over screen bits to memdc (all of the time is here) (get any layers as well)
       ; 4k monitor takes 60ms which is really slow

@@ -43,7 +43,6 @@ Class ColorPopDown extends DrawnBar {
    Static _pos             := 0       ; where it was last shown {X, Y}
    Static _parent          := 0       ; owner window it was shown for
    Static _opa             := 0       ; opacity strip (ShowColorPopup's opacity argument), 0 = none
-   Static _cancel          := false   ; Esc pressed while dragging the strip
    Static Dragging         := false   ; the strip is being dragged (Esc hotkey); before Build too
    Static StripIndex       := 37      ; Index of the opacity strip cell (after the color wheel)
    Static __New() {
@@ -80,10 +79,10 @@ Class ColorPopDown extends DrawnBar {
     */
    Static IsBuilt => this.gui != 0
    /**
-    * True if the popup is built and showing
-    * @type {Integer}
+    * The opacity strip's live value object (DrawnBar track), 0 = no strip
+    * @type {Object|Integer}
     */
-   Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
+   Static _TrackArg => this._opa
    /**
     * Make the popup window if it doesn't exist (a few ms: one window, no icons)
     */
@@ -182,13 +181,17 @@ Class ColorPopDown extends DrawnBar {
    Static _hideMe() {
       If NOT this.gui
          Return
-      this._WatchRelease(false)
-      SetTimer(this._hoverTimer, 0)
-      If (this._hover)
-         ToolTip
-      this._hover := 0
       this.gui.Opt("-Owner")
-      this.gui.Hide()
+      this._HidePopup()
+   }
+   /**
+    * Hide the popup (it is kept: Build/Release)
+    * @param {Integer} [activate=false] - give the focus back to the window it was shown for
+    */
+   Static Close(activate := false) {
+      this._hideMe()
+      If (activate)
+         this._ActivateParent()
    }
    ; Losing the focus hides it
    Static _WM_ACTIVATE(GuiObj, wParam, *) {
@@ -222,71 +225,15 @@ Class ColorPopDown extends DrawnBar {
     * @param {Number} x - where it was pressed, in window coordinates
     */
    Static _DragOpacity(item, x) {
-      T := this._StripTrack(item)
-      this.Dragging := true
-      this._cancel  := false
-      lastX := ""
-      Try {
-         Loop {
-            this._MouseItem(&mX, &mY)
-            If (A_Index = 1)
-               mX := x
-            If (mX != lastX) {
-               lastX := mX
-               ; the strip runs from clear to the range's top (opaque); the value stops at its Min
-               this._SetOpacity(Max(this._opa.Min, Constrain(0, 1, (mX - T.X) / T.W) * this._opa.Max))
-            }
-            If NOT GetKeyState("LButton", "P")
-               Break
-            Sleep(10)
-            If (this._cancel) {
-               this._opa.Cancel.Call()
-               Break
-            }
-         }
-      } Finally {
-         this.Dragging := false
-      }
-      this._Close()
-   }
-   ; Esc while dragging the strip (hotkey: the popup gets no key messages during the drag)
-   Static CancelDrag() {
-      this._cancel := true
+      T := this._StripTrack(item), opa := this._opa
+      ; the strip runs from clear to the range's top (opaque); the value stops at its Min
+      this._TrackDrag(x, (mX) => Max(opa.Min, Constrain(0, 1, (mX - T.X) / T.W) * opa.Max))
+      this.Close(true)
    }
    ; Esc while shown: put the opacity back (wheel changes), close
    Static _Escape() {
-      If (this._opa)
-         this._opa.Cancel.Call()
-      this._Close()
-   }
-   /**
-    * True if the popup shows an opacity strip and the mouse is over it (wheel hotkeys)
-    * @type {Integer}
-    */
-   Static WheelOpacity => this._opa AND this.IsShown AND this.MouseOver
-   /**
-    * Wheel over the popup: step the opacity
-    * @param {Integer} dir - +1 up, -1 down
-    */
-   Static Wheel(dir) {
-      If (this._opa)
-         this._SetOpacity(this._opa.Nudge.Call(this._opa.Value, dir))
-   }
-   /**
-    * Set the opacity (the callback applies it and gives the value it took) and redraw
-    * @param {Number} value - between Min and Max
-    */
-   Static _SetOpacity(value) {
-      opa := this._opa
-      opa.Value := opa.Change.Call(value) ?? value
-      opa.Mixed := false
-      this.Redraw()
-   }
-   ; Hide and give the focus back to the window it was shown for
-   Static _Close() {
-      this._hideMe()
-      If (this._parent AND WinExist(this._parent))
-         WinActivate(this._parent)
+      this._TrackCancel()
+      this.Close(true)
    }
    ; Right click on a saved color: change it (not the eyedropper or the color wheel)
    Static RightClick() {

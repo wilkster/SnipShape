@@ -33,6 +33,38 @@ Class StylePics {
    ; Font style flags (GdipCreateFont) by FontStyle value, as TextShape uses them
    Static FontFlags := Map("Normal", 0, "Bold", 1, "Italic", 2, "BoldItalic", 3, "Underline", 4, "Strikeout", 8)
    Static _extra := 0   ; Draw's extra argument, for the drawer it calls
+   Static _families := 0   ; font name -> font family while CacheFonts is on, else 0
+   /**
+    * Keep the font families the font pictures make (on), or free them (off). The picture
+    * popup turns it on while it is open: each redraw (hover) draws every font name in its
+    * own font, and a family is slow to make.
+    * @param {Integer} on
+    */
+   Static CacheFonts(on) {
+      If (this._families) {
+         For name, family in this._families
+            GDIpText.DeleteFontFamily(family)
+      }
+      this._families := on ? Map() : 0
+   }
+   /**
+    * Font family of a font (Segoe UI if it isn't installed), from the cache when it is on
+    * @param {String} name - font name
+    * @param {VarRef} owned - set true when the caller must delete the family
+    * @returns {Ptr} font family
+    */
+   Static _Family(name, &owned) {
+      owned := false
+      If (this._families AND this._families.Has(name))
+         Return this._families[name]
+      If NOT (family := GDIpText.FontFamilyCreate(name))
+         family := GDIpText.FontFamilyCreate("Segoe UI")
+      If (this._families)
+         this._families[name] := family
+      Else
+         owned := true
+      Return family
+   }
    /**
     * Draw one value of a property
     * @param {Ptr} G - Graphics (anti-aliased)
@@ -161,9 +193,7 @@ Class StylePics {
     */
    Static _FontStyle(G, d, value, rc, argb, scale, pw) {
       name   := (this._extra AND (this._extra.Font ?? "") != "") ? this._extra.Font : "Segoe UI"
-      family := GDIpText.FontFamilyCreate(name)
-      If NOT family
-         family := GDIpText.FontFamilyCreate("Segoe UI")
+      family := this._Family(name, &owned)
       flags := this.FontFlags.Get(value, 0)
       big   := GDIpText.FontCreate(family, rc.H * 0.62, flags, 2)   ; pixels
       fmt   := GDIpText.StringFormatCreate(0x1000)
@@ -183,7 +213,9 @@ Class StylePics {
          GDIpText.DeleteFont(small)
       }
       GDIp.DeleteBrush(brush)
-      GDIpText.DeleteStringFormat(fmt), GDIpText.DeleteFont(big), GDIpText.DeleteFontFamily(family)
+      GDIpText.DeleteStringFormat(fmt), GDIpText.DeleteFont(big)
+      If (owned)
+         GDIpText.DeleteFontFamily(family)
    }
    /**
     * Font name: the name written in that font (Segoe UI if it isn't installed), cut short
@@ -197,9 +229,7 @@ Class StylePics {
     * @param {Number} pw - line width (not used)
     */
    Static _FontName(G, d, value, rc, argb, scale, pw) {
-      family := GDIpText.FontFamilyCreate(value)
-      If NOT family
-         family := GDIpText.FontFamilyCreate("Segoe UI")
+      family := this._Family(value, &owned)
       font  := GDIpText.FontCreate(family, Min(rc.H * 0.7, 16 * scale), 0, 2)   ; pixels
       fmt   := GDIpText.StringFormatCreate(0x1000)
       GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
@@ -209,7 +239,9 @@ Class StylePics {
       GDIp.CreateRectF(&rcF, rc.X + ins, rc.Y, rc.W - 2 * ins, rc.H)
       GDIpText.DrawString(G, value, font, fmt, brush, &rcF)
       GDIp.DeleteBrush(brush)
-      GDIpText.DeleteStringFormat(fmt), GDIpText.DeleteFont(font), GDIpText.DeleteFontFamily(family)
+      GDIpText.DeleteStringFormat(fmt), GDIpText.DeleteFont(font)
+      If (owned)
+         GDIpText.DeleteFontFamily(family)
    }
    /**
     * True if a property picks from a picture popup (Show "Gallery" and a gallery layout)

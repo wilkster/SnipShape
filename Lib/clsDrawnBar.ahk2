@@ -18,6 +18,8 @@
  *   - _GuardedMenu: a menu shown from a bar while its snip ignores being deactivated
  *   - _WatchRelease: a popup gets ButtonUp() when the left button is released anywhere
  *     (press on a bar cell, drag onto the popup, release on a choice: as in a menu)
+ *   - popups: _InitPopup, _ShowPopup, _HidePopup, _ClosePopup (focus loss closes), and a
+ *     slider track for them (_TrackDrag, _TrackSet, Wheel, CancelDrag on _TrackArg)
  * Cursor and Snips find the bar by window (FromHwnd), so a new bar needs no routing code.
  ***********************************************************************/
 #include libMisc.ahk2
@@ -113,6 +115,163 @@ Class DrawnBar {
    Static _Released() {
       If (bar := DrawnBar._upBar)
          bar.ButtonUp()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Popups (color, picture, slider): shown under a bar cell, they take the focus and close
+   ; when they lose it. PickPop and SliderPop are made on each show and destroyed after they
+   ; close; the color popup is kept (Build/Release) and only hides.
+   ;----------------------------------------------------------------------
+   /**
+    * True if the window exists and is showing
+    * @type {Integer}
+    */
+   Static IsShown => (this.gui ?? 0) AND IsWindowVisible(this.hWnd)
+   /**
+    * A new popup window that takes the focus and closes when it loses it (_WM_ACTIVATE).
+    * Any window from an earlier showing is destroyed first.
+    */
+   Static _InitPopup() {
+      this._DestroyBar()
+      this._InitBar(false)   ; takes the focus: losing it closes the popup
+      this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
+   }
+   /**
+    * Show a laid-out popup with its top left at X, Y (kept on the monitor), above
+    * everything, owned by a window, and watch for the left button release (ButtonUp)
+    * @param {Integer} X - screen position
+    * @param {Integer} Y
+    * @param {Integer} [parent=0] - owner window, gets the focus back when it closes
+    */
+   Static _ShowPopup(X, Y, parent := 0) {
+      this._parent := parent
+      If (parent AND WinExist(parent))
+         this.gui.Opt("+Owner" parent)
+      KeepOnMonitor(X, Y, this.BarW, this.BarH, &pX, &pY)
+      ; CalculatePopupWindowPosition flips above the point when there is no room below
+      this._Render(pX, pY, true, true)
+      SetWindowTop(this.hWnd)
+      this._WatchRelease(true)
+   }
+   /**
+    * Hide a popup: hover, its tooltip and the release watch stop
+    */
+   Static _HidePopup() {
+      SetTimer(this._hoverTimer, 0)
+      If (this._hover)
+         ToolTip
+      this._hover := 0
+      this._WatchRelease(false)
+      this.gui.Hide()
+   }
+   /**
+    * Close a popup made on each show: hide it now, destroy the window once its messages
+    * are done
+    * @param {Integer} [activate=false] - give the focus back to the parent (pick, Esc)
+    */
+   Static _ClosePopup(activate := false) {
+      If NOT this.gui
+         Return
+      this._HidePopup()
+      If (activate)
+         this._ActivateParent()
+      SetTimer(ObjBindMethod(this, "_DestroyHidden"), -50)
+   }
+   ; Give the focus back to the window the popup was shown for
+   Static _ActivateParent() {
+      If (this._parent AND WinExist(this._parent))
+         WinActivate(this._parent)
+   }
+   ; Destroy the window if it wasn't shown again meanwhile
+   Static _DestroyHidden() {
+      If (this.gui AND NOT this.IsShown)
+         this._DestroyBar()
+   }
+   ; Losing the focus closes the popup (not while its slider is dragged)
+   Static _WM_ACTIVATE(GuiObj, wParam, *) {
+      If ((wParam & 0xFFFF) = 0 AND NOT this.Dragging)
+         this._ClosePopup()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Popup slider track (the slider popup, the color popup's opacity strip). The subclass
+   ; gives _TrackArg, the caller's live value object (ShapeBar._LiveArg): {Value, Mixed,
+   ; Min, Max, Change, Cancel, Nudge, Text}. Values, undo and cancel are the caller's.
+   ;----------------------------------------------------------------------
+   Static _cancel := false   ; Esc pressed while dragging (CancelDrag)
+   /**
+    * The live value object of the popup's track (subclass), 0 = none
+    * @type {Object|Integer}
+    */
+   Static _TrackArg => 0
+   /**
+    * The popup shown with a track, when the mouse is over it (wheel hotkeys)
+    * @type {Class|Integer}
+    */
+   Static WheelPopup => ((bar := DrawnBar._upBar) AND bar._TrackArg AND bar.MouseOver) ? bar : 0
+   /**
+    * The popup whose track is being dragged (Esc hotkey)
+    * @type {Class|Integer}
+    */
+   Static DragPopup => ((bar := DrawnBar._upBar) AND bar.Dragging) ? bar : 0
+   /**
+    * Set the track's value (the callback applies it and gives the value it took) and redraw
+    * @param {Number} value
+    */
+   Static _TrackSet(value) {
+      live := this._TrackArg
+      live.Value := live.Change.Call(value) ?? value
+      live.Mixed := false
+      this.Redraw()
+   }
+   /**
+    * Drag the track: the value follows the mouse (a press jumps there) until the button is
+    * released. Esc (CancelDrag) puts the old value back. The caller closes the popup after.
+    * @param {Number} x - where it was pressed, in window coordinates
+    * @param {Func} toValue - Func(mouseX) -> the value at that x
+    */
+   Static _TrackDrag(x, toValue) {
+      live := this._TrackArg
+      this.Dragging := true
+      this._cancel  := false
+      lastX := ""
+      Try {
+         Loop {
+            this._MouseItem(&mX, &mY)
+            If (A_Index = 1)
+               mX := x
+            If (mX != lastX) {
+               lastX := mX
+               this._TrackSet(toValue(mX))
+            }
+            If NOT GetKeyState("LButton", "P")
+               Break
+            Sleep(10)
+            If (this._cancel) {
+               live.Cancel.Call()
+               Break
+            }
+         }
+      } Finally {
+         this.Dragging := false
+      }
+   }
+   ; Esc while dragging the track (hotkey: the popup gets no key messages during the drag)
+   Static CancelDrag() {
+      this._cancel := true
+   }
+   /**
+    * Wheel over the popup: step the track's value one notch
+    * @param {Integer} dir - +1 up, -1 down
+    */
+   Static Wheel(dir) {
+      If (live := this._TrackArg)
+         this._TrackSet(live.Nudge.Call(live.Value, dir))
+   }
+   ; Put the track's value back as it was when the popup opened (Esc)
+   Static _TrackCancel() {
+      If (live := this._TrackArg)
+         live.Cancel.Call()
    }
 
    ;----------------------------------------------------------------------
@@ -273,6 +432,16 @@ Class DrawnBar {
       GDIp.DeleteBrush(brush)
       pen := GDIp.CreatePen(this.Colors.Edge, 1)
       GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW, this.BarH, radius)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * A popup's background: the rounded back with a crisp edge just inside it
+    * @param {Ptr} G - Graphics
+    */
+   Static _DrawPopupBack(G) {
+      this._DrawBack(G, this._Px(6))
+      pen := GDIp.CreatePen(this.Colors.Edge, 1)
+      GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW - 1, this.BarH - 1, this._Px(6))
       GDIp.DeletePen(pen)
    }
    /**

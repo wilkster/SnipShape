@@ -402,28 +402,22 @@ HotIf()
 ; Esc while dragging a slider puts the old value back (not: clear the group, leave draw mode)
 #HotIf NOT ColorPicker.block AND ShapeBar.Dragging
    Esc:: ShapeBar.CancelDrag()
-; Color popup with an opacity strip (from the shape bar): the wheel steps the opacity, Esc
-; while dragging the strip puts the old value back
-#HotIf NOT ColorPicker.block AND ColorPopDown.WheelOpacity
-   $Wheelup:: ColorPopDown.Wheel(+1)
-   $Wheeldown:: ColorPopDown.Wheel(-1)
-#HotIf NOT ColorPicker.block AND ColorPopDown.Dragging
-   Esc:: ColorPopDown.CancelDrag()
-; Esc closes the color popup (putting a changed opacity back) and the picture popup: they
-; have the focus but no controls, so their Gui gets no Escape event of its own
+; Popups with a slider track (the color popup's opacity strip, the slider popup): the wheel
+; over one steps its value; Esc while dragging the track puts the old value back
+#HotIf NOT ColorPicker.block AND DrawnBar.WheelPopup
+   $Wheelup:: DrawnBar.WheelPopup.Wheel(+1)
+   $Wheeldown:: DrawnBar.WheelPopup.Wheel(-1)
+#HotIf NOT ColorPicker.block AND DrawnBar.DragPopup
+   Esc:: DrawnBar.DragPopup.CancelDrag()
+; Esc closes the color popup (putting a changed opacity back), the picture popup and the
+; slider popup (putting the old value back): they have the focus but no controls, so their
+; Gui gets no Escape event of its own
 #HotIf NOT ColorPicker.block AND ColorPopDown.IsShown AND WinActive("ahk_id " ColorPopDown.hWnd)
    Esc:: ColorPopDown._Escape()
 #HotIf NOT ColorPicker.block AND PickPop.IsShown
    Esc:: PickPop.Close(true)
-; Slider popup (thickness): Esc while dragging puts the old value back, Esc otherwise also
-; closes it; the wheel over it steps the value
-#HotIf NOT ColorPicker.block AND SliderPop.Dragging
-   Esc:: SliderPop.CancelDrag()
 #HotIf NOT ColorPicker.block AND SliderPop.IsShown
    Esc:: SliderPop.Escape()
-#HotIf NOT ColorPicker.block AND SliderPop.WheelHere
-   $Wheelup:: SliderPop.Wheel(+1)
-   $Wheeldown:: SliderPop.Wheel(-1)
 ; Picture shapes bar open, or a picture waiting to be placed: Esc or Space closes / drops it
 #HotIf NOT ColorPicker.block AND WinActive('SnipShapeWindow ahk_class AutoHotkeyGUI') AND (StickyBar.IsShown OR StickyBar.Pending)
    Esc:: StickyBar.Escape()

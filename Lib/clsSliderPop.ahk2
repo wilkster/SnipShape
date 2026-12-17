@@ -25,17 +25,11 @@ Class SliderPop extends DrawnBar {
    Static Dragging := false   ; the track is being dragged (Esc hotkey); before Show too
    Static _arg     := 0       ; ShapeBar._LiveArg: {Value, Mixed, Min, Max, Title, Presets, Change, Cancel, Nudge, Text}
    Static _parent  := 0       ; window to give the focus back to
-   Static _cancel  := false   ; Esc pressed while dragging
    /**
-    * True if the popup is showing
-    * @type {Integer}
+    * The live value object the track changes (DrawnBar track)
+    * @type {Object|Integer}
     */
-   Static IsShown => this.gui AND IsWindowVisible(this.hWnd)
-   /**
-    * True if the popup is showing and the mouse is over it (wheel hotkeys)
-    * @type {Integer}
-    */
-   Static WheelHere => this.IsShown AND this.MouseOver
+   Static _TrackArg => this._arg
    /**
     * Make the popup and show it with its top left at X, Y (kept on the monitor)
     * @param {Object} arg - from ShapeBar._LiveArg (Presets: Array of values, or 0), and
@@ -48,18 +42,11 @@ Class SliderPop extends DrawnBar {
     * @param {Integer} [parent=0] - owner window, gets the focus back when it closes
     */
    Static Show(arg, X, Y, scale, parent := 0) {
-      this._DestroyBar()
       this.Scale := scale
-      this._InitBar(false)   ; takes the focus: losing it closes the popup
-      this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
-      this._arg := arg, this._parent := parent
+      this._InitPopup()
+      this._arg := arg
       this._Layout()
-      If (parent AND WinExist(parent))
-         this.gui.Opt("+Owner" parent)
-      KeepOnMonitor(X, Y, this.BarW, this.BarH, &pX, &pY)
-      this._Render(pX, pY, true, true)
-      SetWindowTop(this.hWnd)
-      this._WatchRelease(true)
+      this._ShowPopup(X, Y, parent)
    }
    /**
     * Cells: the presets in a row (Value), then the track (Track: true) with room for the
@@ -95,55 +82,12 @@ Class SliderPop extends DrawnBar {
     * @param {Integer} [activate=false] - give the focus back to the parent
     */
    Static Close(activate := false) {
-      If NOT this.gui
-         Return
-      SetTimer(this._hoverTimer, 0)
-      If (this._hover)
-         ToolTip
-      this._hover := 0
-      this._WatchRelease(false)
-      this.gui.Hide()
-      If (activate AND this._parent AND WinExist(this._parent))
-         WinActivate(this._parent)
-      SetTimer(ObjBindMethod(this, "_DestroyHidden"), -50)
-   }
-   ; Destroy the window if it wasn't shown again meanwhile
-   Static _DestroyHidden() {
-      If (this.gui AND NOT this.IsShown)
-         this._DestroyBar()
-   }
-   ; Losing the focus closes it (changes are kept)
-   Static _WM_ACTIVATE(GuiObj, wParam, *) {
-      If ((wParam & 0xFFFF) = 0 AND NOT this.Dragging)
-         this.Close()
+      this._ClosePopup(activate)
    }
    ; Esc (hotkey): put the old value back and close
    Static Escape() {
-      If (this._arg)
-         this._arg.Cancel.Call()
+      this._TrackCancel()
       this.Close(true)
-   }
-   ; Esc while dragging (hotkey)
-   Static CancelDrag() {
-      this._cancel := true
-   }
-   /**
-    * Wheel over the popup: one step
-    * @param {Integer} dir - +1 up, -1 down
-    */
-   Static Wheel(dir) {
-      If (this._arg)
-         this._Set(this._arg.Nudge.Call(this._arg.Value, dir))
-   }
-   /**
-    * Set the value (the callback applies it and gives the value it took) and redraw
-    * @param {Number} value
-    */
-   Static _Set(value) {
-      live := this._arg
-      live.Value := live.Change.Call(value) ?? value
-      live.Mixed := false
-      this.Redraw()
    }
    ; Pressed on the popup (Snips.WM_LBUTTONDOWN): the track drags; a preset is set on
    ; release (ButtonUp)
@@ -162,7 +106,7 @@ Class SliderPop extends DrawnBar {
       item := this.Items[idx]
       If (item.HasOwnProp("Track"))
          Return
-      this._Set(item.Value)
+      this._TrackSet(item.Value)
       this.Close(true)
    }
    /**
@@ -173,29 +117,7 @@ Class SliderPop extends DrawnBar {
    */
    Static _Drag(item, x) {
       live := this._arg, T := this._Track(item)
-      this.Dragging := true
-      this._cancel  := false
-      lastX := ""
-      Try {
-         Loop {
-            this._MouseItem(&mX, &mY)
-            If (A_Index = 1)
-               mX := x
-            If (mX != lastX) {
-               lastX := mX
-               this._Set(live.Min + Constrain(0, 1, (mX - T.X) / T.W) * (live.Max - live.Min))
-            }
-            If NOT GetKeyState("LButton", "P")
-               Break
-            Sleep(10)
-            If (this._cancel) {
-               live.Cancel.Call()
-               Break
-            }
-         }
-      } Finally {
-         this.Dragging := false
-      }
+      this._TrackDrag(x, (mX) => live.Min + Constrain(0, 1, (mX - T.X) / T.W) * (live.Max - live.Min))
       this.Close(true)
    }
    /**
@@ -211,10 +133,7 @@ Class SliderPop extends DrawnBar {
       Surf.GraphicsClear(0)
       GDIp.SetSmoothingMode(G, 4)
       GDIpText.SetTextRenderingHint(G, 3)
-      this._DrawBack(G, this._Px(6))
-      pen := GDIp.CreatePen(C.Edge, 1)
-      GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW - 1, this.BarH - 1, this._Px(6))
-      GDIp.DeletePen(pen)
+      this._DrawPopupBack(G)
       bHover := GDIp.BrushCreateSolid(C.Hover), bValue := GDIp.BrushCreateSolid(C.Value)
       bTrack := GDIp.BrushCreateSolid(C.Track), bAccent := GDIp.BrushCreateSolid(C.Accent)
       bTitle := GDIp.BrushCreateSolid(C.Title)
