@@ -577,7 +577,7 @@ Some defaults are shared by several kinds of shape:
 | Roundness                  | Rectangles only                                                                      |
 | Tail Factor                | Tapered arrow only: 0 starts the tail at a point; more makes it flat, that wide as a % of the shaft width where it meets the head (0 to 100%) |
 | Shape, Magnify             | Magnify only: rectangle or ellipse, and how much it enlarges. Its Border Width and Border Opacity are its Thickness and Opacity, so a group with lines or boxes shares them |
-| Border Width, Padding Factor | Fill Text and Left/Right Arrow Text, each a % of the font size, so they grow with the text: the border width (0 to 50%), and the space from the text to the border's inner edge (0 to 100%; none for Fill Text without a border). Changing one doesn't change the other: a wider border grows outward. Fill Text borders fit the letters themselves (capital height to baseline, wider for accents and descenders), not the line's empty spacing |
+| Border Width, Padding Factor | Fill Text and Left/Right Arrow Text, each a % of the font size, so they grow with the text: the border width (0 to 50%), and the space from the text to the border's inner edge (0 to 200%; none for Fill Text without a border). Changing one doesn't change the other: a wider border grows outward. Fill Text borders fit the letters themselves (capital height to baseline, wider for accents and descenders), not the line's empty spacing |
 | Font, size, style, alignment | Text, Fill Text and Arrow Text. Outline Text and Tags have their own               |
 | Text opacity               | All text except tags                                                                 |
 
