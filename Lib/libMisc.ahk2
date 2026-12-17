@@ -338,6 +338,15 @@ SetWindowTop(hWnd, flag:=0x0013) {
       , "UInt", flag ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
    )
 }
+/**
+ * Put a window above the other windows that aren't topmost, without making it topmost or
+ * activating it (topmost, then not topmost again)
+ * @param {Integer} hWnd - Handle to the window
+ */
+RaiseWindow(hWnd) {
+   SetWindowTop(hWnd)
+   DllCall("User32\SetWindowPos", "Ptr", hWnd, "Ptr", -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)   ; HWND_NOTOPMOST
+}
 MoveWindow(hwnd, X, Y, W, H) {
    DllCall("SetWindowPos"
       , "Ptr", hWnd
@@ -788,14 +797,55 @@ AreaOnMonitor(Area) {
  * @returns {Object} A new area object with X, Y, X2, Y2, W, H
  */
 ClampAreaToMonitor(Area, workArea := 1) {
+   mon := MonAreaOfRect(Area, workArea)
+   X := Max(mon.X, Min(Area.X, mon.X2 - Area.W))
+   Y := Max(mon.Y, Min(Area.Y, mon.Y2 - Area.H))
+   Return { X: X, Y: Y, W: Area.W, H: Area.H, X2: X + Area.W, Y2: Y + Area.H }
+}
+/**
+ * Area and DPI of a monitor
+ * @param {Integer} hMon - monitor handle
+ * @param {Integer} [workArea=1] - If true, exclude the taskbar from the returned area
+ * @returns {Object} {X, Y, X2, Y2, W, H, DPI (96 = 100%), hnd}
+ */
+MonitorArea(hMon, workArea := 1) {
+   DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
+   r := workArea ? mnInfo.rcWork : mnInfo.rcMonitor
+   DllCall("Shcore\GetDpiForMonitor", "Ptr", hMon, "UInt", 0, "UInt*", &dpiX := 0, "UInt*", &dpiY := 0)   ; MDT_EFFECTIVE_DPI
+   Return { X: r.x1, Y: r.y1, X2: r.x2, Y2: r.y2, W: r.W, H: r.H, DPI: dpiX || 96, hnd: hMon }
+}
+/**
+ * Area and DPI of the monitor nearest a screen point
+ * @param {Integer} x - screen X
+ * @param {Integer} y - screen Y
+ * @param {Integer} [workArea=1] - If true, exclude the taskbar from the returned area
+ * @returns {Object} {X, Y, X2, Y2, W, H, DPI, hnd} (MonitorArea)
+ */
+MonAreaAtPoint(x, y, workArea := 1) {
+   hMon := DllCall("User32\MonitorFromPoint", "Int64", (Integer(y) << 32) | (Integer(x) & 0xFFFFFFFF), "UInt", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
+   Return MonitorArea(hMon, workArea)
+}
+/**
+ * Area and DPI of the monitor with the most of a screen area (the nearest if none)
+ * @param {Object} Area - Area object with X, Y, W, H (screen coordinates)
+ * @param {Integer} [workArea=1] - If true, exclude the taskbar from the returned area
+ * @returns {Object} {X, Y, X2, Y2, W, H, DPI, hnd} (MonitorArea)
+ */
+MonAreaOfRect(Area, workArea := 1) {
    rc := Buffer(16)
    NumPut("Int", Area.X, "Int", Area.Y, "Int", Area.X + Area.W, "Int", Area.Y + Area.H, rc)
    hMon := DllCall("User32\MonitorFromRect", "Ptr", rc, "UInt", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
-   DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
-   mon := workArea ? mnInfo.rcWork : mnInfo.rcMonitor
-   X := Max(mon.x1, Min(Area.X, mon.x2 - Area.W))
-   Y := Max(mon.y1, Min(Area.Y, mon.y2 - Area.H))
-   Return { X: X, Y: Y, W: Area.W, H: Area.H, X2: X + Area.W, Y2: Y + Area.H }
+   Return MonitorArea(hMon, workArea)
+}
+/**
+ * Keep a window out of screen captures (BitBlt of the screen, snipping tools, screen
+ * sharing), or put it back in. WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004 or later.
+ * @param {Integer} hWnd - the window
+ * @param {Integer} [exclude=true] - false: captured again (WDA_NONE)
+ * @returns {Integer} non-zero if it worked
+ */
+SetWindowExcludeFromCapture(hWnd, exclude := true) {
+   Return DllCall("User32\SetWindowDisplayAffinity", "Ptr", hWnd, "UInt", exclude ? 0x11 : 0, "Int")
 }
 /**
  * Keep this process's visible windows out of screen captures (BitBlt of the screen,
@@ -806,16 +856,16 @@ ClampAreaToMonitor(Area, workArea := 1) {
  * @returns {Array} The windows that were excluded (pass it back to restore them)
  */
 ExcludeOwnWindowsFromCapture(restore?) {
-   Static WDA_NONE := 0, WDA_EXCLUDEFROMCAPTURE := 0x11
+   Static WDA_NONE := 0
    If (IsSet(restore)) {
       For hWnd in restore
-         DllCall("User32\SetWindowDisplayAffinity", "Ptr", hWnd, "UInt", WDA_NONE, "Int")
+         SetWindowExcludeFromCapture(hWnd, false)
       Return []
    }
    excluded := []
    For hWnd in WinGetList("ahk_pid " ProcessExist()) {
       DllCall("User32\GetWindowDisplayAffinity", "Ptr", hWnd, "UInt*", &aff := 0, "Int")
-      If (aff = WDA_NONE AND DllCall("User32\SetWindowDisplayAffinity", "Ptr", hWnd, "UInt", WDA_EXCLUDEFROMCAPTURE, "Int"))
+      If (aff = WDA_NONE AND SetWindowExcludeFromCapture(hWnd))
          excluded.Push(hWnd)
    }
    Return excluded
@@ -1458,6 +1508,13 @@ qToolTip(Text, Timeout := 2000, X?, Y?) {
    SetTimer(ToolTip, -Timeout)
    Return hTip
 }
+/**
+ * True if a text has nothing to show: empty, or only spaces, tabs and line breaks. A text
+ * shape never keeps such text (it couldn't be drawn again).
+ * @param {String} text
+ * @returns {Integer}
+ */
+IsBlankText(text) => Trim(text, " `t`r`n") = ""
 
 ;======================================================================
 ; File Name/Path Related

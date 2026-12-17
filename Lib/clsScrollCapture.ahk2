@@ -141,7 +141,7 @@ Class ScrollCapture extends DrawnBar {
       this._ShowRing()
       this._InitBar(true)
       ; A tool, not content: never in screen captures
-      DllCall("User32\SetWindowDisplayAffinity", "Ptr", this.hWnd, "UInt", 0x11, "Int")
+      SetWindowExcludeFromCapture(this.hWnd)
       this._msg := this._StartMsg()
       this._Layout()
       this._Place()
@@ -500,14 +500,7 @@ Class ScrollCapture extends DrawnBar {
     */
    Static _Stitch(hCur, r) {
       frameH := this.Region.H
-      d := r.Shift
-      ; Half-row shifts (FUZZY): every second one adds the row
-      If (r.Status = 2 AND r.Half) {
-         If (this._halfCarry)
-            d += 1, this._halfCarry := 0
-         Else
-            this._halfCarry := 1
-      }
+      d := this._StepRows(r, &carry)
       footer := Max(r.BottomRun, r.Bottom)
       lineY  := frameH - footer - this._Margin(r)   ; the footer line (less the margin)
       ; First match: the first frame down to the footer line
@@ -526,10 +519,7 @@ Class ScrollCapture extends DrawnBar {
          added := this._AddRows(hCur, start, lineY - start, footer)
       this._oEnd   := this._cut ? start + added : Max(lineY, start)
       this._footer := footer
-      this._dir    := 1
-      this._grabs++
-      this._msg := this._cut ? "Reached the " this.MaxHeight " px limit: press Done"
-         : (r.Status = 2 ? "Added " d " px (close match)" : "Added " d " px")
+      this._Stitched(1, d, carry, r)
       Return true
    }
    /**
@@ -541,13 +531,7 @@ Class ScrollCapture extends DrawnBar {
     */
    Static _StitchUp(hCur, r) {
       frameH := this.Region.H
-      d := r.Shift
-      If (r.Status = 2 AND r.Half) {
-         If (this._halfCarry)
-            d += 1, this._halfCarry := 0
-         Else
-            this._halfCarry := 1
-      }
+      d := this._StepRows(r, &carry)
       header := Max(r.TopRun, r.Top)
       lineY  := header + this._Margin(r)  ; the header line (plus the margin)
       ; First match: the first frame from the header line down
@@ -566,11 +550,41 @@ Class ScrollCapture extends DrawnBar {
          added := this._AddRows(hCur, lineY, endY - lineY, header, true)
       this._oTop   := this._cut ? endY - added : Min(lineY, endY)
       this._header := header
-      this._dir    := -1
+      this._Stitched(-1, d, carry, r)
+      Return true
+   }
+   /**
+    * Rows the content moved for a match. A FUZZY match can be half a row more (Half): every
+    * second such match adds the row. The carry is only worked out here; _Stitched keeps it
+    * once the grab is accepted (a refused grab leaves it as it was).
+    * @param {Object} r - BitMap.ScrollMatch result (EXACT or FUZZY)
+    * @param {VarRef} carry - the half-row carry after this match
+    * @returns {Integer} rows moved
+    */
+   Static _StepRows(r, &carry) {
+      d := r.Shift, carry := this._halfCarry
+      If (r.Status = 2 AND r.Half) {
+         If (carry)
+            d += 1, carry := 0
+         Else
+            carry := 1
+      }
+      Return d
+   }
+   /**
+    * A grab was stitched (either direction): note the direction, the half-row carry and the
+    * grab, and say what it added
+    * @param {Integer} dir - 1 scrolling down, -1 up
+    * @param {Integer} d - rows moved (_StepRows)
+    * @param {Integer} carry - half-row carry (_StepRows)
+    * @param {Object} r - BitMap.ScrollMatch result
+    */
+   Static _Stitched(dir, d, carry, r) {
+      this._dir := dir
+      this._halfCarry := carry
       this._grabs++
       this._msg := this._cut ? "Reached the " this.MaxHeight " px limit: press Done"
          : (r.Status = 2 ? "Added " d " px (close match)" : "Added " d " px")
-      Return true
    }
    /**
     * Note the fixed header and footer a match found (the least seen: blank page can add to
@@ -663,7 +677,7 @@ Class ScrollCapture extends DrawnBar {
       R := this.Region
       ; Layered, click-through (WS_EX_TRANSPARENT), no focus; the inside is clear
       this._ring := Gui("-Caption +E0x80000 +E0x20 +E0x08000000 +ToolWindow +AlwaysOnTop -DPIScale")
-      DllCall("User32\SetWindowDisplayAffinity", "Ptr", this._ring.hWnd, "UInt", 0x11, "Int")
+      SetWindowExcludeFromCapture(this._ring.hWnd)
       this._ring.Show(Format("NA x{} y{} w{} h{}", R.X - t, R.Y - t, R.W + 2 * t, R.H + 2 * t))
       this._DrawRing()
    }
@@ -761,17 +775,13 @@ Class ScrollCapture extends DrawnBar {
     */
    Static _Place() {
       R := this.Region, t := Max(2, Round(3 * this.Scale)), gap := this._Px(6)
-      rc := Buffer(16)
-      NumPut("Int", R.X, "Int", R.Y, "Int", R.X + R.W, "Int", R.Y + R.H, rc)
-      hMon := DllCall("User32\MonitorFromRect", "Ptr", rc, "UInt", 2, "Ptr")
-      DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
-      wa := mnInfo.rcWork
+      wa := MonAreaOfRect(R)   ; work area
       Y := R.Y + R.H + t + gap
-      If (Y + this.BarH > wa.y2)
+      If (Y + this.BarH > wa.Y2)
          Y := R.Y - t - gap - this.BarH
-      If (Y < wa.y1)
+      If (Y < wa.Y)
          Y := R.Y + R.H - this.BarH - gap
-      X := Max(wa.x1, Min(R.X - t, wa.x2 - this.BarW))
+      X := Max(wa.X, Min(R.X - t, wa.X2 - this.BarW))
       this._Render(X, Y, true)
    }
    /**
@@ -788,15 +798,10 @@ Class ScrollCapture extends DrawnBar {
       brushes := GDIp.Brushes()
       bHover := brushes.Add(C.Hover), bTitle := brushes.Add(C.Title), bValue := brushes.Add(C.Value)
       bAccent := brushes.Add(C.Accent), bBtn := brushes.Add((C.Track & 0xFFFFFF) | 0x50000000)
-      family := GDIpText.FontFamilyCreate("Segoe UI")
-      font   := GDIpText.FontCreate(family, this._Px(12), 0, 2)   ; pixels
-      fontB  := GDIpText.FontCreate(family, this._Px(12), 1, 2)   ; bold
-      fmtC   := GDIpText.StringFormatCreate(0x1000)                ; no wrap
-      GDIpText.SetStringFormatAlign(fmtC, 1)
-      GDIpText.GdipSetStringFormatLineAlign(fmtC, 1)
-      fmtL   := GDIpText.StringFormatCreate(0x1000)
-      GDIpText.GdipSetStringFormatLineAlign(fmtL, 1)
-      GDIpText.SetStringFormatTrimming(fmtL, 3)                     ; ellipsis
+      font   := this._Font(this._Px(12))
+      fontB  := this._Font(this._Px(12), 1)   ; bold
+      fmtC   := this._Format(1, 1)            ; centered
+      fmtL   := this._Format(0, 1, 3)         ; left, ellipsis
       bAutoOn := brushes.Add((C.Accent & 0xFFFFFF) | 0x60000000)
       For idx, item In this.Items {
          back := idx = this._hover ? bHover : (item.Kind = "Auto" AND this._auto) ? bAutoOn : bBtn
@@ -828,11 +833,6 @@ Class ScrollCapture extends DrawnBar {
       GDIp.CreateRectF(&rc, mx, 0, this.BarW - mx - this._Px(6), this.BarH)
       GDIpText.DrawString(G, this._msg, font, fmtL, bTitle, &rc)
       GDIp.Flush(G)
-      GDIpText.DeleteStringFormat(fmtC)
-      GDIpText.DeleteStringFormat(fmtL)
-      GDIpText.DeleteFont(font)
-      GDIpText.DeleteFont(fontB)
-      GDIpText.DeleteFontFamily(family)
       Return Surf
    }
    /**

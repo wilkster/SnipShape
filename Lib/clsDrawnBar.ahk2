@@ -55,6 +55,7 @@ Class DrawnBar {
       this._hoverPart := 0   ; part of the cell under the mouse (from _HoverKey)
       this._icons   := Map()
       this._images  := Map()
+      this._fonts   := Map()
       If NOT this.HasOwnProp("Scale")
          this.Scale := 1
       this._hoverTimer := this._CheckHover.Bind(this)
@@ -419,7 +420,7 @@ Class DrawnBar {
       ; above the (topmost) snip, which is raised when it is activated:
       ; HWND_TOPMOST, SWP_NOMOVE|NOSIZE|NOACTIVATE
       If (raise AND NOT DrawnBar.MenuSnip)
-         DllCall("SetWindowPos", "Ptr", this.hWnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+         SetWindowTop(this.hWnd)
       Surf := ""
    }
    /**
@@ -553,7 +554,47 @@ Class DrawnBar {
          this._images[file] := FileExist(file) ? GDIp.CreateBitmapFromFileNoLock(file) : 0
       Return this._images[file]
    }
-   ; Free the cached icons and images (the last snip closed); they load again when next drawn
+   /**
+    * Segoe UI font (pixel units) from the bar's cache: made once per size and style, not
+    * per redraw (hover redraws often). Freed with the icons (ReleaseIcons).
+    * @param {Integer} px - em size in pixels
+    * @param {Integer} [style=0] - GdipCreateFont style: 0 regular, 1 bold, 2 italic
+    * @returns {Ptr} GDI+ font (owned by the cache: don't delete it)
+    */
+   Static _Font(px, style := 0) {
+      key := "f" px "|" style
+      If NOT this._fonts.Has(key) {
+         If NOT this._fonts.Has("family")
+            this._fonts["family"] := GDIpText.FontFamilyCreate("Segoe UI")
+         this._fonts[key] := GDIpText.FontCreate(this._fonts["family"], px, style, 2)   ; UnitPixel
+      }
+      Return this._fonts[key]
+   }
+   /**
+    * No-wrap string format from the bar's cache (see _Font)
+    * @param {Integer} [align=0] - 0 near (left), 1 center, 2 far (right)
+    * @param {Integer} [lineAlign=0] - the same, vertically
+    * @param {Integer} [trim=0] - trimming, e.g. 3 = ellipsis; 0 = the GDI+ default
+    * @returns {Ptr} GDI+ string format (owned by the cache: don't delete it)
+    */
+   Static _Format(align := 0, lineAlign := 0, trim := 0) {
+      key := "s" align "|" lineAlign "|" trim
+      If NOT this._fonts.Has(key) {
+         fmt := GDIpText.StringFormatCreate(0x1000)   ; no wrap
+         If (align)
+            GDIpText.SetStringFormatAlign(fmt, align)
+         If (lineAlign)
+            GDIpText.GdipSetStringFormatLineAlign(fmt, lineAlign)
+         If (trim)
+            GDIpText.SetStringFormatTrimming(fmt, trim)
+         this._fonts[key] := fmt
+      }
+      Return this._fonts[key]
+   }
+   /**
+    * Free the cached icons, images, fonts and string formats (the last snip closed, or the
+    * bar is destroyed); they are made again when next drawn
+    */
    Static ReleaseIcons() {
       If NOT this.HasOwnProp("_icons")
          Return
@@ -565,6 +606,17 @@ Class DrawnBar {
          If (pB)
             GDIp.DisposeImage(pB)
       this._images := Map()
+      If this.HasOwnProp("_fonts") {
+         For key, h in this._fonts {   ; fonts and formats first, the family last
+            If (SubStr(key, 1, 1) = "f" AND key != "family")
+               GDIpText.DeleteFont(h)
+            Else If (SubStr(key, 1, 1) = "s")
+               GDIpText.DeleteStringFormat(h)
+         }
+         If this._fonts.Has("family")
+            GDIpText.DeleteFontFamily(this._fonts["family"])
+         this._fonts := Map()
+      }
    }
 
    ;----------------------------------------------------------------------

@@ -70,7 +70,7 @@ Class Snips {
       ; WS_NOTIFY         := +0x0100 - so events get captured
       this.guiSSR   := Gui("+0x20000 -0x80000 +E0x80000 +AlwaysOnTop -caption -Border +ToolWindow -DPIScale","xxSelctxx")
       ; We don't want the screen capture gui border part of the capture itself
-      If NOT DllCall("User32\SetWindowDisplayAffinity", "Ptr", this.guiSSR.hWnd, "Int", 0x00000011, "Int") ; WDA_EXCLUDEFROMCAPTURE
+      If NOT SetWindowExcludeFromCapture(this.guiSSR.hWnd)
          OutputDebug("Failed to set affinity:" A_LastError)
       ; Custom Tray Menu
       this.TrayMenu := Menu()
@@ -316,12 +316,11 @@ Class Snips {
        * @param {Integer} SnipMode - 1 = snip, 0 = clipboard only (shown in the label)
        */
       __New(Seconds, SnipMode) {
-         Static WDA_EXCLUDEFROMCAPTURE := 0x11
          this.Left     := Seconds
          this.SnipMode := SnipMode
          ; WS_EX_TRANSPARENT + WS_EX_LAYERED: click-through; WS_EX_NOACTIVATE: never focused
          this.Gui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x20 +E0x80000 +E0x08000000 -DPIScale", "SnipShapeCountdown")
-         DllCall("User32\SetWindowDisplayAffinity", "Ptr", this.Gui.hWnd, "UInt", WDA_EXCLUDEFROMCAPTURE, "Int")
+         SetWindowExcludeFromCapture(this.Gui.hWnd)
          this.Gui.BackColor := "202020"
          this.Gui.MarginX   := 14
          this.Gui.MarginY   := 8
@@ -2326,10 +2325,10 @@ Class Snips {
     */
    Static MinimizeAll() {
       ButtonBar.Hide()
-      for hWnd, SnipObj in this.guiSnips {
-         WinMinimize(hWnd)
-         SnipDock.Add(SnipObj)   ; also from the Size event; Add ignores a second call
-      }
+      for hWnd, SnipObj in this.guiSnips
+         WinMinimize(hWnd)   ; each one's Size event puts it in the snip dock
+      ; One check of them all for a Size event that was missed (once seen: 4 of 5)
+      SnipDock.Resync()
    }
    /**
     * Restore all previously minimized snip windows

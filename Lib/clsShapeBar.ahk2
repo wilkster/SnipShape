@@ -2076,18 +2076,15 @@ Class ShapeBar extends DrawnBar {
       bTitle  := brushes.Add(C.Title), bValue := brushes.Add(C.Value)
       bTrack  := brushes.Add(C.Track), bAccent := brushes.Add(C.Accent)
       pOn     := GDIp.CreatePen(C.Accent, 1)   ; outline of a toggle button that is on
-      family  := GDIpText.FontFamilyCreate("Segoe UI")
-      fTitle  := GDIpText.FontCreate(family, this._Px(11), 0, 2)   ; pixels
-      fValue  := GDIpText.FontCreate(family, this._Px(11), 1, 2)
-      fList   := GDIpText.FontCreate(family, this._Px(12), 1, 2)
-      fmtL := GDIpText.StringFormatCreate(0x1000), fmtR := GDIpText.StringFormatCreate(0x1000)   ; no wrap
-      GDIpText.SetStringFormatAlign(fmtR, 2)
-      GDIpText.SetStringFormatTrimming(fmtL, 3)
+      fTitle  := this._Font(this._Px(11))
+      fValue  := this._Font(this._Px(11), 1)
+      fList   := this._Font(this._Px(12), 1)
+      fmtL    := this._Format(0, 0, 3)   ; left, ellipsis
+      fmtR    := this._Format(2)         ; right
 
       this._DrawBack(G, this._Px(6))
 
-      fmtC := GDIpText.StringFormatCreate(0x1000)
-      GDIpText.SetStringFormatAlign(fmtC, 1)
+      fmtC := this._Format(1)   ; centered
       For idx, item in this.Items {
          ins := this._Px(5)
          isOn := (item.Kind = "Button" AND (on := item.On ?? 0) AND on())
@@ -2203,9 +2200,6 @@ Class ShapeBar extends DrawnBar {
       }
       If (bOff)
          GDIp.DeleteBrush(bOff)
-      GDIpText.DeleteStringFormat(fmtL), GDIpText.DeleteStringFormat(fmtR), GDIpText.DeleteStringFormat(fmtC)
-      GDIpText.DeleteFont(fTitle), GDIpText.DeleteFont(fValue), GDIpText.DeleteFont(fList)
-      GDIpText.DeleteFontFamily(family)
       GDIp.DeletePen(pOn)
       Return Surf
    }
@@ -2290,18 +2284,10 @@ Class ShapeBar extends DrawnBar {
       sz := this._Px(18)
       If (item.HasOwnProp("Glyph")) {
          ; The ... button: the glyph in the text color (follows the light/dark theme)
-         family := GDIpText.FontFamilyCreate("Segoe UI")
-         font   := GDIpText.FontCreate(family, this._Px(20), 1, 2)   ; bold, pixels
-         fmt    := GDIpText.StringFormatCreate(0x1000)
-         GDIpText.SetStringFormatAlign(fmt, 1)
-         GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
          brush  := GDIp.BrushCreateSolid(this.Colors.Value)
          GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
-         GDIpText.DrawString(Surf.G, item.Glyph, font, fmt, brush, &rc)
+         GDIpText.DrawString(Surf.G, item.Glyph, this._Font(this._Px(20), 1), this._Format(1, 1), brush, &rc)
          GDIp.DeleteBrush(brush)
-         GDIpText.DeleteStringFormat(fmt)
-         GDIpText.DeleteFont(font)
-         GDIpText.DeleteFontFamily(family)
          Return
       }
       this._DrawPicture(Surf, item.File, item.X + (item.W - sz) // 2, item.Y + (item.H - sz) // 2, sz)

@@ -607,6 +607,14 @@ Class SnipDock extends DrawnBar {
    Static _Changed() {
       SetTimer(this._refreshTimer, -10)
    }
+   /**
+    * Many snips were minimized or restored at once (Minimize All): match the dock to the
+    * snips shortly (the refresh runs _Sync), in case a Size event was missed
+    */
+   Static Resync() {
+      If this.Enabled
+         this._Changed()
+   }
 
    /**
     * Show the dock as it should be now: gone with no entries, else placed and drawn
@@ -636,7 +644,7 @@ Class SnipDock extends DrawnBar {
          this.gui.OnMessage(0x207, this.WM_MBUTTONDOWN.Bind(this))   ; middle click: close
          this.gui.OnMessage(0x20A, this.WM_MOUSEWHEEL.Bind(this))
          ; A tool, not content: never in screen captures (WDA_EXCLUDEFROMCAPTURE)
-         DllCall("User32\SetWindowDisplayAffinity", "Ptr", this.hWnd, "UInt", 0x11, "Int")
+         SetWindowExcludeFromCapture(this.hWnd)
          this._raise := true   ; first shown
       }
       this._Place(this._raise)
@@ -669,21 +677,12 @@ Class SnipDock extends DrawnBar {
     */
    Static _MakeThumb(e) {
       Critical
-      s := this._Area().DPI / 96
-      boxW := Round(this.ThumbW * s), boxH := Round(boxW * 0.75)
       hFull := 0
       Try {
          hFull := e.Snip.RenderBitmap()
-         GDI.GetHBitmapDimensions(hFull, &W, &H)
-         f  := Min(boxW / W, boxH / H, 1)
-         tw := Max(1, Round(W * f)), th := Max(1, Round(H * f))
-         ; As the snip's zoom does it (_ScaledBase): premultiplied pixels kept as they are
-         pB := GDIp.WrapARGBBitmapFromHBITMAP(hFull)
-         pS := BitMap.BitmapScale(pB, [tw, th])   ; disposes pB when it scales
-         hT := GDIp.CreateARGBHBITMAPFromBitmap(pS)
-         GDIp.DisposeImage(pS)
-         this._FreeThumb(e)
-         e.hThumb := hT, e.TW := tw, e.TH := th, e.MadeScale := s
+         ; As the snip's zoom does it (_ScaledBase): the picture is already premultiplied,
+         ; wrapped as ARGB so its bytes are kept as they are
+         this._StoreThumb(e, GDIp.WrapARGBBitmapFromHBITMAP(hFull), 0x26200A)
       } Catch as err
          elog(err, "SnipDock: thumbnail of " e.Label)
       If (hFull)
@@ -695,26 +694,40 @@ Class SnipDock extends DrawnBar {
     * @param {Object} e - entry
     */
    Static _MakeFileThumb(e) {
-      s := this._Area().DPI / 96
-      boxW := Round(this.ThumbW * s), boxH := Round(boxW * 0.75)
-      pB := 0
       Try {
          If NOT (pB := GDIp.CreateBitmapFromFileNoLock(e.File))
             Return
+         ; a PNG has straight alpha: converted to premultiplied
+         this._StoreThumb(e, pB, 0xE200B)
+      } Catch as err
+         elog(err, "SnipDock: thumbnail of " e.File)
+   }
+   /**
+    * Scale a picture down to the thumbnail box (Thumbnail Width at the dock monitor's DPI,
+    * 4:3) and keep it as the entry's thumbnail (the old one is freed). Draw puts it on with
+    * AlphaBlend, which needs premultiplied pixels: the pixel format says how to get there.
+    * @param {Object} e - entry
+    * @param {Ptr} pB - GDI+ bitmap, owned by this call from now on (disposed here)
+    * @param {Integer} pixelFormat - of the thumbnail: 0x26200A (ARGB) keeps the bytes as
+    *   they are (a snip's picture: premultiplied already, wrapped as ARGB); 0xE200B (PARGB)
+    *   premultiplies straight alpha (a PNG file)
+    */
+   Static _StoreThumb(e, pB, pixelFormat) {
+      Try {
+         s := this._Area().DPI / 96
+         boxW := Round(this.ThumbW * s), boxH := Round(boxW * 0.75)
          GDIp.GetImageDimensions(pB, &W, &H)
          f  := Min(boxW / W, boxH / H, 1)
          tw := Max(1, Round(W * f)), th := Max(1, Round(H * f))
-         pS := BitMap.BitmapScale(pB, [tw, th])   ; disposes pB when it scales
-         pB := 0
-         hT := GDIp.CreateARGBHBITMAPFromBitmap(pS, true, 0xE200B)   ; premultiplied, as AlphaBlend wants
-         GDIp.DisposeImage(pS)
-         this._FreeThumb(e)
-         e.hThumb := hT, e.TW := tw, e.TH := th, e.MadeScale := s
       } Catch as err {
-         elog(err, "SnipDock: thumbnail of " e.File)
-         If (pB)
-            GDIp.DisposeImage(pB)
+         GDIp.DisposeImage(pB)
+         Throw err
       }
+      pS := BitMap.BitmapScale(pB, [tw, th])   ; disposes pB when it scales (else returns it)
+      hT := GDIp.CreateARGBHBITMAPFromBitmap(pS, true, pixelFormat)
+      GDIp.DisposeImage(pS)
+      this._FreeThumb(e)
+      e.hThumb := hT, e.TW := tw, e.TH := th, e.MadeScale := s
    }
    ; The entry is among the ones shown now
    Static _InView(e) {
@@ -753,17 +766,9 @@ Class SnipDock extends DrawnBar {
    Static _Area() {
       If (this.MonX = "" OR this.MonY = "") {
          MouseGetScreenPos(&mX, &mY)
-         Return this._AreaAt(mX, mY)
+         Return MonAreaAtPoint(mX, mY)
       }
-      Return this._AreaAt(this.MonX, this.MonY)
-   }
-   ; Work area and DPI of the monitor nearest a screen point
-   Static _AreaAt(x, y) {
-      hMon := DllCall("User32\MonitorFromPoint", "Int64", (Integer(y) << 32) | (Integer(x) & 0xFFFFFFFF), "UInt", 2, "Ptr")   ; MONITOR_DEFAULTTONEAREST
-      DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
-      r := mnInfo.rcWork
-      DllCall("Shcore\GetDpiForMonitor", "Ptr", hMon, "UInt", 0, "UInt*", &dpiX := 0, "UInt*", &dpiY := 0)
-      Return { X: r.x1, Y: r.y1, W: r.W, H: r.H, DPI: dpiX || 96 }
+      Return MonAreaAtPoint(this.MonX, this.MonY)
    }
    /**
     * Lay out for the dock's monitor and show it at its edge
@@ -875,13 +880,9 @@ Class SnipDock extends DrawnBar {
       bDisk  := brushes.Add(C.Accent)
       bOwn   := brushes.Add(C.Own)
       bBox   := brushes.Add((C.Track & 0xFFFFFF) | 0x50000000)
-      family := GDIpText.FontFamilyCreate("Segoe UI")
-      font   := GDIpText.FontCreate(family, this._Px(11), 0, 2)   ; pixels
-      fmtC   := GDIpText.StringFormatCreate(0x1000)                ; no wrap
-      GDIpText.SetStringFormatAlign(fmtC, 1)
-      GDIpText.GdipSetStringFormatLineAlign(fmtC, 1)
-      GDIpText.SetStringFormatTrimming(fmtC, 3)                     ; ellipsis
-      hv  := (this._hover AND this._hover <= this.Items.Length) ? this.Items[this._hover] : 0
+      font   := this._Font(this._Px(11))
+      fmtC   := this._Format(1, 1, 3)   ; centered, ellipsis
+      hv := (this._hover AND this._hover <= this.Items.Length) ? this.Items[this._hover] : 0
       hvE := (hv AND hv.HasOwnProp("Entry")) ? hv.Entry : 0
       box := this._box
 
@@ -962,9 +963,6 @@ Class SnipDock extends DrawnBar {
          GDIp.DeletePen(pen)
       }
       GDIp.Flush(G)
-      GDIpText.DeleteStringFormat(fmtC)
-      GDIpText.DeleteFont(font)
-      GDIpText.DeleteFontFamily(family)
       Return Surf
    }
 
@@ -1277,9 +1275,7 @@ Class SnipDock extends DrawnBar {
    Static BringForward() {
       If NOT (this.gui AND IsWindowVisible(this.hWnd))
          Return
-      ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE; HWND_TOPMOST then HWND_NOTOPMOST
-      DllCall("SetWindowPos", "Ptr", this.hWnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
-      DllCall("SetWindowPos", "Ptr", this.hWnd, "Ptr", -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+      RaiseWindow(this.hWnd)
    }
    /**
     * A window above the dock overlaps it. Topmost windows (taskbar, tooltips, always-on-top
@@ -1324,7 +1320,7 @@ Class SnipDock extends DrawnBar {
     */
    Static _Snap() {
       WinGetPos(&wX, &wY, &wW, &wH, this.hWnd)
-      mon := this._AreaAt(wX + wW // 2, wY + wH // 2)
+      mon := MonAreaAtPoint(wX + wW // 2, wY + wH // 2)
       this.Edge    := (wX + wW / 2 < mon.X + mon.W / 2) ? "Left" : "Right"
       this.MonX    := mon.X + mon.W // 2
       this.MonY    := mon.Y + mon.H // 2
