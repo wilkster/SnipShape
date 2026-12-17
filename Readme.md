@@ -44,7 +44,8 @@ mark up the snip.
 **Capturing**
 
 - Drag a selection with a hotkey held down (one step), or start with a hotkey and then drag (two step, like the
-  Windows Snipping Tool). Optional frozen or dimmed screen while selecting.
+  Windows Snipping Tool). Optional frozen or dimmed screen while selecting. Lock the selection to an aspect ratio
+  (Shift for square, keys 1-9 for presets such as 4:3 and 16:9).
 - Snip a window or a control by pointing at it, the active window, the window under the mouse, or the whole monitor.
   Windows 11 rounded corners are kept.
 - Snip the last area again, or capture after a 3, 5 or 10 second delay for menus and tooltips.

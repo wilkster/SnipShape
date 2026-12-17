@@ -28,6 +28,17 @@
 ; Cancel start of selection with escape, when hidden won't meet WinExist criteria
 #HotIf IsWindowVisible(Snips.guiSSR.hWnd)
    Escape:: Snips.closeSelect()
+   ; Aspect ratio presets while selecting: 1-9 lock to that preset, 0 unlocks
+   *1::
+   *2::
+   *3::
+   *4::
+   *5::
+   *6::
+   *7::
+   *8::
+   *9::
+   *0:: Snips.SelectRatio(Integer(SubStr(ThisHotkey, -1)))
 #Hotif
 logGDI(BFN(Error("", -1).File) " loading...")
 
@@ -40,6 +51,9 @@ Class Snips {
    Static guiSSR      := 0
    Static SnipMode    := 0
    Static escCancel   := false   ; Esc pressed during a screen selection (closeSelect)
+   Static Ratios      := []      ; aspect ratio presets: {R: long side / short side (>= 1), Name: "3:2"}
+   Static selRatio    := 0       ; preset locked by a number key in this selection (0: none)
+   Static _aspectText := ""
    ; guiSnips Database Related
    /**
     * Read in the settings and add some tray menu run-time settings
@@ -52,6 +66,7 @@ Class Snips {
       this.confirmClose    := IniReadValue("Snips", "Confirm Snip Close if it has Shapes", true)
       this.dimScreen       := IniReadValue("Snips", "Dim Screen When Selecting", false)
       this.snipGuides      := IniReadValue("Snips", "Snip Guides When Selecting", false)
+      this.AspectText      := IniReadValue("Snips", "Aspect Ratios", this.DefaultRatios)
       this.captureStatic   := IniReadValue("Snips", "Capture Static Screen", false)
       this.topMost         := IniReadValue("Snips", "Keep Snip Always On Top", true)
       this.updateInterval  := 10
@@ -419,6 +434,68 @@ Class Snips {
       this.escCancel := true
       this.SelectScreenRegion(4, 'lbutton')
    }
+
+   /**
+    * Aspect ratio presets used when none are set: number keys 1-8 while selecting
+    */
+   Static DefaultRatios => "1:1, 4:3, 3:2, 16:9, 16:10, 5:4, 2:1, 21:9"
+
+   /**
+    * Aspect ratio presets as text, e.g. "1:1, 4:3, 3:2, 16:9" (up to 9, by number key).
+    * Each is "a:b", "a/b" or one number; the orientation comes from the drag, so 2:3 = 3:2.
+    * Setting it rebuilds Ratios; entries that are not ratios are skipped.
+    * @returns {String}
+    */
+   Static AspectText {
+      get => this._aspectText
+      set {
+         this._aspectText := value
+         this.Ratios := []
+         For part in StrSplit(value, ",", " `t") {
+            If (this.Ratios.Length >= 9)
+               Break
+            ab := StrSplit(StrReplace(part, "/", ":"), ":", " `t")
+            If (ab.Length = 1 AND IsNumber(ab[1]))
+               a := ab[1] + 0, b := 1
+            Else If (ab.Length = 2 AND IsNumber(ab[1]) AND IsNumber(ab[2]))
+               a := ab[1] + 0, b := ab[2] + 0
+            Else
+               Continue
+            If (a <= 0 OR b <= 0)
+               Continue
+            this.Ratios.Push({R: Max(a, b) / Min(a, b), Name: part})
+         }
+      }
+   }
+
+   /**
+    * Lock the selection in progress to an aspect ratio preset (number key hotkeys)
+    * @param {Integer} n - preset number 1-9; 0 (or one past the presets) unlocks
+    */
+   Static SelectRatio(n) {
+      this.selRatio := (n >= 1 AND n <= this.Ratios.Length) ? n : 0
+   }
+
+   /**
+    * Constrain a dragged box to an aspect ratio, kept at the drag's start point. The
+    * box is the largest of that ratio inside the dragged one, oriented as the drag
+    * (wider than tall: landscape, else portrait).
+    * @param {Number} ratio - long side / short side (>= 1)
+    * @param {Number} sX - start point X
+    * @param {Number} sY - start point Y
+    * @param {Number} eX - mouse X
+    * @param {Number} eY - mouse Y
+    * @returns {Object} {X, Y, W, H}
+    */
+   Static RatioBox(ratio, sX, sY, eX, eY) {
+      W := Abs(eX - sX), H := Abs(eY - sY)
+      r := W >= H ? ratio : 1 / ratio      ; width / height
+      If (W > H * r)
+         W := Round(H * r)
+      Else
+         H := Round(W / r)
+      Return {X: eX >= sX ? sX : sX - W, Y: eY >= sY ? sY : sY - H, W: W, H: H}
+   }
    /**
     * Global WM_LBUTTONDOWN message handler — dispatches left-button clicks to the appropriate
     * handler: shape drawing on a snip surface, screen region selection initiation,
@@ -665,7 +742,7 @@ Class Snips {
          WindowPick.Cancel()
       ; Starting a selection by hand ends a delayed capture's countdown
       If (mode & 0x1)
-         this.CancelDelayed()
+         this.CancelDelayed(), this.selRatio := 0   ; each selection starts with no ratio locked
       ; Critical(-1) ; Specifying -1 turns on Critical but disables message checks.
       ;----------------------------------------------------------------------
       ; If we are in step one and user wants to cancel by repeating step 1
@@ -758,9 +835,11 @@ Class Snips {
          if (NOT IsSet(sX)) {
             MouseGetScreenPos(&sX, &sY)
          }
-         leX := sX , leY := sY 
-         If (this.snipGuides)
-            clsST := shortText(selSurf.G)
+         leX := sX , leY := sY
+         ; Size text (guides) and the ratio label
+         clsST := shortText(selSurf.G)
+         lastRatio := 0   ; preset in force at the last redraw (0: free)
+         pL        := 0   ; ratio label drawn last frame {X, Y, W, H} (0: none)
          ;----------------------------------------------------------------------
          ; Loop until mouse is released
          ;----------------------------------------------------------------------
@@ -785,22 +864,26 @@ Class Snips {
             ; Compute delta this loop and save for next loop
             dX := eX - leX, dY := eY - leY
             leX := eX, leY := eY
-            ; Only process if the mouse moved
-            ; If the mouse moved, then redraw
-            if ((Abs(dx) + Abs(dy)) > 0) {
+            ; Aspect ratio: a number key's preset, else Shift = the first preset (square)
+            ratioIdx := this.selRatio || (GetKeyState("Shift", "P") AND this.Ratios.Length ? 1 : 0)
+            ; Redraw if the mouse moved or the ratio lock changed
+            if ((Abs(dx) + Abs(dy)) > 0 OR ratioIdx != lastRatio) {
+               lastRatio := ratioIdx
                ; Shift the starting position when Space Bar is down
                If (GetKeyState("Space","P") OR GetKeyState("RButton","P")) {
                   sX += dX, sY += dY
                }
-               ; Allow R to L or L to R selection
-               W := Abs(sX - eX) , H := Abs(sY - eY) 
-               X := Min(sX, eX)  , Y := Min(sY, eY)
-
+               If (ratioIdx) {
+                  ; Largest box of the ratio inside the drag, kept at the start point
+                  box := this.RatioBox(this.Ratios[ratioIdx].R, sX, sY, eX, eY)
+                  X := box.X, Y := box.Y, W := box.W, H := box.H
+               } Else {
+                  ; Allow R to L or L to R selection
+                  W := Abs(sX - eX) , H := Abs(sY - eY)
+                  X := Min(sX, eX)  , Y := Min(sY, eY)
+               }
                ; Make coord relative to this viewspace
                Xv := X - winX, Yv := Y - winY
-               ; Shift forces square region
-               If (GetKeyState("Shift","P"))
-                  W := H := Min(W, H)
                If (this.snipGuides) {
                   ; Clear the whole DIB with the fill color (can be slow on older computers with multiple 4K displays)
                   selSurf.GraphicsClear(fill) 
@@ -811,17 +894,28 @@ Class Snips {
                   GDIp.DrawLine(selSurf.G, pCross, 0, Yv, winW, Yv)         ; start
                   GDIp.DrawLine(selSurf.G, pCross, 0, Yv + H, winW, Yv + H) ; current
                   ; draw text with the W/H of selection (make a little class)
-                  clsST.DrawText(Xv, Yv, W - SBW * 2 " x " H - SBW * 2 " px, " Round(W/dpi,1) " x " Round(H/dpi,1) " inches")
+                  clsST.DrawText(Xv, Yv, W - SBW * 2 " x " H - SBW * 2 " px, " Round(W/dpi,1) " x " Round(H/dpi,1) " inches"
+                     . (ratioIdx ? ", " this.Ratios[ratioIdx].Name : ""))
                } else If (IsSet(pW) AND pW * pH > 0) {
                   ; Erase the old rectangle (faster than clearing the whole DIB)
                   GDIp.FillRectangle(selSurf.G, bFill, pXv, pYv, pW, pH)
                }
+               ; Erase the old ratio label (outside the box, so not covered above)
+               If (pL)
+                  GDIp.FillRectangle(selSurf.G, bFill, pL.X - 1, pL.Y - 1, pL.W + 2, pL.H + 2)
                ; Below two are instataneous
                ; punch a hole in the surface to show the selection
                GDIp.FillRectangle(selSurf.G, bClearish, Xv, Yv, W, H)
                ; draw the bounding box, offset by window borders
                GDIp.DrawRectangle(selSurf.G, pSolid, Xv, Yv, W, H)
                GDIp.DrawRectangle(selSurf.G, pBorder, Xv, Yv, W, H)
+               ; Without guides: the locked ratio and size just above the box, or inside its
+               ; top-left corner at the top of the screen (on the overlay: never captured)
+               lbl := 0
+               If (ratioIdx AND NOT this.snipGuides AND W > 0) {
+                  lblY := Yv - dPad > 30 ? Yv - dPad : Yv + dPad + 24   ; label's bottom edge
+                  lbl  := clsST.DrawText(Xv, lblY, this.Ratios[ratioIdx].Name " - (" W " x " H ")")
+               }
                ; Update the GUI with the DIB
                ; GDIp.Flush(selSurf.G, 1) ; Doesn't seem to do anything
                If (this.snipGuides) {
@@ -835,10 +929,15 @@ Class Snips {
                      dx1 := Min(dx1, pXv), dy1 := Min(dy1, pYv)
                      dx2 := Max(dx2, pXv + pW), dy2 := Max(dy2, pYv + pH)
                   }
+                  ; and the old and new ratio labels
+                  For r in [pL, lbl]
+                     If (r)
+                        dx1 := Min(dx1, Floor(r.X)), dy1 := Min(dy1, Floor(r.Y))
+                      , dx2 := Max(dx2, Ceil(r.X + r.W)), dy2 := Max(dy2, Ceil(r.Y + r.H))
                   selSurf.UpdateLayerRect({ X: dx1 - dPad, Y: dy1 - dPad, W: dx2 - dx1 + 2 * dPad, H: dy2 - dy1 + 2 * dPad }, winX, winY)
                }
                ; Save last coordinates for next clear
-               pXv := Xv, pYv := Yv, pW := W, pH := H
+               pXv := Xv, pYv := Yv, pW := W, pH := H, pL := lbl
             }
          } Until !GetKeyState(Key, 'p')
          ; Remove slight alpha channel overlay before capture

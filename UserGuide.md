@@ -96,7 +96,12 @@ Current key assignments for screen selection (can be modified in the `SnipShape.
 
 ### 🖱️ While dragging the mouse to create a snip
 
-- Holding the `Shift` key down forces a square capture.
+- Holding the `Shift` key down forces a square capture (the first aspect ratio preset, 1:1 unless changed).
+- Keys `1`-`9` lock the box to an aspect ratio preset; `0` unlocks it. Portrait or landscape follows
+  the drag (wider than tall: 3:2, taller than wide: 2:3), and the box stays at the point where the drag started.
+  The ratio and the size in pixels show just above the box, e.g. `3:2 - (300 x 200)` (or in the size text when snip guides are on). A key can be
+  pressed before the drag starts. The presets are in Settings, Capture, **Aspect ratios**
+  (default `1:1, 4:3, 3:2, 16:9, 16:10, 5:4, 2:1, 21:9`; `a:b`, `a/b` or a single number such as `1.414`).
 - Holding the `Space` bar or the right mouse button down lets you shift the entire box as you draw it.
 - The `Esc` key aborts the snipping operation.
 - If the selected area is very small, the snip is ignored.
