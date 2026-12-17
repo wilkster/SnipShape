@@ -61,7 +61,7 @@ See [Snipping Overview](UserGuide.md#-snipping-overview).
   dashed and dotted line types.
 - Freehand pens and markers, with smoothing, line types, and convert to line, rectangle or ellipse.
 - Highlighters that adapt to light and dark backgrounds, and a magnifier with an optional callout.
-- Redact, pixelate, blur, Gaussian blur, smudge and white out.
+- Pixelate, blur, Gaussian blur, smudge, and white out/redact tools that adapt to the background.
 - Text, outline text, fill text, arrow text and numbered tags, with callouts.
 - Picture shapes ("stickies") from a folder, a file or the clipboard, with optional drop shadow.
 - Rotate pictures, text, rectangles and ellipses; bend lines and arrows with control points.
@@ -74,23 +74,25 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
 **Editing the snip**
 
 - Crop, slice, extend, zoom, change transparency, rotate by 90 or 45 degrees, flip.
-- Invert, grayscale, black and white, stretch contrast, replace the background color or make it transparent
-  (every match of the picked color; Shift-click for only the background connected to where you click, so the same
-  color inside the subject is kept).
+- Invert, grayscale, black and white, stretch contrast, replace the background color or make it transparent.
 - Full undo and redo.
-- Pick a color from anywhere on the screen (Tool menu) and copy it as HEX, RGB or HSL. The last 16 colors picked or
-  mixed are offered again in the color wheel, for shapes and snip backgrounds.
+- Pick a color from anywhere on the screen (Tool menu) and copy it as HEX, RGB
+  or HSL. The last 16 colors picked or mixed are offered again in the color
+  wheel, for shapes and snip backgrounds.
 
 **Sharing and saving**
 
-- Copy to the clipboard with transparency kept (PNG and metafile), optionally with a border or drop shadow.
-- Save as PNG with the shapes stored inside it, so a reopened snip can still be edited; export to png, bmp, jpg or
-  tif at various sizes.
-- Ctrl-drag a snip into another app, or upload it to Catbox, Litterbox, ImgBB or Imgur and get the link.
-- Optional snip history: every snip is kept for a set number of days, saved or not, with Open History and Reopen
-  Last Closed.
-- Minimized snips show as thumbnails in a dock at the left or right screen edge, with a tray icon to show or hide
-  it: click a thumbnail to bring that snip back. Pin a snip to keep it in the dock across days and restarts.
+- Copy to the clipboard with transparency kept (PNG and metafile), optionally
+  with a border or drop shadow.
+- Save as PNG with the shapes stored inside it, so a reopened snip can still be
+  edited; export to png, bmp, jpg or tif at various sizes.
+- Ctrl-drag a snip into another app, or upload it to Catbox, Litterbox, ImgBB or
+  Imgur and get the link.
+- Optional snip history: every snip is kept for a set number of days, saved or
+  not, with Open History and Reopen Last Closed.
+- Minimized snips show as thumbnails in a dock at the left or right screen edge,
+  with a tray icon to show or hide it: click a thumbnail to bring that snip
+  back. Pin a snip to keep it in the dock across days and restarts.
 
 See [Copying and saving](UserGuide.md#-copying-and-saving).
 

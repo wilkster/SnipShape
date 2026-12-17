@@ -281,7 +281,9 @@ it is pinned.
 - **Earlier snips:** when [snip history](#-snip-history) is on too, SnipShape lists recent history snips in the
   dock a few seconds after it starts, below any minimized snips, with their label in **blue** (they are only on
   disk, not open). **Dock history days** sets how far back: 1 (the default) is today only, 2 is today and
-  yesterday, and so on; a snip from an earlier day has its date in its label. A snip you close while SnipShape runs
+  yesterday, and so on; a snip from an earlier day has its date in its label. The dock's title says how old they
+  are (`5 earlier today`, `5 since yesterday`, `5 from the last 3 days`), and each one's tooltip says `Earlier
+  today`, `Yesterday` or `3 days ago`; both change at midnight. A snip you close while SnipShape runs
   joins them as the newest history entry. Click one to open it as a snip; its **X** (or a middle click) only takes it out
   of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, and **Remove from
   History**, which also deletes the history file (to the Recycle Bin); its **Recycle** button, or **Delete** with

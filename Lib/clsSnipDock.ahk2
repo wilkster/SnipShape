@@ -63,6 +63,7 @@ Class SnipDock extends DrawnBar {
    Static Hidden   := false   ; hidden by the user (tray icon)
    Static _first   := 1       ; first entry shown (the wheel scrolls)
    Static _fit     := 1       ; entries that fit (set by _Layout)
+   Static _day     := ""      ; date (yyyyMMdd) the entries were last described for (_Sync)
    Static _raise   := false   ; next refresh brings the dock forward (shown, snip minimized)
    Static _menuFront := false ; the dock was in front when its menu opened (_NoteFront)
    Static _queue   := []      ; entries waiting for a thumbnail
@@ -250,11 +251,22 @@ Class SnipDock extends DrawnBar {
    /**
     * Match the dock to the snips that really are minimized: a Size event can be missed
     * (seen once in a harness: 4 of 5 after Minimize All). Called on each refresh and by
-    * a 5 s timer while the dock exists. Add/Remove only when something differs.
+    * a 5 s timer while the dock exists. Add/Remove only when something differs. On a new
+    * day the history entries are described again: labels ("12-16 14:30 ...") and tooltips
+    * ("Yesterday") change (one FileGetTime each, once a day).
     */
    Static _Sync() {
       If NOT this.Enabled
          Return
+      If (this._day != (today := SubStr(A_Now, 1, 8))) {
+         If (this._day != "") {
+            For e in this.Entries
+               If (e.Disk AND e.File != "")
+                  this._Describe(e)
+            this._Changed()
+         }
+         this._day := today
+      }
       For hWnd, SnipObj in Snips.guiSnips
          If (NOT this._Find(hWnd) AND IsWindow(hWnd) AND WinGetMinMax(hWnd) = -1)
             this.Add(SnipObj)
@@ -311,8 +323,39 @@ Class SnipDock extends DrawnBar {
     * @param {String} time - YYYYMMDDHH24MISS
     */
    Static _Recent(time) => DateDiff(SubStr(A_Now, 1, 8), SubStr(time, 1, 8), "Days") < this.HistDays
-   ; "earlier today", or "earlier" when the dock lists more than today
-   Static _EarlierText => this.HistDays = 1 ? "earlier today" : "earlier"
+   /**
+    * Days since a history entry's file was modified (0 = today, 1 = yesterday...)
+    * @param {Object} e - a history entry (Disk), with Day set by _Describe
+    * @returns {Integer}
+    */
+   Static _AgeDays(e) => DateDiff(SubStr(A_Now, 1, 8), e.Day ?? SubStr(A_Now, 1, 8), "Days")
+   /**
+    * How long ago, for an entry tooltip: "Earlier today", "Yesterday", "3 days ago"
+    * @param {Integer} days - from _AgeDays
+    * @returns {String}
+    */
+   Static _AgeText(days) => days <= 0 ? "Earlier today" : days = 1 ? "Yesterday" : days " days ago"
+   /**
+    * Caption words after the history count, from the entries' file dates: "earlier today",
+    * "from yesterday", "from 3 days ago", "since yesterday" or "from the last 4 days"
+    * @type {String}
+    */
+   Static _EarlierText {
+      get {
+         lo := "", hi := 0
+         For e in this.Entries {
+            If NOT e.Disk
+               Continue
+            d := Max(0, this._AgeDays(e))
+            lo := (lo = "") ? d : Min(lo, d), hi := Max(hi, d)
+         }
+         If (hi = 0)
+            Return "earlier today"
+         If (lo = hi)
+            Return hi = 1 ? "from yesterday" : "from " hi " days ago"
+         Return (lo = 0 AND hi = 1) ? "since yesterday" : "from the last " (hi + 1) " days"
+      }
+   }
    /**
     * Put the recent history snips (with history on; History Days) and the pinned snips (from
     * any day) that aren't open in the dock, newest first, below the minimized snips. A pinned
@@ -521,7 +564,11 @@ Class SnipDock extends DrawnBar {
             Return i
       Return 0
    }
-   ; Label (file name or capture time) and tooltip of an entry
+   /**
+    * Label (file name or capture time) and tooltip of an entry; a history entry also gets
+    * Day (its file's modified date, yyyyMMdd) for its age
+    * @param {Object} e - a dock entry
+    */
    Static _Describe(e) {
       If (e.Disk) {
          ; "2026-12-14 14.30.05 - chrome - Title (812x430)" -> "14:30 chrome - Title"
@@ -531,7 +578,8 @@ Class SnipDock extends DrawnBar {
             e.Label := (m[1] != FormatTime(, "yyyy-MM-dd") ? m[2] " " : "") m[3] ":" m[4] " " m[5]
          Else
             e.Label := base
-         e.Tip := base "`n" (this.IsPinned(e.File) ? "Pinned" : (this.HistDays = 1 ? "Earlier today" : "Earlier") " (history)") ": click to open"
+         Try e.Day := SubStr(FileGetTime(e.File, "M"), 1, 8)
+         e.Tip := base "`n" (this.IsPinned(e.File) ? "Pinned" : this._AgeText(this._AgeDays(e)) " (history)") ": click to open"
          Return
       }
       SnipObj := e.Snip
