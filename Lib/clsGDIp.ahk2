@@ -601,14 +601,18 @@ int DrawText(
     * @param {Integer} h Height of Window
     * @param {Integer} Alpha Alpha of the windows, default is opaque
     * @param {Integer} hdcDst Source DC of the bitmap
+    * @param {Integer} [srcX=0] Left of the part of the bitmap shown (w x h from srcX/srcY)
+    * @param {Integer} [srcY=0] Top of the part of the bitmap shown
     * @returns {Integer} Operation result
     */
-   Static UpdateLayeredWindow(hwnd, hdcSrc, x := 0, y := 0, w := 0, h := 0, Alpha := 0xFF, hdcDst := 0) {
+   Static UpdateLayeredWindow(hwnd, hdcSrc, x := 0, y := 0, w := 0, h := 0, Alpha := 0xFF, hdcDst := 0, srcX := 0, srcY := 0) {
       Static ULW_ALPHA := 2, AC_SRC_ALPHA := 1 << 24, AC_SRC_OVER := 0
       Static ptDst     := stPointI()
       Static psize     := stPointI()
+      Static ptSrc     := stPointI()
       ptDst.X := x, ptDst.Y := y
       psize.X := w, psize.Y := h
+      ptSrc.X := srcX, ptSrc.Y := srcY
       ; NumPut("Int", X, "Int", Y, pptDst)
       ; NumPut("Int", W, "Int", H, psize)
       res := DllCall("User32\UpdateLayeredWindow"
@@ -617,7 +621,7 @@ int DrawText(
          , "Ptr", ptDst                                 ; pptDst POINT x,y of layered window, can be null if position not changing
          , "Ptr", psize                                 ; psize SIZE w,h of layered window, must be NULL iff hdcSrc is null (no size change)
          , "Ptr", hdcSrc                                ; hdcSrc - source bitmap to be drawn on to layered window - NULL if not changing
-         , "int64*", 0                                  ; x,y offset of bitmap to be drawn, A pointer to a structure that specifies the location of the layer in the device contex
+         , "Ptr", ptSrc                                 ; pptSrc POINT x,y of the part of the bitmap shown (the layer's location in the DC)
          , "uint", 0                                    ; crKey - bgcolor to use?  meaningless when using full alpha
          , "UInt*", Alpha << 16 | AC_SRC_ALPHA          ; pblend
          , "uint", ULW_ALPHA, "Int")                    ; ULW_ALPHA, use pbland

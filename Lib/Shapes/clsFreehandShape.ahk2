@@ -338,27 +338,16 @@ Class FreeHandShape extends commonShape {
                Started := true
                this.Startup()
             }
-            ; The window is placed with the padding it was drawn with, so sPad must equal
-            ; that padding afterwards, or GetPos/Move (and the focus box) are offset from
-            ; the shape until the next redraw (seen after SetStyle grew it for an Arrow or
-            ; Circle start). If the measured padding differs, redraw once with it first
-            ; (as LineShape.Refresh). Usually it matches: one pass.
+            ; Drawn once with room for all it can paint (DrawReach, plus a stretched
+            ; shape's scaled pen; e.g. SetStyle grew it for an Arrow or Circle start),
+            ; then the window shows just the pixels drawn and sPad is set to match
+            ; (_ShowMeasured), so GetPos/Move and the focus box line up with it.
             ; The padding is measured from the drawn pixels (FindExtent): the path bounds
             ; with the pen (GetPathInfo) are far too large when the pen has arrow caps.
-            Loop 2 {
-               P := this.sPad
-               r := this._DrawSurface(C)
-               If (A_Index = 2)
-                  Break
-               ext := r.Surf.FindExtent(P.L, P.T, C.W, C.H, Shapes.shapePad)
-               If (ext.L = P.L AND ext.T = P.T AND ext.R = P.R AND ext.B = P.B)
-                  Break
-               this.savePadding(ext.L, ext.T, ext.R, ext.B)
-               r := ""
-            }
-            ; Update the control window surface
-            r.Surf.UpdateLayer(r.X, r.Y)
-            r := ""
+            grow := Max(0, this._PenWidthAt(C) - this.shapeThickness) * (6 + (this.outlineThickFactor ?? 0))
+            this._ShowMeasured(this._ReachPad(C, this.sPad, , grow)
+               , (P) => this._DrawSurface(C, P)
+               , (r, P) => r.Surf.FindExtent(P.L, P.T, C.W, C.H, Shapes.shapePad))
             If (IsSet(Started)) {
                this.CleanUp()
             }
@@ -388,12 +377,26 @@ Class FreeHandShape extends commonShape {
       Return r
    }
    /**
-    * Draw the points onto a new surface sized by coordinates C plus the current padding.
+    * Width the main pen is drawn with at box C: a stretched shape's pen scales with its
+    * area when scaleFreeHand is on
+    * @param {Object} C - The shape's box {W, H}
+    * @returns {Number}
+    */
+   _PenWidthAt(C) {
+      ogSize := this.OG
+      If (this.scaleFreeHand AND (ogSize.W != C.W OR ogSize.H != C.H))
+         Return (C.W * C.H) / (ogSize.W * ogSize.H) * this.shapeThickness
+      Return this.shapeThickness
+   }
+   /**
+    * Draw the points onto a new surface sized by coordinates C plus padding P.
     * Shared by RefillFace (screen) and RenderSurface (export).
+    * @param {Object} C - The shape's box (shapeCoord)
+    * @param {Object} [P] - Padding {L, T, R, B} (default: sPad)
     * @returns {Object} {Surf, X, Y, cpts}: surface, its snip position, transformed points
     */
-   _DrawSurface(C) {
-      P   := this.sPad
+   _DrawSurface(C, P?) {
+      P   ??= this.sPad
       ; The dib is sized to the enlarged surface
       shapeX := (C.X - P.L), shapeY := (C.Y - P.T)
       Surf := DIBSurface(P.L + P.R + C.W, P.T + P.B + C.H, this.Hwnd)
@@ -408,7 +411,7 @@ Class FreeHandShape extends commonShape {
       If (ogSize.W != C.W OR ogSize.H != C.H) {
          ; Scale pen size as well
          If (this.scaleFreeHand) {
-            pWidth := (C.W * C.H) / (ogSize.W * ogSize.H) * this.shapeThickness
+            pWidth := this._PenWidthAt(C)
             GDIp.SetPenWidth(this.pPrime, pWidth)
             if (this.pOutline)
                GDIp.SetPenWidth(this.pOutline, pWidth * this.outlineThickFactor / 3)

@@ -184,8 +184,7 @@ Class BodyShape extends commonShape {
       }
    }
    /**
-    * Redraw a body shape
-    * @param {Integer} Startup - true to startup/shutdown also
+    * Redraw a body shape in its window (one draw; the window and sPad fit the pixels)
     */
    Refresh() {
       C := this.shapeCoord
@@ -195,39 +194,31 @@ Class BodyShape extends commonShape {
             Started := true
          }
          ;----------------------------------------------------------------------
-         ; The window is placed using the padding the surface was drawn with, so
-         ; sPad must equal that padding afterwards, or GetPos/Move, the focus box
-         ; and RenderBitmap disagree with what's on screen (and a grown border is
-         ; clipped). If the measured extent needs different padding (thickness
-         ; change), redraw once with it before placing the window.
-         ; First make room for the rotate handle's grab circle and a turned shape's
-         ; pens: what is clipped can't be measured.
+         ; Drawn once with room for all it can paint (DrawReach: a thickness change,
+         ; the rotate handle's grab circle, a turned shape's pens), then the window
+         ; shows just the pixels drawn and sPad is set to match (_ShowMeasured), so
+         ; GetPos/Move, the focus box and RenderBitmap agree with what's on screen.
          ;----------------------------------------------------------------------
          need := this._TurnPads(this.Angle ? this._PenReach() : 0)
-         P := this.sPad
-         If (P.L < need.L OR P.T < need.T OR P.R < need.R OR P.B < need.B)
-            this.savePadding(Max(P.L, need.L), Max(P.T, need.T), Max(P.R, need.R), Max(P.B, need.B))
-         Loop 2 {
-            P := this.sPad
-            r := this._DrawSurface(C, P)
-            If (A_Index = 2)
-               Break
-            ; The outward search stops at the first empty row, so it doesn't reach the
-            ; rotate handle's circle past the gap: keep at least the room it needs
-            ext := r.Surf.FindExtent(P.L, P.T, C.W, C.H, Shapes.shapePad)
-            eL := Max(ext.L, need.L), eT := Max(ext.T, need.T), eR := Max(ext.R, need.R), eB := Max(ext.B, need.B)
-            If (eL = P.L AND eT = P.T AND eR = P.R AND eB = P.B)
-               Break
-            this.savePadding(eL, eT, eR, eB)
-            r := ""
-         }
-         ; Locate shape on surface
-         r.Surf.UpdateLayer(r.X, r.Y)
-         r := ""
+         this._ShowMeasured(this._ReachPad(C, need), (P) => this._DrawSurface(C, P), Measure)
 
          If (IsSet(Started)) {
             this.CleanUp()
          }
+      }
+      Return
+
+      /**
+       * Padding the drawn pixels need. The outward search stops at the first empty row,
+       * so it doesn't reach the rotate handle's circle past the gap: keep at least need.
+       * @param {Object} r - {Surf, X, Y} from _DrawSurface
+       * @param {Object} P - Padding it was drawn with
+       * @returns {Object|Integer} {L, T, R, B, Edge}, or 0 if nothing was found
+       */
+      Measure(r, P) {
+         If NOT (ext := r.Surf.FindExtent(P.L, P.T, C.W, C.H, Shapes.shapePad))
+            Return 0
+         Return { L: Max(ext.L, need.L), T: Max(ext.T, need.T), R: Max(ext.R, need.R), B: Max(ext.B, need.B), Edge: ext.Edge }
       }
    }
 

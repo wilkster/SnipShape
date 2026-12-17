@@ -689,6 +689,53 @@ Class commonShape extends Gui.Pic {
                R: Ceil(Max(Extra, rp.X + m - C.X - C.W)), B: Ceil(Max(Extra, rp.Y + m - C.Y - C.H)) }
    }
    /**
+    * Padding around the shape's box for a surface with room for all a draw can paint
+    * (DrawReach), and at least P
+    * @param {Object} C - The shape's box {X, Y, W, H} (shapeCoord)
+    * @param {Object} P - Least padding {L, T, R, B}
+    * @param {Array} [ends] - [X1, Y1, X2, Y2] of a line in drawing order (LineShape)
+    * @param {Number} [Extra=0] - Room to add all round (e.g. a freehand's scaled pen)
+    * @returns {Object} {L, T, R, B} in whole pixels
+    */
+   _ReachPad(C, P, ends?, Extra := 0) {
+      reach := this.DrawReach(C.X, C.Y, C.X + C.W, C.Y + C.H, ends?)
+      Return { L: Ceil(Max(P.L, C.X - reach.L + Extra)),       T: Ceil(Max(P.T, C.Y - reach.T + Extra))
+             , R: Ceil(Max(P.R, reach.R - C.X - C.W + Extra)), B: Ceil(Max(P.B, reach.B - C.Y - C.H + Extra)) }
+   }
+   /**
+    * Draw the shape once on a surface with room for all it paints, measure the pixels drawn,
+    * save that padding (sPad) and show just that part of the surface in the window. The
+    * window then sits where a surface drawn with sPad would put it, so GetPos/Move and the
+    * focus box line up with the shape, with no second draw.
+    * If the pixels reach the surface's edge (P was too small: clipped), it is drawn once
+    * more with twice the room.
+    * @param {Object} P - Padding to draw with, from _ReachPad
+    * @param {Func} draw - (P) => {Surf, X, Y}: the shape drawn with padding P
+    * @param {Func} measure - (r, P) => {L, T, R, B, Edge} padding the pixels need, or 0
+    */
+   _ShowMeasured(P, draw, measure) {
+      Loop 2 {
+         r   := draw(P)
+         ext := measure(r, P)
+         If (NOT ext OR NOT ext.Edge OR A_Index = 2)
+            Break
+         dlog("Shape drawing reached the surface edge, DrawReach too small: " this.Source)
+         P := { L: P.L * 2, T: P.T * 2, R: P.R * 2, B: P.B * 2 }
+         r := ""
+      }
+      If (NOT ext) {
+         ; Nothing drawn: show the whole surface with the padding it was drawn with
+         this.savePadding(P.L, P.T, P.R, P.B)
+         r.Surf.UpdateLayer(r.X, r.Y)
+         Return
+      }
+      ; (pR, not R: names ignore case, r is the surface)
+      pL := Min(ext.L, P.L), pT := Min(ext.T, P.T), pR := Min(ext.R, P.R), pB := Min(ext.B, P.B)
+      this.savePadding(pL, pT, pR, pB)
+      sX := P.L - pL, sY := P.T - pT
+      r.Surf.UpdateLayerPart(sX, sY, r.Surf.W - sX - (P.R - pR), r.Surf.H - sY - (P.B - pB), r.X + sX, r.Y + sY)
+   }
+   /**
     * Grab circle (alpha 1, not seen) at the rotate handle, so a click there reaches this
     * shape's window
     * @param {Ptr} G - Graphics handle

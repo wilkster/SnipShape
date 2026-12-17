@@ -463,30 +463,15 @@ Class LineShape extends commonShape {
             this.Startup()
          }
          ;----------------------------------------------------------------------
-         ; The window is placed using the padding the surface was drawn with, so
-         ; sPad must equal that padding afterwards, or GetPos/Move (and the focus
-         ; box) end up offset from the line. If the measured extent needs different
-         ; padding (thickness change, a bend/notch drag that grew it), redraw once
-         ; with it before placing the window. Usually it matches: one pass.
+         ; Drawn once with room for all it can paint (DrawReach: a thickness jump,
+         ; a bend/notch drag that grew it), then the window shows just the pixels
+         ; drawn and sPad is set to match (_ShowMeasured). The extent is searched
+         ; from the whole geometry: a dashed line has gaps.
          ;----------------------------------------------------------------------
-         Loop 2 {
-            P := this.sPad
-            r := this._DrawSurface(C, P)
-            If (A_Index = 2)
-               Break
-            ; Padding the drawn extent needs
-            ; NOTE - if we jumped our pen thickness too much this won't be enough padding
-            ; (searched from the whole geometry: a dashed line has gaps)
-            ext := this.DrawnExtent(r.Surf, [C.X1, C.Y1, C.X2, C.Y2], P.L, P.T, C.W, C.H
-                                  , Shapes.shapePad, P.L - C.X, P.T - C.Y)
-            If (ext.L = P.L AND ext.T = P.T AND ext.R = P.R AND ext.B = P.B)
-               Break
-            this.savePadding(ext.L, ext.T, ext.R, ext.B)
-            r := ""
-         }
-         ; Locate shape on surface
-         r.Surf.UpdateLayer(r.X, r.Y)
-         r := ""
+         ends := [C.X1, C.Y1, C.X2, C.Y2]
+         this._ShowMeasured(this._ReachPad(C, this.sPad, ends)
+            , (P) => this._DrawSurface(C, P)
+            , (r, P) => this.DrawnExtent(r.Surf, ends, P.L, P.T, C.W, C.H, Shapes.shapePad, P.L - C.X, P.T - C.Y))
          If (IsSet(started)) {
             this.CleanUp()
          }
