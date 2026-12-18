@@ -468,21 +468,27 @@ Class SnipDock extends DrawnBar {
          SetTimer(this.AddHistoryFile.Bind(this, file), -50)
    }
    /**
-    * Add a recent history file (History Days), or a pinned file from any day, as the newest
-    * history entry (below the minimized snips). Not if it's open or already listed.
+    * Add a recent history file (History Days), or a pinned file from any day, among the
+    * history entries (below the minimized snips) by its modified time, newest first, as
+    * LoadHistory orders them: a snip reopened and closed unchanged goes back where it was,
+    * a changed one (written again) goes to the top. Not if it's open or already listed.
     * @param {String} file
     */
    Static AddHistoryFile(file) {
       If NOT (this.Enabled AND FileExist(file))
          Return
+      time := FileGetTime(file, "M")
       If NOT this.IsPinned(file) {
-         If ((NOT History.Enabled) OR NOT this._Recent(FileGetTime(file, "M")))
+         If ((NOT History.Enabled) OR NOT this._Recent(time))
             Return
       }
       If (this._FindFile(file) OR this._FileOpen(file) OR this._IsPinCopy(file))
          Return
       this._Counts(&live, &disk)
-      this.Entries.InsertAt(live + 1, this._DiskEntry(file))
+      i := live + 1
+      While (i <= this.Entries.Length AND StrCompare(this.Entries[i].Time ?? "", time) > 0)
+         i++
+      this.Entries.InsertAt(i, this._DiskEntry(file, time))
       this._SearchAgain()
       this._Changed()
    }
@@ -623,7 +629,7 @@ Class SnipDock extends DrawnBar {
             e.Label := (m[1] != FormatTime(, "yyyy-MM-dd") ? m[2] " " : "") m[3] ":" m[4] " " m[5]
          Else
             e.Label := base
-         Try e.Day := SubStr(time ?? FileGetTime(e.File, "M"), 1, 8)
+         Try e.Time := time ?? FileGetTime(e.File, "M"), e.Day := SubStr(e.Time, 1, 8)
          e.Tip := base "`n" (this.IsPinned(e.File) ? "Pinned" : this._AgeText(this._AgeDays(e)) " (history)") ": click to open"
          Return
       }
