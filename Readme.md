@@ -93,7 +93,8 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
   not, with Open History and Reopen Last Closed.
 - Minimized snips show as thumbnails in a dock at the left or right screen edge,
   with a tray icon to show or hide it: click a thumbnail to bring that snip
-  back. Pin a snip to keep it in the dock across days and restarts.
+  back. Pin a snip to keep it in the dock across days and restarts, and search
+  the whole history by file name from the dock.
 
 See [Copying and saving](UserGuide.md#-copying-and-saving).
 

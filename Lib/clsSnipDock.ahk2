@@ -31,6 +31,12 @@
  *     Remove from Dock (or its X) and deleting it do. Saved in [Snip Dock Pins]. A pinned
  *     saved snip that is edited gets a history copy when it closes: that copy is noted
  *     ([Snip Dock Pin Copies]) and not listed while the saved file is pinned.
+ *   - Search (the magnifier at the left of the title strip, or tray: Search History...): a
+ *     box over the top of the dock (its own small window: the dock never takes the focus).
+ *     Typed words filter the history files of any day (and pinned files) by file name, all
+ *     words, case ignored; a minimized snip shows if its file matches (none yet: left out).
+ *     Results are View (the entries stay as they are); blank = the usual list. Esc clears,
+ *     Esc again (or the magnifier) closes it; Enter opens the first result.
  * Settings [Snip Dock]: Enabled, Thumbnail Width (px at 100% scaling).
  * @file clsSnipDock.ahk2
  * @author Tom Wilkason
@@ -77,10 +83,19 @@ Class SnipDock extends DrawnBar {
    ; A snip opened from its pinned saved file and edited gets a history file when it closes:
    ; while its pinned file is pinned, that copy isn't listed too (one thumbnail per snip).
    Static PinCopies := History._NoCaseMap()
+   ; Search: its box (Gui, owned by the dock) while open, 0 = closed; the words typed; the
+   ; entries that match (0 = no search text: the dock shows Entries)
+   Static _sBox     := 0
+   Static _sEdit    := 0
+   Static _sTheme   := 0
+   Static _query    := ""
+   Static _results  := 0
+   Static _searchRect := 0   ; where the box goes, in dock coordinates (set by _Layout)
 
    Static __New() {
       If (this != SnipDock)
          Return
+      this._searchTimer  := this._RunSearch.Bind(this)
       this._thumbTimer   := this._MakeNext.Bind(this)
       this._refreshTimer := this._Refresh.Bind(this)
       this._syncTimer    := this._Sync.Bind(this)
@@ -170,7 +185,8 @@ Class SnipDock extends DrawnBar {
       Return e.Snip ? (this._PinFileOf(e.Snip) != "") : false
    }
    /**
-    * Pin an entry: a history file, or a minimized snip's file
+    * Pin an entry: a history file, or a minimized snip's file. A search result that isn't
+    * in the dock joins it (below the minimized snips).
     * @param {Object} e - entry
     */
    Static Pin(e) {
@@ -178,6 +194,10 @@ Class SnipDock extends DrawnBar {
          Return
       this.Pins[file] := file
       this._SavePins()
+      If (e.Disk AND NOT this._InDock(e)) {
+         this._Counts(&live, &disk)
+         this.Entries.InsertAt(live + 1, e)
+      }
       this._Describe(e)
       this._Changed()
    }
@@ -220,6 +240,7 @@ Class SnipDock extends DrawnBar {
       this.Hidden := false
       this._raise := true   ; a snip just minimized: show the dock in front
       SetTimer(this._thumbTimer, -1)
+      this._SearchAgain()
       this._Changed()
    }
    /**
@@ -244,6 +265,7 @@ Class SnipDock extends DrawnBar {
       If NOT (i := this._Find(hWnd))
          Return
       e := this.Entries.RemoveAt(i)
+      this._Unlist(this._results, e)
       this._FreeThumb(e)
       e.Snip := 0
       this._Changed()
@@ -279,6 +301,18 @@ Class SnipDock extends DrawnBar {
          } Else If NOT (IsWindow(e.hWnd) AND WinGetMinMax(e.hWnd) = -1)
             this.Remove(e.hWnd)
       }
+      ; Search results shown that aren't in the dock: gone, or opened meanwhile (only the
+      ; ones in view: there may be thousands)
+      If (this._results) {
+         view := this._results
+         Loop Max(0, Min(view.Length - this._first + 1, this._fit)) {
+            e := view[this._first + A_Index - 1]
+            If (e.Disk AND e.File != "" AND NOT this._InDock(e) AND (NOT FileExist(e.File) OR this._FileOpen(e.File))) {
+               this._DropResult(e)
+               Break   ; the list moved up: the next pass checks the rest
+            }
+         }
+      }
    }
    /**
     * Remove from Dock (menu, X, middle click): a history entry leaves the dock and is
@@ -295,11 +329,8 @@ Class SnipDock extends DrawnBar {
     * @param {Object} e - entry
     */
    Static RemoveEntry(e) {
-      For i, x in this.Entries
-         If (x = e) {
-            this.Entries.RemoveAt(i)
-            Break
-         }
+      this._Unlist(this.Entries, e)
+      this._Unlist(this._results, e)
       this._FreeThumb(e)
       e.Snip := 0, e.File := ""
       this._Changed()
@@ -406,10 +437,15 @@ Class SnipDock extends DrawnBar {
             this.Entries.Push(this._DiskEntry(f.File))
       this._Changed()
    }
-   ; New entry for a history file
-   Static _DiskEntry(file) {
+   /**
+    * New entry for a history file
+    * @param {String} file
+    * @param {String} [time] - its modified time (YYYYMMDDHH24MISS) if known (else read)
+    * @returns {Object} entry
+    */
+   Static _DiskEntry(file, time?) {
       e := { Snip: 0, hWnd: 0, File: file, Disk: true, hThumb: 0, TW: 0, TH: 0, MadeScale: 1 }
-      this._Describe(e)
+      this._Describe(e, time?)
       Return e
    }
    /**
@@ -447,6 +483,7 @@ Class SnipDock extends DrawnBar {
          Return
       this._Counts(&live, &disk)
       this.Entries.InsertAt(live + 1, this._DiskEntry(file))
+      this._SearchAgain()
       this._Changed()
    }
    /**
@@ -455,6 +492,8 @@ Class SnipDock extends DrawnBar {
     */
    Static DeletableUnderMouse() {
       If NOT (this.hWnd AND IsWindowVisible(this.hWnd))
+         Return 0
+      If (this._sBox AND WinActive("ahk_id " this._sBox.Hwnd))   ; typing in the search box
          Return 0
       idx := this._MouseItem(&x, &y)
       If (idx AND this.Items[idx].HasOwnProp("Entry") AND this._CanDelete(e := this.Items[idx].Entry))
@@ -532,12 +571,17 @@ Class SnipDock extends DrawnBar {
       }
       this.Entries := keep
       this._queue  := []
+      If (this._results)   ; thumbnails made again (Thumbnail Width) as they come into view
+         For e in this._results
+            this._FreeThumb(e)
       If (this.Enabled) {
          For hWnd, SnipObj in Snips.guiSnips
             If (WinGetMinMax(hWnd) = -1)
                this.Add(SnipObj)
          this.LoadHistory()   ; turned back on or more days: recent history and pins (skips ones present)
-      }
+         this._SearchAgain()
+      } Else If (this._sBox)
+         this.CloseSearch()
       this._Changed()
    }
    /**
@@ -568,8 +612,9 @@ Class SnipDock extends DrawnBar {
     * Label (file name or capture time) and tooltip of an entry; a history entry also gets
     * Day (its file's modified date, yyyyMMdd) for its age
     * @param {Object} e - a dock entry
+    * @param {String} [time] - a history entry's modified time if known (else read)
     */
-   Static _Describe(e) {
+   Static _Describe(e, time?) {
       If (e.Disk) {
          ; "2026-12-14 14.30.05 - chrome - Title (812x430)" -> "14:30 chrome - Title"
          ; (a pinned one from an earlier day: "12-10 14:30 chrome - Title")
@@ -578,7 +623,7 @@ Class SnipDock extends DrawnBar {
             e.Label := (m[1] != FormatTime(, "yyyy-MM-dd") ? m[2] " " : "") m[3] ":" m[4] " " m[5]
          Else
             e.Label := base
-         Try e.Day := SubStr(FileGetTime(e.File, "M"), 1, 8)
+         Try e.Day := SubStr(time ?? FileGetTime(e.File, "M"), 1, 8)
          e.Tip := base "`n" (this.IsPinned(e.File) ? "Pinned" : this._AgeText(this._AgeDays(e)) " (history)") ": click to open"
          Return
       }
@@ -622,7 +667,7 @@ Class SnipDock extends DrawnBar {
    Static _Refresh() {
       If (this.Enabled)
          this._Sync()
-      If (this.Entries.Length = 0) {
+      If (this.Entries.Length = 0 AND NOT this._sBox) {   ; searching keeps it (tray: Search History...)
          IdleTimer.Set(this._syncTimer, 0)
          SetTimer(this._thumbTimer, 0)
          this._queue := []
@@ -633,6 +678,8 @@ Class SnipDock extends DrawnBar {
       this._TrayOn()
       IdleTimer.Set(this._syncTimer, 5000)   ; native timer: no AHK 10 ms tick while the dock waits
       If (this.Hidden) {
+         If (this._sBox)
+            this._sBox.Hide()
          If (this.gui)
             this.gui.Hide()
          Return
@@ -731,27 +778,32 @@ Class SnipDock extends DrawnBar {
    }
    ; The entry is among the ones shown now
    Static _InView(e) {
-      last := Min(this.Entries.Length, this._first + (this._fit ?? 1) - 1)
-      Loop last - this._first + 1
-         If (this.Entries[this._first + A_Index - 1] = e)
+      view := this.View
+      last := Min(view.Length, this._first + (this._fit ?? 1) - 1)
+      Loop Max(0, last - this._first + 1)
+         If (view[this._first + A_Index - 1] = e)
             Return true
       Return false
    }
    /**
-    * After a layout: history entries in view get a thumbnail (queued), those scrolled out
-    * of view give theirs up, so a long day of history costs only what is shown
+    * After a layout: history entries in view get a thumbnail (queued), those out of view
+    * (scrolled out, or filtered out by a search) give theirs up, so a long day of history or
+    * a long search costs only what is shown
     */
    Static _QueueShown() {
       queued := false
-      For i, e in this.Entries {
-         If NOT e.Disk
-            Continue
-         If (i >= this._first AND i < this._first + this._fit) {
-            If NOT e.hThumb
-               this._queue.Push(e), queued := true
-         } Else
-            this._FreeThumb(e)
+      shown := Map()
+      view := this.View
+      Loop Max(0, Min(view.Length, this._first + this._fit - 1) - this._first + 1) {
+         e := view[this._first + A_Index - 1]
+         shown[e] := 1
+         If (e.Disk AND NOT e.hThumb)
+            this._queue.Push(e), queued := true
       }
+      For list in (this._results ? [this.Entries, this._results] : [this.Entries])
+         For e in list
+            If (e.Disk AND NOT shown.Has(e))
+               this._FreeThumb(e)
       If (queued)
          SetTimer(this._thumbTimer, -1)
    }
@@ -792,39 +844,46 @@ Class SnipDock extends DrawnBar {
       this._Render(X, Y)   ; not DrawnBar's raise: that makes it topmost
       If (raise)
          this.BringForward()
+      this._PlaceBox()
    }
    /**
     * Cells for the entries that fit in a height, from _first: Close buttons first (they are
-    * on the thumbnails, ItemAt finds the first match), then Thumb cells, then the title strip
+    * on the thumbnails, ItemAt finds the first match), then Thumb cells, then the magnifier
+    * and the title strip. With the search box open, a strip under the title is kept for it.
     * @param {Integer} availH - most height the window may have
     */
    Static _Layout(availH) {
       pad := this._Px(6), gap := this._Px(6), gripH := this._Px(20)
       boxW := this._Px(this.ThumbW), boxH := Round(boxW * 0.75), labH := this._Px(18)
       cellH := boxH + labH
-      n := this.Entries.Length
-      fit := Max(1, Floor((availH - gripH - 2 * pad + gap) / (cellH + gap)))
+      searchH := this._sBox ? this._Px(30) : 0
+      top := gripH + searchH
+      view := this.View
+      n := view.Length
+      fit := Max(1, Floor((availH - top - 2 * pad + gap) / (cellH + gap)))
       ; Too many to fit: scroll arrows above and below the thumbnails take room too
       arrowH := this._Px(16)
       If (over := n > fit)
-         fit := Max(1, Floor((availH - gripH - 2 * arrowH - 2 * pad + gap) / (cellH + gap)))
+         fit := Max(1, Floor((availH - top - 2 * arrowH - 2 * pad + gap) / (cellH + gap)))
       this._fit   := fit
       this._first := Max(1, Min(this._first, n - fit + 1))
-      shown := Min(n, this._first + fit - 1) - this._first + 1
+      shown := Max(0, Min(n, this._first + fit - 1) - this._first + 1)
       this.BarW := boxW + 2 * pad
-      this.BarH := gripH + 2 * pad + shown * cellH + (shown - 1) * gap + (over ? 2 * arrowH : 0)
+      this.BarH := top + 2 * pad + (shown ? shown * cellH + (shown - 1) * gap : 0) + (over ? 2 * arrowH : 0)
       this._box := { W: boxW, H: boxH, LabH: labH }
+      this._searchRect := { X: pad, Y: gripH + this._Px(2), W: boxW, H: searchH - this._Px(4) }
       closes := [], cells := [], arrows := []
       If (over) {
-         arrows.Push({ Kind: "Up", Dir: -1, On: this._first > 1, X: pad, Y: gripH, W: boxW, H: arrowH })
+         arrows.Push({ Kind: "Up", Dir: -1, On: this._first > 1, X: pad, Y: top, W: boxW, H: arrowH })
          arrows.Push({ Kind: "Down", Dir: 1, On: this._first + fit - 1 < n, X: pad, Y: this.BarH - arrowH - this._Px(2), W: boxW, H: arrowH })
       }
       sz := this._Px(18)
-      y := gripH + (over ? arrowH : 0) + pad
+      y := top + (over ? arrowH : 0) + pad
       Loop shown {
-         e := this.Entries[this._first + A_Index - 1]
+         e := view[this._first + A_Index - 1]
          cells.Push({ Kind: "Thumb", Entry: e, X: pad, Y: y, W: boxW, H: cellH, Tip: e.Tip })
-         closes.Push({ Kind: "Close", Entry: e, X: pad + boxW - sz - this._Px(3), Y: y + this._Px(3), W: sz, H: sz, Tip: e.Disk ? "Remove from dock (the file stays)" : "Close" })
+         closeTip := NOT e.Disk ? "Close" : this._InDock(e) ? "Remove from dock (the file stays)" : "Remove from the results (the file stays)"
+         closes.Push({ Kind: "Close", Entry: e, X: pad + boxW - sz - this._Px(3), Y: y + this._Px(3), W: sz, H: sz, Tip: closeTip })
          If this._CanDelete(e)   ; Recycle button left of the X
             closes.Push({ Kind: "Delete", Entry: e, X: pad + boxW - 2 * sz - this._Px(7), Y: y + this._Px(3), W: sz, H: sz, Tip: e.Disk ? "Remove from history (Recycle Bin) - Del" : "Close and remove from history (Recycle Bin) - Del" })
          y += cellH + gap
@@ -836,6 +895,8 @@ Class SnipDock extends DrawnBar {
       this.Items.Push(cells*)
       If (arrows.Length)
          this.Items.Push(arrows*)
+      this.Items.Push({ Kind: "Search", X: this._Px(3), Y: 0, W: gripH + this._Px(2), H: gripH,
+                        Tip: this._sBox ? "Close the search (Esc)" : "Search history by file name" })
       this.Items.Push({ Kind: "Grip", X: 0, Y: 0, W: this.BarW, H: gripH })
       this._QueueShown()
    }
@@ -886,17 +947,25 @@ Class SnipDock extends DrawnBar {
       hvE := (hv AND hv.HasOwnProp("Entry")) ? hv.Entry : 0
       box := this._box
 
-      ; Title strip: count, and which ones show when they don't all fit
-      n := this.Entries.Length
+      ; Title strip: count (or matches), and which ones show when they don't all fit
+      n := this.View.Length
       this._Counts(&live, &disk)
-      title := (live AND disk) ? live " minimized, " disk " earlier" : live ? live " minimized" : disk " " this._EarlierText
+      If (this._results)
+         title := n ? n " match" (n = 1 ? "" : "es") : "No matches"
+      Else If (n = 0)
+         title := "Search history"
+      Else
+         title := (live AND disk) ? live " minimized, " disk " earlier" : live ? live " minimized" : disk " " this._EarlierText
       If (n > this._fit)
          title .= "  " this._first "-" Min(n, this._first + this._fit - 1)
-      For item in this.Items
-         If (item.Kind = "Grip") {
-            GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, item.H)
+      For item in this.Items {
+         If (item.Kind = "Grip") {   ; clear of the magnifier on both sides, to stay centered
+            inset := this._Px(24)
+            GDIp.CreateRectF(&rc, item.X + inset, item.Y + this._Px(2), item.W - 2 * inset, item.H)
             GDIpText.DrawString(G, title, font, fmtC, bTitle, &rc)
-         }
+         } Else If (item.Kind = "Search")
+            this._DrawMagnifier(G, item, item = hv, bHover)
+      }
       ; Hover fill, thumbnail boxes and labels
       For item in this.Items {
          If (item.Kind != "Thumb")
@@ -965,6 +1034,26 @@ Class SnipDock extends DrawnBar {
       GDIp.Flush(G)
       Return Surf
    }
+   /**
+    * The search button at the left of the title strip: a magnifier (accent colored while the
+    * search box is open), on the hover color under the mouse
+    * @param {Ptr} G - Graphics
+    * @param {Object} item - the Search cell
+    * @param {Integer} hot - the mouse is over it
+    * @param {Ptr} bHover - hover brush
+    */
+   Static _DrawMagnifier(G, item, hot, bHover) {
+      C := this.Colors
+      If (hot)
+         GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y + this._Px(2), item.W, item.H - this._Px(2), this._Px(4))
+      pen := GDIp.CreatePen(this._sBox ? C.Accent : hot ? C.Value : C.Title, Max(1.5, this.Scale * 1.7))
+      r  := item.H * 0.22
+      cx := item.X + item.W * 0.44, cy := item.Y + item.H * 0.46
+      GDIp.DrawEllipse(G, pen, cx - r, cy - r, 2 * r, 2 * r)
+      d := r * 0.72   ; the handle, from the lens edge down to the right
+      GDIp.DrawLine(G, pen, cx + d, cy + d, cx + d + r * 0.95, cy + d + r * 0.95)
+      GDIp.DeletePen(pen)
+   }
 
    ;----------------------------------------------------------------------
    ; Mouse
@@ -975,6 +1064,9 @@ Class SnipDock extends DrawnBar {
       item := idx ? this.Items[idx] : 0
       If (item AND item.Kind = "Thumb") {
          this.RestoreSnip(item.Entry)
+      } Else If (item AND item.Kind = "Search") {
+         KeyWait("LButton")
+         this.ToggleSearch()
       } Else If (item AND (item.Kind = "Up" OR item.Kind = "Down")) {
          this._ScrollHeld(item.Dir)
       } Else If (item AND item.Kind = "Close") {
@@ -986,6 +1078,8 @@ Class SnipDock extends DrawnBar {
          If (this._MouseItem(&x, &y) = idx)
             this.DeleteEntry(item.Entry)
       } Else {
+         If (this._sBox)   ; it doesn't follow the drag: shown again where the dock lands
+            this._sBox.Hide()
          this._DragBar()
          this._Snap()
       }
@@ -1012,7 +1106,7 @@ Class SnipDock extends DrawnBar {
     */
    Static _Scroll(dir) {
       first := this._first + dir
-      If (first < 1 OR first > this.Entries.Length - this._fit + 1)
+      If (first < 1 OR first > this.View.Length - this._fit + 1)
          Return false
       this._first := first
       this._Place()   ; _Layout clears the hover
@@ -1067,7 +1161,10 @@ Class SnipDock extends DrawnBar {
          m.AddEntry("Open", (*) => this.OpenFile(e), "Edit.ico")
          this._AddPinItem(m, e)
          m.AddEntry("Show in Folder", (*) => Run('explorer.exe /select,"' file '"'), "History.ico")
-         m.AddEntry("Remove from Dock", this._Stay(() => this.RemoveFromDock(e)), "Close.ico")
+         If this._InDock(e)
+            m.AddEntry("Remove from Dock", this._Stay(() => this.RemoveFromDock(e)), "Close.ico")
+         Else   ; a search result only
+            m.AddEntry("Remove from Results", this._Stay(() => this._DropResult(e)), "Close.ico")
          If History.IsHistoryFile(file)   ; not a pinned snip's own saved file
             m.AddEntry("Remove from History (to the Recycle Bin)`tDel", this._Stay(() => this.DeleteHistory(e)), "Recycle.ico")
          m.Add()
@@ -1156,7 +1253,10 @@ Class SnipDock extends DrawnBar {
     */
    Static CloseSnip(e) {
       If (e.Disk) {   ; a history file: only out of the dock (and unpinned), the file stays
-         this.RemoveFromDock(e)
+         If this._InDock(e)
+            this.RemoveFromDock(e)
+         Else   ; a search result only: out of the results
+            this._DropResult(e)
          Return
       }
       If NOT (SnipObj := e.Snip)
@@ -1244,7 +1344,7 @@ Class SnipDock extends DrawnBar {
    }
    ; Show (in front) or hide the dock (menus)
    Static Toggle() {
-      If (this.Entries.Length = 0)
+      If (this.Entries.Length = 0 AND NOT this._sBox)
          Return
       this.Hidden := NOT this.Hidden
       this._raise := NOT this.Hidden
@@ -1255,7 +1355,7 @@ Class SnipDock extends DrawnBar {
     * it forward; in plain view -> hide it
     */
    Static TrayClick() {
-      If (this.Entries.Length = 0)
+      If (this.Entries.Length = 0 AND NOT this._sBox)
          Return
       If (this.Hidden OR NOT (this.gui AND IsWindowVisible(this.hWnd))) {
          this.Hidden := false
@@ -1338,6 +1438,268 @@ Class SnipDock extends DrawnBar {
       IniWriteValue(this.MonY, "Snip Dock", "Monitor Y")
       IniWriteValue(Round(this.TopPart, 3), "Snip Dock", "Top")
       IniWriteValue(this.BottomPart = "" ? "" : Round(this.BottomPart, 3), "Snip Dock", "Bottom")
+   }
+
+   ;----------------------------------------------------------------------
+   ; Search: history files of any day by file name
+   ;----------------------------------------------------------------------
+   /**
+    * The entries shown: the search results while the search box has text, else Entries
+    * @type {Array}
+    */
+   Static View => this._results ? this._results : this.Entries
+   /**
+    * The entry is in the dock's own list (not only a search result)
+    * @param {Object} e - entry
+    * @returns {Integer}
+    */
+   Static _InDock(e) {
+      For x in this.Entries
+         If (x = e)
+            Return true
+      Return false
+   }
+   /**
+    * Take an entry out of a list (nothing if it isn't there, or there is no list)
+    * @param {Array|Integer} list - array, or 0
+    * @param {Object} e - entry
+    * @returns {Integer} true if it was there
+    */
+   Static _Unlist(list, e) {
+      If NOT list
+         Return false
+      For i, x in list
+         If (x = e) {
+            list.RemoveAt(i)
+            Return true
+         }
+      Return false
+   }
+   /**
+    * Take a search result out of the results (X, Remove from Results, opened elsewhere); the
+    * file stays, and so does the entry if it is in the dock
+    * @param {Object} e - entry
+    */
+   Static _DropResult(e) {
+      If NOT this._Unlist(this._results, e)
+         Return
+      If NOT this._InDock(e)
+         this._FreeThumb(e)
+      this._Changed()
+   }
+   /**
+    * Set the search results (0 = no search text). Thumbnails of the old results that are in
+    * neither list are freed (the ones kept are made again in view).
+    * @param {Array|Integer} list - entries, or 0
+    */
+   Static _SetResults(list) {
+      old := this._results
+      this._results := list
+      If NOT old
+         Return
+      keep := Map()
+      For e in this.Entries
+         keep[e] := 1
+      If (list)
+         For e in list
+            keep[e] := 1
+      For e in old
+         If (e.Disk AND NOT keep.Has(e))
+            this._FreeThumb(e)
+   }
+   /**
+    * The magnifier: open the search box, or close it (and the search) if it is open
+    */
+   Static ToggleSearch() {
+      If (this._sBox)
+         this.CloseSearch()
+      Else
+         this.OpenSearch()
+   }
+   /**
+    * Show the dock with the search box open and focused (magnifier; tray: Search History...).
+    * The dock shows even with nothing in it.
+    */
+   Static OpenSearch(*) {
+      If NOT this.Enabled {
+         qTrayTip("The snip dock is off (Settings, Snip Dock)", 2)
+         Return
+      }
+      If NOT this._sBox
+         this._MakeBox()
+      this.Hidden := false
+      this._raise := true
+      this._Refresh()   ; makes and places the dock, which places the box
+      this._FocusBox()
+   }
+   /**
+    * Close the search box: the dock shows its own list again (and goes if it is empty)
+    */
+   Static CloseSearch() {
+      SetTimer(this._searchTimer, 0)
+      this._SetResults(0)
+      this._query := ""
+      this._first := 1
+      If (this._sBox) {
+         ; let go first: Destroy pumps messages, and a refresh (timer) then would place the
+         ; box being destroyed
+         g := this._sBox, theme := this._sTheme
+         this._sBox := this._sEdit := this._sTheme := 0
+         If (theme)
+            theme.Dispose()
+         g.Destroy()
+      }
+      this._Changed()
+   }
+   /**
+    * Make the search box: a small window with an edit (themed like the menus), shown over the
+    * strip under the dock's title by _PlaceBox. Esc clears it, then closes it; Enter opens the
+    * first result.
+    */
+   Static _MakeBox() {
+      g := Gui("-Caption +ToolWindow -DPIScale", "SnipDock Search")
+      g.MarginX := 0, g.MarginY := 0
+      g.SetFont("s10", "Segoe UI")
+      ed := g.AddEdit("x0 y0 w100 h24 -Multi -Wrap")
+      SendMessage(0x1501, 1, StrPtr("Search history (file names)"), ed)   ; EM_SETCUEBANNER, shown when focused too
+      ed.OnEvent("Change", (*) => SetTimer(this._searchTimer, -250))
+      ; Enter: a hidden default button gets it
+      g.AddButton("x0 y0 w0 h0 Default Hidden").OnEvent("Click", (*) => this._SearchEnter())
+      g.OnEvent("Escape", (*) => this._SearchEscape())
+      this._sTheme := ControlThemes(g, GetWindowsTheme())
+      this._sBox := g, this._sEdit := ed
+   }
+   /**
+    * Show the search box over its strip on the dock (after the dock is placed), owned by the
+    * dock so it stays above it. NA: placing it again doesn't take the focus.
+    */
+   Static _PlaceBox() {
+      If NOT (this._sBox AND this.gui AND IsWindowVisible(this.hWnd) AND (s := this._searchRect))
+         Return
+      WinGetPos(&wX, &wY, , , this.hWnd)
+      this._sBox.Opt("+Owner" this.hWnd)
+      this._sEdit.Move(0, 0, s.W, s.H)
+      first := NOT IsWindowVisible(this._sBox.Hwnd)
+      this._sBox.Show(Format("NA x{} y{} w{} h{}", wX + s.X, wY + s.Y, s.W, s.H))
+      If (first)   ; a tool, not content: never in screen captures
+         SetWindowExcludeFromCapture(this._sBox.Hwnd)
+   }
+   ; Give the search box the keyboard
+   Static _FocusBox() {
+      If NOT (this._sBox AND IsWindowVisible(this._sBox.Hwnd))
+         Return
+      Try WinActivate(this._sBox.Hwnd)
+      this._sEdit.Focus()
+   }
+   ; The dock's list changed while searching: run the search again shortly (new files match)
+   Static _SearchAgain() {
+      If (this._sBox AND this._query != "")
+         SetTimer(this._searchTimer, -250)
+   }
+   /**
+    * Esc in the search box: clear the text if there is any, else close the search
+    */
+   Static _SearchEscape(*) {
+      If (this._sEdit.Text != "") {
+         this._sEdit.Text := ""
+         this._RunSearch()
+      } Else
+         this.CloseSearch()
+   }
+   /**
+    * Enter in the search box: open (or restore) the first result
+    */
+   Static _SearchEnter(*) {
+      SetTimer(this._searchTimer, 0)
+      this._RunSearch()   ; the text typed just now
+      If (this._results AND this._results.Length)
+         this.RestoreSnip(this._results[1])
+   }
+   /**
+    * The name has every word (case ignored)
+    * @param {String} name - file name
+    * @param {Array} words
+    * @returns {Integer}
+    */
+   Static _Matches(name, words) {
+      For w in words
+         If NOT InStr(name, w)
+            Return false
+      Return true
+   }
+   /**
+    * Search the history by the box's text: minimized snips whose file (history or saved)
+    * matches, then the history files of any day and the pinned files that match, newest
+    * first. Snips that are open (not minimized) are left out; so are minimized snips with no
+    * file. Entries already in the dock or the results are reused (their thumbnails kept).
+    * Blank text: the dock's own list.
+    */
+   Static _RunSearch() {
+      If NOT this._sBox
+         Return
+      q := Trim(RegExReplace(this._sEdit.Text, "\s+", " "))
+      If (q != this._query)
+         this._first := 1
+      this._query := q
+      If (q = "") {
+         this._SetResults(0)
+         this._Changed()
+         Return
+      }
+      words := StrSplit(q, " ")
+      ; Entries to reuse, by file
+      have := History._NoCaseMap()
+      For list in (this._results ? [this.Entries, this._results] : [this.Entries])
+         For e in list
+            If (e.Disk AND e.File != "" AND NOT have.Has(e.File))
+               have[e.File] := e
+      ; Files of open snips: not listed as files
+      open := History._NoCaseMap()
+      For , SnipObj in Snips.guiSnips
+         If NOT SnipObj.HasOwnProp("HistoryDone")
+            For file in [SnipObj.HistoryFile, SnipObj.FileName]
+               If (file != "")
+                  open[file] := 1
+      results := []
+      For e in this.Entries {   ; minimized snips with a file that matches
+         If (e.Disk OR NOT e.Snip)
+            Continue
+         For file in [e.Snip.HistoryFile, e.Snip.FileName] {
+            If (file = "")
+               Continue
+            SplitPath(file, , , , &base)
+            If this._Matches(base, words) {
+               results.Push(e)
+               Break
+            }
+         }
+      }
+      ; Files: "time<tab>path" lines, sorted newest first
+      lines := ""
+      Try {
+         Loop Files History.Folder "*.png" {
+            f := A_LoopFileFullPath
+            If (open.Has(f) OR this._IsPinCopy(f) OR NOT this._Matches(SubStr(A_LoopFileName, 1, -4), words))
+               Continue
+            lines .= A_LoopFileTimeModified "`t" f "`n"
+         }
+      } Catch as err
+         elog(err, "SnipDock: searching history")
+      For file in this.Pins {   ; pinned saved snips outside the history folder
+         If (History.IsHistoryFile(file) OR open.Has(file) OR NOT FileExist(file))
+            Continue
+         SplitPath(file, , , , &base)
+         If this._Matches(base, words)
+            lines .= FileGetTime(file, "M") "`t" file "`n"
+      }
+      If (lines != "")
+         For line in StrSplit(Sort(RTrim(lines, "`n"), "R"), "`n") {
+            p := InStr(line, "`t")
+            time := SubStr(line, 1, p - 1), file := SubStr(line, p + 1)
+            results.Push(have.Has(file) ? have[file] : this._DiskEntry(file, time))
+         }
+      this._SetResults(results)
+      this._Changed()
    }
 
    ;----------------------------------------------------------------------

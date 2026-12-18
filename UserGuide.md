@@ -250,6 +250,8 @@ again. It is off by default: set **History days to keep** on the General page of
   `2026-12-12 14.30.05 - chrome - Pull requests (812x430).png`, so Explorer can sort and search them.
 - Files older than the days kept are deleted when SnipShape starts and every 6 hours after that.
 - **Open History** (tray menu and snip right-click menu) opens a file dialog on the history folder.
+- **Search History...** (tray menu) searches the history by file name in the snip dock (see
+  [Snip dock](#️-snip-dock-for-minimized-snips)).
 - **Reopen Last Closed** (tray menu) opens the snip closed last. After a restart it opens the newest history file.
 - Both can have a hotkey: **Open history** and **Reopen last closed snip** on the Hotkeys page of the Settings window
   (`OpenHistory` and `ReopenLastClosed` in `[HotKey]`), no key by default. The menus show the key once one is set.
@@ -304,6 +306,14 @@ it is pinned.
   edited and closed, its new history copy isn't listed separately. **Unpin from Dock**, **Remove from Dock** (or its **X**)
   and **Remove from History** unpin it. History never deletes a pinned file, however old. Pins are kept in
   `[Snip Dock Pins]` in the ini file; a pinned file that no longer exists is dropped at startup.
+- **Search history:** click the **magnifier** at the left of the dock's title (or choose **Search History...** in the
+  tray menu, which shows the dock even when it is empty) to open a search box at the top of the dock. Type part of a
+  file name: every history file from any day (and every pinned snip) whose name has all the words you type, case
+  ignored, is listed newest first. History file names hold the date, time, program and window title, so `chrome`,
+  `12-14` or `outlook invoice` all work. A minimized snip is listed when its file matches; one with no file yet is
+  left out, and so are snips that are open. With the box empty the dock shows its usual list. Click a result to open
+  it, or press **Enter** to open the first one. A result's **X** takes it out of the results only; Pin to Dock adds it
+  to the dock. **Esc** clears the box, Esc again (or the magnifier) closes it.
 - The dock never appears in your own screen captures.
 - **Dock minimized snips** (on/off), **Dock thumbnail width** and **Dock history days** are on the Snip Window page of the
   [Settings window](#️-settings-window) (`[Snip Dock]` in the ini file, with the dock's edge and position).
