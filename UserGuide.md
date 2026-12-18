@@ -301,7 +301,10 @@ it is pinned.
   today`, `Yesterday` or `3 days ago`; both change at midnight. A snip you close while SnipShape runs
   joins them as the newest history entry, and so does a capture that went to the clipboard only. Click one to open
   it as a snip, or drag it out to drop its picture in another app; its **X** (or a middle click) only takes it out
-  of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, and **Remove from
+  of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, **Save and Remove from
+  Dock**, which copies it to the snip folder under the name a Save would give it (`✂️ date time (WxH).png`, shapes
+  still editable) and then takes it out of the dock (if that name is taken it asks before replacing the file and
+  says which one is more recent), and **Remove from
   History**, which also deletes the history file (to the Recycle Bin); its **Recycle** button, or **Delete** with
   the mouse over a history thumbnail, does the same. **Remove Earlier Snips from Dock** takes them all out
   of the dock, except pinned ones. Their thumbnails are made only while they are in view.

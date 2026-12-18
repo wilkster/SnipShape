@@ -388,6 +388,69 @@ Class SnipDock extends DrawnBar {
       this.RemoveEntry(e)
    }
    /**
+    * Save and Remove from Dock (menu): a history entry's file is copied to the snip folder
+    * under the name a Save gives a snip opened from history ("✂️ date time (WxH).png"), with
+    * its embedded shapes and links and a .json sidecar if it has one; then the entry leaves
+    * the dock (RemoveFromDock). The history file stays. A file of that name already there is
+    * replaced only if the user says so (_ConfirmReplace).
+    * @param {Object} e - entry
+    * @returns {String} the saved file, or "" if it failed or wasn't replaced (the entry stays)
+    */
+   Static SaveAndRemove(e) {
+      If NOT (e.Disk AND (file := e.File) AND History.IsHistoryFile(file) AND FileExist(file))
+         Return ""
+      Try {
+         W := H := 0
+         If (pBitmap := GDIp.CreateBitmapFromFile(file)) {
+            GDIp.GetImageDimensions(pBitmap, &W, &H)
+            GDIp.DisposeImage(pBitmap)
+         }
+         dir := RTrim(Settings.SavePath_Image, "\") "\"
+         If NOT DirExist(dir)
+            DirCreate(dir)
+         target := dir . Snips.timeTag . (W ? " (" W "x" H ")" : "") ".png"
+         If (FileExist(target) AND NOT this._ConfirmReplace(file, target))
+            Return ""
+         FileCopy(file, target, 1)
+         SplitPath(file, , &hDir, , &hBase)
+         SplitPath(target, , , , &tBase)
+         ; a sidecar left from the replaced file would be read instead of this one's data
+         If FileExist(side := hDir "\" hBase ".json")
+            FileCopy(side, dir . tBase ".json", 1)
+         Else
+            Try FileDelete(dir . tBase ".json")
+      } Catch as err {
+         elog(err, "Dock: saving " file)
+         MsgBox("Failed to save the snip:`n" file, "Save", 0x10)
+         Return ""
+      }
+      this.RemoveFromDock(e)
+      qTrayTip("Saved " tBase, 1)
+      Return target
+   }
+   /**
+    * Ask before Save and Remove from Dock replaces a file of the same name, saying when each
+    * was last changed and which is more recent
+    * @param {String} file - the history file being saved
+    * @param {String} target - the existing file it would replace
+    * @returns {Integer} 1 to replace it
+    */
+   Static _ConfirmReplace(file, target) {
+      tNew := FileGetTime(file, "M"), tOld := FileGetTime(target, "M")
+      fmt := "yyyy-MM-dd HH:mm:ss"
+      cmp := StrCompare(tNew, tOld)
+      newer := cmp > 0 ? "The snip being saved is more recent."
+             : cmp < 0 ? "The existing file is more recent."
+             : "Both were last changed at the same time."
+      SplitPath(target, &tName)
+      msg := "A file with this name already exists:`n" tName "`n`n"
+           . "Existing file:`t" FormatTime(tOld, fmt) "`n"
+           . "Snip being saved:`t" FormatTime(tNew, fmt) "`n`n"
+           . newer "`n`nReplace the existing file?"
+      opts := "0x134" (this.hWnd ? " Owner" this.hWnd : "")   ; Yes/No, warning, No default
+      Return MsgBox(msg, "Save and Remove from Dock", opts) = "Yes"
+   }
+   /**
     * Take an entry out of the dock (a history entry: the file stays, and so does its pin:
     * it is also how an entry leaves when it is opened)
     * @param {Object} e - entry
@@ -1263,8 +1326,11 @@ Class SnipDock extends DrawnBar {
          m.AddEntry("Open", (*) => this.OpenFile(e), "Edit.ico")
          this._AddPinItem(m, e)
          m.AddEntry("Show in Folder", (*) => Run('explorer.exe /select,"' file '"'), "History.ico")
-         If this._InDock(e)
+         If this._InDock(e) {
             m.AddEntry("Remove from Dock", this._Stay(() => this.RemoveFromDock(e)), "Close.ico")
+            If History.IsHistoryFile(file)
+               m.AddEntry("Save and Remove from Dock", this._Stay(() => this.SaveAndRemove(e)), "SaveAs.ico")
+         }
          Else   ; a search result only
             m.AddEntry("Remove from Results", this._Stay(() => this._DropResult(e)), "Close.ico")
          If History.IsHistoryFile(file)   ; not a pinned snip's own saved file
