@@ -243,7 +243,7 @@ the script with its AutoHotkey); if SnipShape moves, it updates them the next ti
 ### 🕘 Snip history
 
 SnipShape can keep every snip in a history folder, so a snip closed by mistake, or never saved, can be opened
-again. It is off by default: set **History days to keep** on the General page of the
+again. It is off by default: set **History days to keep** on the History & Dock page of the
 [Settings window](#️-settings-window) to the number of days to keep (0 turns it off).
 
 - A snip is written to the history folder when it is captured, and again when it closes, whether or not you saved
@@ -351,7 +351,7 @@ it is pinned.
   it, or press **Enter** to open the first one. A result's **X** takes it out of the results only; Pin to Dock adds it
   to the dock. **Esc** clears the box, Esc again (or the magnifier) closes it.
 - The dock never appears in your own screen captures.
-- **Dock minimized snips** (on/off), **Dock thumbnail width** and **Dock history days** are on the Snip Window page of the
+- **Dock minimized snips** (on/off), **Dock thumbnail width** and **Dock history days** are on the History & Dock page of the
   [Settings window](#️-settings-window) (`[Snip Dock]` in the ini file, with the dock's edge and position).
   The on/off switch is also in the tray menu's Snip Settings submenu (**Dock Minimized Snips**).
 
@@ -1397,7 +1397,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 
 Choose `Settings...` from the tray menu to change SnipShape's settings without editing `SnipShape.ini`.
 
-- Pick a category on the left: General, Toolbar, Capture, Snip Window, Clipboard & Saving, Export Edge, Uploads, Hotkeys,
+- Pick a category on the left: General, Toolbar, Capture, Snip Window, History & Dock, Clipboard & Saving, Export Edge, Uploads, Hotkeys,
   Shapes: General, Default Colors, Arrows, Pens & Highlighters, Obscure & Magnify, Text: Fill, Text: Outline, Text: Tags.
 - Type in the filter box above the categories to find settings: it matches the setting's name, its `[Section] Key`
   in the ini file, its value (e.g. `Tahoma` or `0xFF0000`) and its help text, case ignored. The list keeps only
