@@ -88,12 +88,13 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
 - Save as PNG with the shapes stored inside it, so a reopened snip can still be
   edited; export to png, bmp, jpg or tif at various sizes.
 - Ctrl-drag a snip into another app, or upload it to Catbox, Litterbox, ImgBB or
-  Imgur and get the link.
+  Imgur and get the link. Copies, drags, exports and uploads are plain pictures
+  with redactions baked in; only saved and history files keep the editable shapes.
 - Optional snip history: every snip is kept for a set number of days, saved or
   not, with Open History and Reopen Last Closed.
 - Minimized snips show as thumbnails in a dock at the left or right screen edge,
   with a tray icon to show or hide it: click a thumbnail to bring that snip
-  back. Pin a snip to keep it in the dock across days and restarts, and search
+  back, or drag it out into another app. Pin a snip to keep it in the dock across days and restarts, and search
   the whole history by file name from the dock.
 
 See [Copying and saving](UserGuide.md#-copying-and-saving).

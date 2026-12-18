@@ -1805,7 +1805,7 @@ Class GuiSnip extends Gui {
    /**
     * Save the snip's picture with its shapes, and its export edge, to a file
     * @param {String} SavePath - Directory path where the file should be saved
-    *                            ("" = ask where: Export)
+    *                            ("" = ask where: Export, picture only with no upload links)
     * @returns {String} Full path of the saved file, or empty string on failure
     */
    Snip2File(SavePath) {
@@ -1818,8 +1818,10 @@ Class GuiSnip extends Gui {
             FileName := Snips.SaveHBitMapFile(hBitmap, SavePath, this)
          else
             FileName := Snips.ExportHBitMapFile(hBitmap, MonDPIunderWindow(this.hWnd))
-         ; Links of earlier uploads go into the PNG too (own chunk, with or without shapes)
-         If (FileName)
+         ; Links of earlier uploads go into a saved PNG too (own chunk, with or without
+         ; shapes). Not into an export: that is picture only, like a drag (the records can
+         ; hold a site's delete key)
+         If (FileName AND savePath)
             Upload.SaveMeta(this, FileName)
          this.Dirty := 0
          Return FileName

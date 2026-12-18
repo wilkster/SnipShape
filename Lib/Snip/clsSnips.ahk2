@@ -1068,7 +1068,9 @@ Class Snips {
             GDI.GetHBitmapDimensions(hBitmap, &W, &H)
             ; DPI of the monitor the area was on (its centre)
             dpi := MonDPIatPoint(Area.X + Area.W // 2, Area.Y + Area.H // 2)
-            History.CapturedBitmap(hBitmap, Area, dpi)   ; before the clipboard takes hBitmap
+            ; before the clipboard takes hBitmap; the dock lists it as a history entry
+            If ((histFile := History.CapturedBitmap(hBitmap, Area, dpi)) != "")
+               SnipDock.HistoryClosed(histFile)
             If (SaveFile) {
                msg := "Clipped Area to Clipboard/File: " W " x " H " pixels"
                this.SaveHBitMapFile(hBitmap, SETTINGS.SavePath_Image, , dpi)
@@ -1217,7 +1219,7 @@ Class Snips {
                if (NOT FileObject.SaveSnipMetaData(SnipObj, FileName))
                   warning("Failed to Save " FileName " Metadata")
             }
-            Clipboard.AddFileToClipboard(filename)
+            ; Clipboard.AddFileToClipboard(filename)
          }
 
       } catch as e {

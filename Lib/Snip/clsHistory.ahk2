@@ -75,11 +75,12 @@ Class History {
     * @param {Integer} hBitmap - the capture (not freed here)
     * @param {Object} Area - screen area {X, Y, W, H}
     * @param {Integer} dpi
+    * @returns {String} the history file written, or "" (history off, or it failed)
     */
    Static CapturedBitmap(hBitmap, Area, dpi) {
       If NOT this.Enabled
-         Return
-      pBitmap := 0
+         Return ""
+      pBitmap := 0, written := ""
       Try {
          fileName := this.NewName(this.SourceAt(Area.X + Area.W // 2, Area.Y + Area.H // 2), Area.W, Area.H)
          this._MakeFolder()
@@ -87,10 +88,12 @@ Class History {
          If (dpi)
             GDIp.BitmapSetResolution(pBitmap, dpi)
          Bitmap.SaveBitmapToFile(pBitmap, fileName)
+         written := fileName
       } Catch as e
          elog(e, "History: clipboard capture")
       If (pBitmap)
          GDIp.DisposeImage(pBitmap)
+      Return written
    }
 
    /**

@@ -12,7 +12,9 @@
  *   - Thumbnail: made once, after the snip is minimized (RenderBitmap: picture + shapes,
  *     scaled down; the full size copy is freed at once), one per timer pass so Minimize All
  *     doesn't stall. About ThumbW x 0.75 ThumbW x 4 bytes each, freed on restore/close.
- *   - Mouse: click a thumbnail = restore that snip; its X or a middle click = close it; its
+ *   - Mouse: click a thumbnail (on release) = restore that snip; drag it out = drop the full
+ *     snip in another app (SnipDrag: picture only, no metadata); its X or a
+ *     middle click = close it; its
  *     Recycle button (left of the X) or Delete = close it and recycle its history file; right
  *     click = menu; wheel = scroll when they don't all fit; drag the title strip (or any
  *     space) to move it: on release it snaps to the nearer left/right edge of that monitor
@@ -49,6 +51,7 @@
 #include ..\UI\clsDrawnBar.ahk2
 #include clsGuiSnip.ahk2
 #include clsSnips.ahk2
+#include clsSnipDrag.ahk2
 Class SnipDock extends DrawnBar {
    Static gui      := 0
    Static hWnd     := 0
@@ -452,9 +455,10 @@ Class SnipDock extends DrawnBar {
     * A snip closed and its history file was written or kept (GuiSnip.Destroy, after
     * History.Closing): it comes back as a history entry once the snip is gone. A snip pinned
     * by its saved file comes back as that file (SnipClosing): its history file is noted as
-    * a copy of it instead of being listed too.
+    * a copy of it instead of being listed too. Also called with no snip for a clipboard-only
+    * capture (Snips, after History.CapturedBitmap), so it shows in the dock at once.
     * @param {String} file - the snip's history file
-    * @param {GuiSnip} [SnipObj] - the closing snip
+    * @param {GuiSnip} [SnipObj] - the closing snip (none for a clipboard-only capture)
     */
    Static HistoryClosed(file, SnipObj?) {
       If (file = "")
@@ -1064,12 +1068,20 @@ Class SnipDock extends DrawnBar {
    ;----------------------------------------------------------------------
    ; Mouse
    ;----------------------------------------------------------------------
-   ; Left button (Snips.WM_LBUTTONDOWN): restore, close, or drag the dock
+   /**
+    * Left button (Snips.WM_LBUTTONDOWN): on a thumbnail, a click (released on it) restores or
+    * opens it and a drag takes the snip out to another app (_DragOut); else close, delete,
+    * search, scroll or drag the dock
+    */
    Static Click() {
       idx  := this._MouseItem(&x, &y)
       item := idx ? this.Items[idx] : 0
       If (item AND item.Kind = "Thumb") {
-         this.RestoreSnip(item.Entry)
+         MouseGetScreenPos(&mX, &mY)
+         If SnipDrag.DragDetect(this.hWnd, mX, mY)
+            this._DragOut(item.Entry, mX, mY)
+         Else If (this._MouseItem(&x, &y) = idx)   ; released on the same thumbnail
+            this.RestoreSnip(item.Entry)
       } Else If (item AND item.Kind = "Search") {
          KeyWait("LButton")
          this.ToggleSearch()
@@ -1089,6 +1101,22 @@ Class SnipDock extends DrawnBar {
          this._DragBar()
          this._Snap()
       }
+   }
+   /**
+    * A thumbnail dragged out of the dock: the full snip goes to the drop target, as a
+    * Ctrl-drag on a snip does: picture only, no metadata. A minimized snip is rendered
+    * (picture, shapes, export edge); a history or pinned file goes as its pixels (its PNG
+    * has the shapes drawn in), never as the file with its metadata.
+    * @param {Object} e - entry
+    * @param {Integer} mX - mouse X at the press (screen)
+    * @param {Integer} mY - mouse Y at the press (screen)
+    */
+   Static _DragOut(e, mX, mY) {
+      ToolTip
+      If (e.Disk)
+         SnipDrag.DoDragFile(e.File, this.hWnd)
+      Else If (e.Snip AND IsWindow(e.hWnd))
+         SnipDrag.DoDrag(e.Snip, mX, mY, this.hWnd)
    }
    ; Middle button: close the snip under the mouse (Gui.OnMessage: the Gui comes first)
    Static WM_MBUTTONDOWN(GuiObj, wParam, lParam, msg) {

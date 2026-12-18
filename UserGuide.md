@@ -18,6 +18,7 @@ requirements, see the [Readme](Readme.md).
     - [🗂️ Snip dock for minimized snips](#️-snip-dock-for-minimized-snips)
     - [⌨️ Hotkeys on Snip Surface](#️-hotkeys-on-snip-surface)
       - [💾 Copying and saving](#-copying-and-saving)
+      - [🔐 Sharing safely: what each copy carries](#-sharing-safely-what-each-copy-carries)
       - [☁️ Uploading a snip](#️-uploading-a-snip)
       - [📤 Dragging a snip into another app](#-dragging-a-snip-into-another-app)
       - [Snip Right Mouse Button menu](#snip-right-mouse-button-menu)
@@ -244,6 +245,8 @@ again. It is off by default: set **History days to keep** on the General page of
   it. A snip opened from a file is written only if you changed it. Captures straight to the clipboard are kept too.
 - The files are normal PNGs with the shapes stored inside, like a saved snip, so any of them opens as a snip with its
   shapes still editable. Reopening a history snip and closing it updates that same file (if you changed it).
+  Like a saved snip, a history file keeps the original picture under any redaction: don't share it as is (see
+  [Sharing safely](#-sharing-safely-what-each-copy-carries)).
 - A snip opened from history saves (Ctrl-S) like a new snip: to the snip folder, named by date and time as usual.
   Its history file still gets the latest version when it closes.
 - File names give the time, the program and window title under the snip, and the size, for example
@@ -268,7 +271,10 @@ A thumbnail's label color says where the snip is: **gray** for a minimized (open
 history, **orange** for a pinned snip's own saved file outside history. The pin mark at its top left shows that
 it is pinned.
 
-- **Click** a thumbnail to restore that snip where it was.
+- **Click** a thumbnail to restore that snip where it was (it acts when you let go of the button).
+- **Drag** a thumbnail out of the dock and drop it in another app (Explorer, Office, a chat or mail window, a
+  browser upload area) to copy the full snip there, as a Ctrl-drag on an open snip does. It goes as a picture with
+  its shapes drawn in (a minimized snip with its export edge too). The snip stays in the dock.
 - **Close** a snip with the **X** on its thumbnail (shown when the mouse is over it) or a **middle click**.
 - **Delete** a snip with the **Recycle** button left of the X, or press **Delete** with the mouse over its
   thumbnail: the snip closes without being kept in [snip history](#-snip-history), and its history file (if it was
@@ -293,7 +299,8 @@ it is pinned.
   yesterday, and so on; a snip from an earlier day has its date in its label. The dock's title says how old they
   are (`5 earlier today`, `5 since yesterday`, `5 from the last 3 days`), and each one's tooltip says `Earlier
   today`, `Yesterday` or `3 days ago`; both change at midnight. A snip you close while SnipShape runs
-  joins them as the newest history entry. Click one to open it as a snip; its **X** (or a middle click) only takes it out
+  joins them as the newest history entry, and so does a capture that went to the clipboard only. Click one to open
+  it as a snip, or drag it out to drop its picture in another app; its **X** (or a middle click) only takes it out
   of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, and **Remove from
   History**, which also deletes the history file (to the Recycle Bin); its **Recycle** button, or **Delete** with
   the mouse over a history thumbnail, does the same. **Remove Earlier Snips from Dock** takes them all out
@@ -445,6 +452,33 @@ taking a screen capture, so:
 - Copied, dragged and saved pictures record the DPI of the monitor the snip is on, so Office and other apps that use
   it show the picture at the size it appears on screen (including on high-DPI and mixed-DPI setups).
 
+#### 🔐 Sharing safely: what each copy carries
+
+A snip saved for editing keeps its **original picture** inside the PNG, under the shapes, so the shapes can be moved,
+changed or deleted when it is reopened. That means a redaction (Redact box, Pixelate, Blur, Gaussian Blur, Smudge,
+White Out) in a saved file can be **undone** by anyone who has the file: they reopen it in SnipShape, or read the
+original picture out of the file with another tool.
+
+Everything that sends a snip **out** of SnipShape is a plain, ordinary PNG instead: just the picture as you see it,
+with the shapes **baked in**. The pixels under a redaction are gone from it, and nothing else goes with it.
+
+| How the snip leaves SnipShape                          | What it carries                                       | Redactions        |
+| ------------------------------------------------------ | ----------------------------------------------------- | ----------------- |
+| Copy (Ctrl-C, Ctrl-X)                                  | Picture only                                          | Baked in          |
+| Drag into another app (Ctrl-drag, or from the dock)    | Picture only, file named `2026-12-18 1432 export.png` | Baked in          |
+| **Export Snip** (snip right-click menu)                | Picture only                                          | Baked in          |
+| **Upload Snip**                                        | Picture only                                          | Baked in          |
+| Save (Ctrl-S, Ctrl-J) with shapes                      | Picture + shapes, original picture, position, links   | **Can be undone** |
+| [Snip history](#-snip-history) files                   | The same as Save                                      | **Can be undone** |
+
+- "Picture only" means a standard PNG: the pixels, its size and DPI, nothing from SnipShape. Reopened in
+  SnipShape it is a flat picture with no shapes to edit.
+- To send someone a redacted snip, **copy, drag, export or upload** it. Don't send the saved or history PNG.
+- Save (Ctrl-S) leaves the clipboard alone. Ctrl-J saves and then copies the snip, so the clipboard gets the
+  picture-only copy, not the saved file.
+- With **Allow Edits to Shapes on Saved Snips** off (Snip menu), Save writes the picture with the shapes baked in and
+  no shapes or original picture. Links of earlier uploads are still stored in it. History files always keep them.
+
 #### ☁️ Uploading a snip
 
 The snip's right-click menu has **Upload Snip** (after Export Snip). It uploads the same image Export Snip saves (snip
@@ -459,10 +493,12 @@ until the site answers, then puts the link on the clipboard and shows it, with a
 | Imgur         | Shown only when `imgurClientID` is set. Imgur stopped issuing new client IDs in 2026; older ones work.  |
 
 - Each upload's site, link and time (plus the expiry for Litterbox, the delete page link for ImgBB, and the delete
-  hash for Imgur) is kept with the snip. When the snip is saved (Ctrl-S) or exported as a PNG, they are stored inside the PNG and come back when it is
-  reopened, with or without shapes.
-- The ImgBB delete link and the Imgur delete hash let anyone holding the PNG delete the uploaded image. Keep that in mind before sharing the
-  saved PNG itself (the uploaded copy doesn't carry it).
+  hash for Imgur) is kept with the snip. When the snip is saved (Ctrl-S) as a PNG, they are stored inside the PNG
+  and come back when it is reopened, with or without shapes. Export Snip and dragged copies are picture only: they
+  don't carry them.
+- The ImgBB delete link and the Imgur delete hash let anyone holding the saved PNG delete the uploaded image. To share
+  a file, export or drag the snip rather than sending the saved PNG itself (the uploaded copy doesn't carry them
+  either, and has any redaction baked in: see [Sharing safely](#-sharing-safely-what-each-copy-carries)).
 - Settings go in `SnipShape.ini` under `[Uploads]`, see [Configuration Files](#-configuration-files).
 
 #### 📤 Dragging a snip into another app
@@ -472,8 +508,11 @@ itself stays where it is; only the cursor moves, with a small picture of the sni
 
 - The image is the same one Ctrl-C copies (snip plus shapes, with its [export edge](#-copying-and-saving)).
 - Apps that take pictures (Word, Outlook, Paint, OneNote...) get the image directly. Explorer, browser upload boxes and
-  mail/chat attachments get a PNG file named after the snip, written to `%TEMP%\SnipShape\Drag`. Those files are kept
-  until SnipShape next starts, since some apps (browsers) read the file after the drop.
+  mail/chat attachments get a PNG file named like `2026-12-18 1432 export.png`, written to `%TEMP%\SnipShape\Drag`.
+  Those files are kept until SnipShape next starts, since some apps (browsers) read the file after the drop.
+- A dragged snip is **picture only**, with the shapes and any redaction baked in (see
+  [Sharing safely](#-sharing-safely-what-each-copy-carries)). Use Save when you want a copy you can edit later.
+- Snips in the [snip dock](#️-snip-dock-for-minimized-snips) can be dragged out the same way, with no Ctrl needed.
 - Dropping on another snip adds the picture to it as a picture shape; with Ctrl still held at the drop it opens as a
   new snip instead. Dropping it back on itself does nothing.
 - Apps running as administrator won't accept drops from SnipShape unless it runs as administrator too (a Windows rule).
@@ -856,6 +895,10 @@ and lines use the border's color and opacity.
 | I   | Pixelate Rectangle, good for text obscuring                           |
 | B   | Blur Rectangle, good for photo obscuring                              |
 | G   | Gaussian Blur Rectangle, good for text obscuring                      |
+
+> **Sharing a redacted snip:** copy, drag, export or upload it. Those copies are plain pictures with the redaction
+> baked in. A saved (Ctrl-S) or history file keeps the original picture under the shapes, so the redaction can be
+> undone from it. See [Sharing safely](#-sharing-safely-what-each-copy-carries).
 
 ## 🔤 Text tools - Text is entered via a dialog box allowing you to set text options
 
@@ -1299,6 +1342,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
   - Dock Minimized Snips: thumbnails of minimized snips at a screen edge (see [Snip dock](#️-snip-dock-for-minimized-snips))
   - Auto Save Snips to File: saves to the screenshot folder on snip
   - Allow Edits to Shapes on Saved Snips: saves the shapes with the PNG so a reopened snip can still be edited
+    (with the original picture under them, see [Sharing safely](#-sharing-safely-what-each-copy-carries))
   - Confirm Snip Close if it has Shapes
   - Explorer Menu: Edit in SnipShape: adds "Edit in SnipShape" to the right-click menu of picture files and a
     Send To entry, which open the pictures in the running SnipShape (see [Open pictures from Explorer](#-open-pictures-from-explorer))

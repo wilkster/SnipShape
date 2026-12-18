@@ -9,7 +9,10 @@
  *
  * The data object (SHCreateDataObject, filled with SetData) offers:
  *   - CF_HDROP: a PNG written to %TEMP%\SnipShape\Drag (Explorer, browser
- *     upload areas, mail and chat attachments)
+ *     upload areas, mail and chat attachments), "yyyy-MM-dd HHmm export.png".
+ *     Picture only, no SnipShape metadata, for every drag and target: a snip
+ *     file's metadata holds the master picture, which would undo a redaction.
+ *     The snip dock drags snips out the same way (DoDrag with hWndFrom, DoDragFile).
  *   - "PNG" and CF_DIBV5 (straight alpha): apps that take an image directly
  *     (Office, Paint...). No plain CF_DIB: Office takes it first on a drop and
  *     loses the transparency; with only PNG/DIBV5 it keeps it.
@@ -65,23 +68,103 @@ Class SnipDrag {
     * @param {GuiSnip} SnipObj
     * @param {Integer} mX Mouse X at the button press (screen)
     * @param {Integer} mY Mouse Y at the button press (screen)
+    * @param {Integer} [hWndFrom=0] - the window the drag starts from when it isn't the snip
+    *   (the snip dock, for a minimized snip): the cursor holds the drag image by its centre
     * @returns {Integer} 1 if the drag ran, 0 if it couldn't start
     */
-   Static DoDrag(SnipObj, mX, mY) {
-      Static DROPEFFECT_COPY := 1
-      Static DRAGDROP_S_DROP := 0x40100
+   Static DoDrag(SnipObj, mX, mY, hWndFrom := 0) {
       If (this.Busy)
          Return 0
       this.Busy := true
-      hBitmap := 0, pData := 0
+      hBitmap := 0
       Try {
          DllCall("Ole32\OleInitialize", "Ptr", 0, "Int")   ; S_FALSE when already done on this thread
          If !(hBitmap := SnipObj.RenderExport())
             Return 0
-         pData := this.CreateDataObject()
          ; Every format carries the DPI of the snip's monitor, so apps size it as seen
-         dpi   := MonDPIunderWindow(SnipObj.hWnd)
-         fileName  := this.SaveTemp(SnipObj, hBitmap, dpi)
+         dpi      := MonDPIunderWindow(SnipObj.hWnd)
+         fileName := this.SaveTemp(hBitmap, dpi)
+         If (hWndFrom) {
+            GDI.GetHBitmapDimensions(hBitmap, &W, &H)
+            offX := W // 2, offY := H // 2
+         } Else {
+            WinGetPos(&wX, &wY, , , SnipObj.hWnd)
+            offX := mX - wX, offY := mY - wY
+         }
+         this.LastFile   := fileName
+         this.LastSource := SnipObj.hWnd
+         ; Treated like a copy to the clipboard
+         If this._Run(hBitmap, fileName, dpi, hWndFrom ? hWndFrom : SnipObj.hWnd, offX, offY)
+            SnipObj.Dirty := 0
+         Return 1
+      } Catch as E {
+         elog(E, "Snip drag")
+         qTrayTip("Could not drag the snip: " E.Message, 2)
+         Return 0
+      } Finally {
+         If (hBitmap)
+            GDI.DeleteObject(hBitmap)
+         this.Busy := false
+      }
+   }
+
+   /**
+    * Drag the picture of a PNG file out (snip dock: a history or pinned snip that isn't
+    * open). Never the file itself: a SnipShape PNG with shapes holds the master picture
+    * (unredacted) in its metadata. Only its pixels go, as a picture-only temp PNG
+    * (SaveTemp), PNG and CF_DIBV5. The cursor holds the drag image by its centre.
+    * @param {String} fileName - the PNG
+    * @param {Integer} hWndFrom - the window the drag starts from
+    * @returns {Integer} 1 if the drag ran, 0 if it couldn't start
+    */
+   Static DoDragFile(fileName, hWndFrom) {
+      If (this.Busy OR NOT FileExist(fileName))
+         Return 0
+      this.Busy := true
+      hBitmap := pBitmap := 0
+      Try {
+         DllCall("Ole32\OleInitialize", "Ptr", 0, "Int")
+         If NOT (pBitmap := GDIp.CreateBitmapFromFile(fileName))
+            Return 0
+         dpi := Round(GDIp.GetImageHorizontalResolution(pBitmap))
+         GDIp.GetImageDimensions(pBitmap, &W, &H)
+         hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, true, 0xE200B)   ; premultiplied, as a render
+         GDIp.DisposeImage(pBitmap), pBitmap := 0   ; the file isn't kept open during the drag
+         If NOT hBitmap
+            Return 0
+         tempFile := this.SaveTemp(hBitmap, dpi)
+         this.LastFile := "", this.LastSource := 0   ; not from a snip: a drop on any snip is taken
+         this._Run(hBitmap, tempFile, dpi, hWndFrom, W // 2, H // 2)
+         Return 1
+      } Catch as E {
+         elog(E, "Snip file drag")
+         qTrayTip("Could not drag the snip: " E.Message, 2)
+         Return 0
+      } Finally {
+         If (pBitmap)
+            GDIp.DisposeImage(pBitmap)
+         If (hBitmap)
+            GDI.DeleteObject(hBitmap)
+         this.Busy := false
+      }
+   }
+
+   /**
+    * Build the data object (CF_HDROP if there's a file, PNG, CF_DIBV5) and run the modal
+    * drag loop. Throws if no format could be added.
+    * @param {Integer} hBitmap - premultiplied 32bpp picture (not freed here)
+    * @param {String} fileName - PNG offered as CF_HDROP ("" = none)
+    * @param {Integer} dpi - carried by every format (0 = none)
+    * @param {Integer} hWndFrom - the window the drag starts from
+    * @param {Integer} offX - cursor X within the picture (drag image grab point)
+    * @param {Integer} offY - cursor Y within the picture
+    * @returns {Integer} true if it was dropped (copied), false if cancelled
+    */
+   Static _Run(hBitmap, fileName, dpi, hWndFrom, offX, offY) {
+      Static DROPEFFECT_COPY := 1
+      Static DRAGDROP_S_DROP := 0x40100
+      pData := this.CreateDataObject()
+      Try {
          n := 0
          If (fileName)
             n += this.SetData(pData, 15, Clipboard.ToHDROP(fileName))                ; CF_HDROP
@@ -92,27 +175,12 @@ Class SnipDrag {
          ; n += this.SetData(pData, 8, Clipboard.ToDIB(hBitmap, dpi))            ; CF_DIB
          If (!n)
             Throw Error("No formats could be added to the drag data")
-         WinGetPos(&wX, &wY, , , SnipObj.hWnd)
-         this.SetDragImage(pData, hBitmap, mX - wX, mY - wY)
-         this.LastFile   := fileName
-         this.LastSource := SnipObj.hWnd
-         res := DllCall("Shell32\SHDoDragDrop", "Ptr", SnipObj.hWnd, "Ptr", pData, "Ptr", 0
+         this.SetDragImage(pData, hBitmap, offX, offY)
+         res := DllCall("Shell32\SHDoDragDrop", "Ptr", hWndFrom, "Ptr", pData, "Ptr", 0
             , "UInt", DROPEFFECT_COPY, "UInt*", &effect := 0, "Int")
-         ; Treated like a copy to the clipboard
-         If (res = DRAGDROP_S_DROP AND effect)
-            SnipObj.Dirty := 0
-         Return 1
-      } Catch as E {
-         elog(E, "Snip drag")
-         qTrayTip("Could not drag the snip: " E.Message, 2)
-         Return 0
-      } Finally {
-         If (hBitmap)
-            GDI.DeleteObject(hBitmap)
-         If (pData)
-            ObjRelease(pData)
-         this.Busy := false
-      }
+         Return (res = DRAGDROP_S_DROP AND effect) ? true : false
+      } Finally
+         ObjRelease(pData)
    }
 
    /**
@@ -154,20 +222,24 @@ Class SnipDrag {
    }
 
    /**
-    * Write the rendered snip as a PNG for CF_HDROP targets. Named after the snip,
-    * as a save would be, so a drop in Explorer gets a sensible file name.
-    * @param {GuiSnip} SnipObj
+    * Write the picture as a PNG for CF_HDROP targets: the picture only, no SnipShape
+    * metadata (no shapes to edit, no master picture under a redaction, no upload links),
+    * whatever the target. Named "yyyy-MM-dd HHmm export.png" (no source window title) to
+    * make that plain.
+    * @param {Integer} hBitmap - premultiplied 32bpp picture (not freed here)
+    * @param {Integer} [dpi=0] - written to the file (0 = none)
     * @returns {String} full path, or "" on failure (the drag goes ahead without a file)
     */
-   Static SaveTemp(SnipObj, hBitmap, dpi := 0) {
+   Static SaveTemp(hBitmap, dpi := 0) {
       pBitmap := 0
       Try {
          DirCreate(this.TempDir)
-         fileName := this.TempDir "\" SnipObj.BaseName ".png"
+         baseName := FormatTime(, "yyyy-MM-dd HHmm") " export"
+         fileName := this.TempDir "\" baseName ".png"
          If FileExist(fileName)
             Try FileDelete(fileName)
          If FileExist(fileName)   ; still open in whatever took the last drag
-            fileName := this.TempDir "\" SnipObj.BaseName " " A_TickCount ".png"
+            fileName := this.TempDir "\" baseName " " FormatTime(, "ss") "-" Mod(A_TickCount, 1000) ".png"
          pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
          If (dpi)
             GDIp.BitmapSetResolution(pBitmap, dpi)
