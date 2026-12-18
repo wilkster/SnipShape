@@ -173,6 +173,11 @@ and joins the pieces into one tall snip.
      lower ticks.
    - The first grab that matches sets the direction; only that pair of ticks stays. They sit a quarter of the way
      into the part that scrolls, so after the first grab they move to allow for a fixed header or footer.
+   - **Map:** a small picture of the capture so far sits beside the area (inside its right edge when the area fills
+     the screen's width). It is drawn to scale, so its shape shows the picture's width against its height, and it
+     gets taller with each grab; once it reaches the bottom of the screen it is drawn smaller instead. The part on
+     screen now is outlined in the meter's color. The thin bar on its right fills as the height nears the
+     16384 px limit, and turns red at the limit. The map is never part of the picture.
 4. Press **Done** (or Enter) to make the snip. **Cancel** (or Esc) throws it away. If a little too much was grabbed at
    the end, crop it off the snip.
 

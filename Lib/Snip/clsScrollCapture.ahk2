@@ -13,6 +13,9 @@
  *   - keys (SnipShape.ahk2, #HotIf ScrollCapture.Active): Enter = Done, Esc = Cancel,
  *     right-click or Space inside the region = Grab
  *   - overlap ticks on the ring's sides (OverlapTick): how far to scroll between grabs
+ *   - a click-through map beside the ring (inside the region's edge when there is no room):
+ *     the picture so far to scale (width vs height), growing with each grab, the view now
+ *     marked in the meter's color, and a gauge of the height against MaxHeight
  *   - a poll timer (PollMs) that captures the region while it runs: the overlap meter on the
  *     bar and the ring's color say how much of the last grab is still showing, and with
  *     Auto on (the bar's Auto button; AutoGrab setting = its start state) a frame is grabbed
@@ -70,6 +73,9 @@ Class ScrollCapture extends DrawnBar {
    Static MovingGrabAt := 0.5   ; Auto: grab while still scrolling once the overlap is down to this
    ; Meter / ring colors: overlap at least OverlapTick, at least half that, too little
    Static MeterColors := { Good: 0xFF22B14C, Low: 0xFFFFB000, Bad: 0xFFE53935 }
+   ; Map beside the ring: widest its picture is drawn (px at 100%); narrower once the picture
+   ; is too tall for the screen
+   Static MapWidth   := 120
 
    Static Active    := false
    Static Region    := 0       ; screen area grabbed {X, Y, W, H}
@@ -102,6 +108,10 @@ Class ScrollCapture extends DrawnBar {
    Static _handled  := true    ; this resting view was grabbed or reported already
    Static _pending  := false   ; Grab pressed while a poll ran
    Static _meter    := ""      ; {Text, Color} shown on the bar; "" = nothing moved
+   Static _map      := 0       ; map Gui: the picture so far, to scale
+   Static _mapBox   := 0       ; where the map goes {X, Y, MaxH, AlignRight}
+   Static _mapScale := 1       ; strip thumbnails: thumbnail rows per picture row
+   Static _mapKey   := ""      ; what the map shows now (redrawn only when it changes)
 
    ;----------------------------------------------------------------------
    ; Start and end
@@ -147,6 +157,7 @@ Class ScrollCapture extends DrawnBar {
       this._msg := this._StartMsg()
       this._Layout()
       this._Place()
+      this._ShowMap()     ; after the bar: it keeps clear of it
       this._timer := this._Tick.Bind(this)
       SetTimer(this._timer, this.PollMs)
    }
@@ -167,6 +178,8 @@ Class ScrollCapture extends DrawnBar {
       }
       this._busy := false
       this._DrawRing()   ; ticks back to both directions, border color without the meter
+      this._mapKey := "" ; a new first frame: the same size, other pixels
+      this._DrawMap()
       this.Redraw()
    }
    /**
@@ -176,10 +189,7 @@ Class ScrollCapture extends DrawnBar {
    Static _Restart() {
       this._Free(this._prev)
       this._Free(this._poll)
-      For strip In this._strips
-         GDI.DeleteObject(strip.hBmp)
-      this._strips   := []
-      this._total    := 0
+      this._FreeStrips()
       this._dir      := 0
       this._oEnd     := 0
       this._oTop     := 0
@@ -315,6 +325,7 @@ Class ScrollCapture extends DrawnBar {
          this._poll := 0                ; the screen is _prev now
          this._live := 0, this._shiftRun := 0, this._handled := true
          this._SetMeter()
+         this._DrawMap()
       }
       Return keep
    }
@@ -416,6 +427,7 @@ Class ScrollCapture extends DrawnBar {
       this._meter := meter
       If (changed) {
          this._DrawRing()
+         this._DrawMap()    ; redraws only when the color changed
          this.Redraw()
       }
    }
@@ -496,14 +508,14 @@ Class ScrollCapture extends DrawnBar {
          GDI.DeleteObject(this._spare)
       this._poll := 0, this._spare := 0, this._live := 0, this._meter := ""
       this._pending := false
-      For strip In this._strips
-         GDI.DeleteObject(strip.hBmp)
-      this._strips  := []
-      this._total   := 0
+      this._FreeStrips()
       this._scratch := 0
       If (this._ring)
          this._ring.Destroy()
       this._ring := 0
+      If (this._map)
+         this._map.Destroy()
+      this._map := 0, this._mapBox := 0, this._mapKey := ""
       this._DestroyBar()
       this._busy := false
    }
@@ -650,20 +662,62 @@ Class ScrollCapture extends DrawnBar {
       Return n
    }
    /**
-    * Keep rows of a frame as a strip (no MaxHeight check: _AddRows does that)
+    * Keep rows of a frame as a strip (no MaxHeight check: _AddRows does that), with a
+    * small copy of it for the map while the map is shown
     * @param {Integer} hFrame - frame (hBitmap) to take the rows from
     * @param {Integer} y - first row
     * @param {Integer} n - rows
     * @param {Integer} [front=false] - add the strip at the top (scrolling up)
     */
    Static _AddStrip(hFrame, y, n, front := false) {
-      strip := { hBmp: BitMap.CropHBITMAP(hFrame, 0, y, this.Region.W, n, 1), H: n }
+      W := this.Region.W
+      strip := { hBmp: BitMap.CropHBITMAP(hFrame, 0, y, W, n, 1), H: n, hThumb: 0, TW: 0, TH: 0 }
+      If (this._map) {
+         strip.TW := Max(1, Round(W * this._mapScale)), strip.TH := Max(1, Round(n * this._mapScale))
+         strip.hThumb := GDI.CreateDIBSection(strip.TW, strip.TH)
+         dc := GDI.CreateCompatibleDC(0)
+         obm := GDI.SelectObject(dc, strip.hThumb)
+         this._StretchFrom(dc, 0, 0, strip.TW, strip.TH, strip.hBmp, W, 0, n)
+         GDI.SelectObject(dc, obm), GDI.DeleteDC(dc)
+      }
       If (front)
          this._strips.InsertAt(1, strip)
       Else
          this._strips.Push(strip)
       this._total += n
    }
+   /**
+    * Delete the strips and their map copies
+    */
+   Static _FreeStrips() {
+      For strip In this._strips {
+         GDI.DeleteObject(strip.hBmp)
+         If (strip.hThumb)
+            GDI.DeleteObject(strip.hThumb)
+      }
+      this._strips := []
+      this._total  := 0
+   }
+   /**
+    * Rows of the last accepted frame that the picture still takes at Done (as Done does):
+    * the whole frame before the first match, else below where the picture ends (scrolling
+    * up: above where it starts), or at the limit only the footer (header)
+    * @returns {Object} {Y, H}: first row and rows
+    */
+   Static _Tail() {
+      frameH := this.Region.H
+      If NOT this._strips.Length
+         Return { Y: 0, H: frameH }
+      If (this._dir < 0)
+         Return { Y: 0, H: this._cut ? this._header : this._oTop }
+      from := this._cut ? frameH - this._footer : this._oEnd
+      Return { Y: from, H: Max(0, frameH - from) }
+   }
+   /**
+    * Height of the picture Done would make now
+    * @returns {Integer} rows
+    */
+   Static _Height() => this._total + this._Tail().H
    /**
     * One DIB with every strip, top to bottom (the strips are freed by _End)
     * @returns {Integer} hBitmap (the caller owns it)
@@ -767,6 +821,165 @@ Class ScrollCapture extends DrawnBar {
    }
 
    ;----------------------------------------------------------------------
+   ; Map: the picture so far, to scale, beside the ring
+   ;----------------------------------------------------------------------
+   /**
+    * Make the map window (click-through, never in captures) and draw it. Call after the
+    * bar is placed: the map keeps clear of it.
+    */
+   Static _ShowMap() {
+      this._map := Gui("-Caption +E0x80000 +E0x20 +E0x08000000 +ToolWindow +AlwaysOnTop -DPIScale")
+      SetWindowExcludeFromCapture(this._map.hWnd)
+      this._mapKey := ""
+      this._PlaceMap()
+      this._DrawMap()
+   }
+   /**
+    * Where the map goes: the first of right of the ring, left of it, right of the bar's end
+    * (the bar is often wider than the region) whose column is on the screen and clear of the
+    * bar; else the side with room, stopping above the bar; else inside the region's right
+    * edge (the map is left out of captures). It starts at the ring's top and may grow down
+    * to the work area's bottom.
+    */
+   Static _PlaceMap() {
+      R := this.Region, t := Max(2, Round(3 * this.Scale)), gap := this._Px(6)
+      pad := this._Px(4), gw := this._Px(4)
+      wa := MonAreaOfRect(R)   ; work area
+      iw := Min(R.W, this._Px(this.MapWidth))
+      this._mapScale := iw / R.W
+      need := iw + gw + 3 * pad
+      top := Max(R.Y - t, wa.Y), bottom := wa.Y2 - gap
+      WinGetPos(&bX, &bY, &bW, &bH, this.hWnd)
+      barIn := bY + bH > top AND bY < bottom   ; the bar is beside the map's rows
+      ; Columns {X (left edge), AlignRight (X is the right edge)} in order of preference
+      cols := [{ X: R.X + R.W + t + gap, AlignRight: false }, { X: R.X - t - gap, AlignRight: true },
+               { X: bX + bW + gap, AlignRight: false }]
+      onScreen := [], box := 0
+      For col In cols {
+         x1 := col.AlignRight ? col.X - need : col.X
+         If (x1 < wa.X OR x1 + need > wa.X2 OR (x1 < R.X + R.W + t AND x1 + need > R.X - t))
+            Continue   ; off the screen, or over the region
+         If (A_Index <= 2)
+            onScreen.Push(col)
+         If NOT (barIn AND x1 < bX + bW AND x1 + need > bX) {
+            box := col
+            Break
+         }
+      }
+      If NOT box {
+         If (onScreen.Length)   ; beside the ring, over the bar's column: stop above the bar
+            box := onScreen[1], bottom := Max(top + this._Px(48), bY - gap)
+         Else {
+            box := { X: R.X + R.W - gap, AlignRight: true }, top := R.Y + gap, bottom := R.Y + R.H - gap
+            If (bY + bH > top AND bY < bottom AND box.X - need < bX + bW AND box.X > bX)
+               bottom := Max(top + this._Px(48), bY - gap)   ; the bar inside the region too
+         }
+      }
+      box.Y := top, box.MaxH := Max(this._Px(48), bottom - top)
+      this._mapBox := box
+   }
+   /**
+    * Draw the map: the picture so far (strip copies and the last frame's rows still to
+    * come), the view now marked in the meter's color, and a gauge of the height against
+    * MaxHeight. Only redrawn when its size, strips, direction or color changed.
+    */
+   Static _DrawMap() {
+      If NOT (this._map AND this._prev)
+         Return
+      R := this.Region, box := this._mapBox, C := this.Colors
+      P := Max(1, this._Height()), tail := this._Tail()
+      color := IsObject(this._meter) ? this._meter.Color : C.Accent
+      key := Format("{:X}:{}:{}:{}", color, P, this._strips.Length, this._dir)
+      If (key = this._mapKey)
+         Return
+      this._mapKey := key
+      pad := this._Px(4), gw := this._Px(4)
+      ; Picture scale: the strip copies' own, smaller once it is too tall for the box
+      ds := this._mapScale
+      If (P * ds > box.MaxH - 2 * pad)
+         ds := Max(1, box.MaxH - 2 * pad) / P
+      iw := Max(1, Round(R.W * ds)), ih := Max(1, Round(P * ds))
+      w := iw + gw + 3 * pad, h := ih + 2 * pad
+      ; The pieces top to bottom: [hBitmap, its width, first row, rows, picture rows]
+      pieces := []
+      For strip In this._strips
+         pieces.Push(strip.hThumb ? [strip.hThumb, strip.TW, 0, strip.TH, strip.H]
+                                  : [strip.hBmp, R.W, 0, strip.H, strip.H])
+      last := [this._prev, R.W, tail.Y, tail.H, tail.H]
+      If (this._dir < 0)
+         pieces.InsertAt(1, last)
+      Else
+         pieces.Push(last)
+      ; Shrunk with GDI (HALFTONE) into one small DIB; GDI+ draws it opaque (alpha ignored)
+      hPic := GDI.CreateDIBSection(iw, ih)
+      dc := GDI.CreateCompatibleDC(0), obm := GDI.SelectObject(dc, hPic)
+      rows := 0
+      For pc In pieces {
+         y1 := Round(rows * ds), rows += pc[5], y2 := Round(rows * ds)
+         If (y2 > y1 AND pc[4] > 0)
+            this._StretchFrom(dc, 0, y1, iw, y2 - y1, pc[1], pc[2], pc[3], pc[4])
+      }
+      GDI.SelectObject(dc, obm), GDI.DeleteDC(dc)
+      Surf := DIBSurface(w, h, this._map.hWnd)
+      G := Surf.G
+      Surf.GraphicsClear(0)
+      brush := GDIp.BrushCreateSolid(C.Back)
+      GDIp.FillRoundedRectangle(G, brush, 0, 0, w, h, pad)
+      GDIp.DeleteBrush(brush)
+      pen := GDIp.CreatePen(C.Edge, 1)
+      GDIp.DrawRoundedRectangle(G, pen, 0, 0, w - 1, h - 1, pad)
+      GDIp.DeletePen(pen)
+      pBmp := GDIp.CreateBitmapFromHBITMAP(hPic)
+      GDIp.DrawImage(G, pBmp, pad, pad, iw, ih)
+      GDIp.DisposeImage(pBmp)
+      GDI.DeleteObject(hPic)
+      ; The view now (the last grab): the bottom of the picture, or its top scrolling up
+      vh := Max(2, Round(Min(R.H, P) * ds))
+      vy := this._dir > 0 ? pad + ih - vh : pad
+      brush := GDIp.BrushCreateSolid((color & 0xFFFFFF) | 0x40000000)
+      GDIp.FillRectangle(G, brush, pad, vy, iw, vh)
+      GDIp.DeleteBrush(brush)
+      pw := Max(1, this._Px(2))
+      pen := GDIp.CreatePen(color, pw)
+      GDIp.DrawRectangle(G, pen, pad + pw / 2, vy + pw / 2, iw - pw, vh - pw)
+      GDIp.DeletePen(pen)
+      ; Height gauge: the share of MaxHeight used, filled from the top
+      gx := 2 * pad + iw
+      brush := GDIp.BrushCreateSolid(C.Track)
+      GDIp.FillRectangle(G, brush, gx, pad, gw, ih)
+      GDIp.DeleteBrush(brush)
+      fh := Round(ih * Min(1, P / this.MaxHeight))
+      If (fh > 0) {
+         brush := GDIp.BrushCreateSolid(this._cut ? this.MeterColors.Bad : C.Accent)
+         GDIp.FillRectangle(G, brush, gx, pad, gw, fh)
+         GDIp.DeleteBrush(brush)
+      }
+      X := box.AlignRight ? box.X - w : box.X
+      If NOT IsWindowVisible(this._map.hWnd)
+         this._map.Show(Format("NA x{} y{} w{} h{}", X, box.Y, w, h))
+      Surf.UpdateLayer(X, box.Y)
+      Surf := ""
+   }
+   /**
+    * StretchBlt (HALFTONE) whole-width rows of a bitmap into a DC
+    * @param {Integer} dcDst - destination DC
+    * @param {Integer} dx - destination X
+    * @param {Integer} dy - destination Y
+    * @param {Integer} dw - destination width
+    * @param {Integer} dh - destination height
+    * @param {Integer} hSrc - source hBitmap (not selected in a DC)
+    * @param {Integer} sw - source width
+    * @param {Integer} sy - first source row
+    * @param {Integer} sh - source rows
+    */
+   Static _StretchFrom(dcDst, dx, dy, dw, dh, hSrc, sw, sy, sh) {
+      dc := GDI.CreateCompatibleDC(0)
+      obm := GDI.SelectObject(dc, hSrc)
+      GDI.StretchBlt(dcDst, dx, dy, dw, dh, dc, 0, sy, sw, sh)
+      GDI.SelectObject(dc, obm), GDI.DeleteDC(dc)
+   }
+
+   ;----------------------------------------------------------------------
    ; Control bar
    ;----------------------------------------------------------------------
    /**
@@ -831,9 +1044,7 @@ Class ScrollCapture extends DrawnBar {
          GDIpText.DrawString(G, label, bold ? fontB : font, fmtC, item.Kind = "Done" ? bAccent : bValue, &rc)
       }
       ; Height so far (the frame alone before the first match), then the last grab's news
-      height := NOT this._strips.Length ? this.Region.H
-         : this._dir < 0 ? this._total + this._oTop : this._total + this.Region.H - this._oEnd
-      text := Min(height, this.MaxHeight) " px"
+      text := Min(this._Height(), this.MaxHeight) " px"
       tw := this._Px(64)
       GDIp.CreateRectF(&rc, this._textX, 0, tw, this.BarH)
       GDIpText.DrawString(G, text, fontB, fmtL, bValue, &rc)

@@ -220,6 +220,36 @@ Class GDI {
          , "uint", raster) ; SRCCOPY by default
    }
    /**
+    * Perform GDI StretchBlt: copy a source rectangle into a destination rectangle of another
+    * size. The stretch mode is set for the call and the DC's old mode put back. HALFTONE
+    * averages the source pixels when shrinking (alpha is not kept).
+    * @param {Integer} ddc - destination DC
+    * @param {Integer} dx - destination X
+    * @param {Integer} dy - destination Y
+    * @param {Integer} dw - destination width
+    * @param {Integer} dh - destination height
+    * @param {Integer} sdc - source DC
+    * @param {Integer} sx - source X
+    * @param {Integer} sy - source Y
+    * @param {Integer} sw - source width
+    * @param {Integer} sh - source height
+    * @param {Integer} [mode=4] - stretch mode: 4 HALFTONE, 3 COLORONCOLOR
+    * @param {Integer} [raster=0x00CC0020] - raster op, SRCCOPY by default
+    * @returns {Integer} nonzero on success
+    */
+   Static StretchBlt(ddc, dx, dy, dw, dh, sdc, sx, sy, sw, sh, mode := 4, raster := 0x00CC0020) {
+      old := DllCall("gdi32\SetStretchBltMode", "Ptr", ddc, "int", mode, "int")
+      If (mode = 4)   ; HALFTONE needs the brush origin set after it
+         DllCall("gdi32\SetBrushOrgEx", "Ptr", ddc, "int", 0, "int", 0, "Ptr", 0)
+      res := DllCall("gdi32\StretchBlt"
+         , "Ptr", ddc, "int", dx, "int", dy, "int", dw, "int", dh
+         , "Ptr", sdc, "int", sx, "int", sy, "int", sw, "int", sh
+         , "uint", raster)
+      If (old)
+         DllCall("gdi32\SetStretchBltMode", "Ptr", ddc, "int", old)
+      Return res
+   }
+   /**
     * AlphaBlend a premultiplied 32bpp source over the destination (SrcOver, AC_SRC_ALPHA),
     * same size unless a source size is given (then stretched to dw x dh)
     * @param {Integer} alpha Constant alpha applied to the whole source (255 = as is)
