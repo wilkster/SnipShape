@@ -248,17 +248,26 @@ again. It is off by default: set **History days to keep** on the General page of
 
 - A snip is written to the history folder when it is captured, and again when it closes, whether or not you saved
   it. A snip opened from a file is written only if you changed it. Captures straight to the clipboard are kept too.
+- History keeps one file per file of yours: the latest version. A snip opened from a saved file and changed is kept
+  under that file's name (`Example2.png`), and changing it again later replaces that same history file. Two files
+  with the same name in different folders each get their own (`Example2.png`, `Example2 2.png`). A capture you saved
+  keeps its capture's history file when you open the saved file again.
 - The files are normal PNGs with the shapes stored inside, like a saved snip, so any of them opens as a snip with its
   shapes still editable. Reopening a history snip and closing it updates that same file (if you changed it).
   Like a saved snip, a history file keeps the original picture under any redaction: don't share it as is (see
   [Sharing safely](#-sharing-safely-what-each-copy-carries)).
-- A snip opened from history saves (Ctrl-S) like a new snip: to the snip folder, named by date and time as usual.
+- History files are named the way Save names a snip: capture date, time and size, for example
+  `✂️ 2026-12-12 14˸30˸05 (812x430).png` (` 2` is added when two snips are captured in the same second).
+  The program and window title under the snip are kept in `Index.txt` in the history folder, one line per
+  file, so the dock can show them and search them. Files named the earlier way
+  (`2026-12-12 14.30.05 - chrome - Pull requests (812x430).png`) still work.
+- A snip opened from history saves (Ctrl-S) back to your own file when it is the history copy of one that still
+  exists (`traymenu.png`), and the title shows that name. Closing it unchanged doesn't ask to save. Any other
+  history snip saves like a new snip, to the snip folder, under its history file's name (the capture time).
   Its history file still gets the latest version when it closes.
-- File names give the time, the program and window title under the snip, and the size, for example
-  `2026-12-12 14.30.05 - chrome - Pull requests (812x430).png`, so Explorer can sort and search them.
 - Files older than the days kept are deleted when SnipShape starts and every 6 hours after that.
 - **Open History** (tray menu and snip right-click menu) opens a file dialog on the history folder.
-- **Search History...** (tray menu) searches the history by file name in the snip dock (see
+- **Search History...** (tray menu) searches the history by file name, program and window title in the snip dock (see
   [Snip dock](#️-snip-dock-for-minimized-snips)).
 - **Reopen Last Closed** (tray menu) opens the snip closed last. After a restart it opens the newest history file.
 - Both can have a hotkey: **Open history** and **Reopen last closed snip** on the Hotkeys page of the Settings window
@@ -307,12 +316,15 @@ it is pinned.
   joins them as the newest history entry, and so does a capture that went to the clipboard only. Click one to open
   it as a snip, or drag it out to drop its picture in another app; its **X** (or a middle click) only takes it out
   of the dock, the file stays. Right-click one for Open, Show in Folder, Remove from Dock, **Save and Remove from
-  Dock**, which copies it to the snip folder under the name a Save would give it (`✂️ date time (WxH).png`, shapes
-  still editable) and then takes it out of the dock (if that name is taken it asks before replacing the file and
+  Dock**, which copies it back over your own PNG when it is that file's history copy (the menu then reads **Save to
+  traymenu.png and Remove from Dock**), or else to the snip folder (**Save to Snips and Remove from Dock**, with your
+  snip folder's name) under the name a Save would give it
+  (`✂️ date time (WxH).png`, shapes still editable) and then takes it out of the dock (if that name is taken it asks before replacing the file and
   says which one is more recent), and **Remove from
   History**, which also deletes the history file (to the Recycle Bin); its **Recycle** button, or **Delete** with
   the mouse over a history thumbnail, does the same. **Remove Earlier Snips from Dock** takes them all out
-  of the dock, except pinned ones. Their thumbnails are made only while they are in view.
+  of the dock, except pinned ones. A snip taken out of the dock stays out after a restart too; it comes back when
+  you open it (search finds it), change it, or pin it. Their thumbnails are made only while they are in view.
 - **Pinned snips:** right-click a thumbnail and choose **Pin to Dock** to keep that snip in the dock after today and
   the next time SnipShape starts. A pin shows at the top left of its thumbnail, and a pinned snip from an earlier
   day has its date in its label (`12-10 14:30 ...`). Pinning keeps the snip's history file, or its saved file when
@@ -332,9 +344,9 @@ it is pinned.
   files).
 - **Search history:** click the **magnifier** at the left of the dock's title (or choose **Search History...** in the
   tray menu, which shows the dock even when it is empty) to open a search box at the top of the dock. Type part of a
-  file name: every history file from any day (and every pinned snip) whose name has all the words you type, case
-  ignored, is listed newest first. History file names hold the date, time, program and window title, so `chrome`,
-  `12-14` or `outlook invoice` all work. A minimized snip is listed when its file matches; one with no file yet is
+  file name, program or window title: every history file from any day (and every pinned snip) whose name, program
+  and title together have all the words you type, case ignored, is listed newest first. So `chrome`, `12-14` or
+  `outlook invoice` all work. A minimized snip is listed when its file matches; one with no file yet is
   left out, and so are snips that are open. With the box empty the dock shows its usual list. Click a result to open
   it, or press **Enter** to open the first one. A result's **X** takes it out of the results only; Pin to Dock adds it
   to the dock. **Esc** clears the box, Esc again (or the magnifier) closes it.

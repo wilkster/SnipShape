@@ -2,6 +2,8 @@
  * @description Snip history: every snip is kept in a history folder, written when it is
  *              captured and again when it closes, whether or not it was saved. Files are
  *              the normal editable PNG (shapes embedded), so any of them reopens as a snip.
+ *              Files are named as Save names the snip; the program and window title it was
+ *              captured from are kept in Index.txt in the same folder (search, dock labels).
  *              Settings.HistoryDays = 0 turns history off (default); older files are deleted.
  * @file clsHistory.ahk2
  * @author Tom Wilkason
@@ -63,7 +65,9 @@ Class History {
          Return
       Try {
          src := source ?? this.SourceAt(SnipObj._Area.X + SnipObj._Area.W // 2, SnipObj._Area.Y + SnipObj._Area.H // 2)
-         SnipObj.HistoryFile := this.NewName(src, SnipObj._Area.W, SnipObj._Area.H)
+         SnipObj.HistoryFile := this.NewName(SnipObj.BaseName)
+         this._SplitSource(src, &app, &title)
+         this.IndexAdd(SnipObj.HistoryFile, app, title)
          hWnd := SnipObj.hWnd
          SetTimer(() => (Snips.guiSnips.Has(hWnd) ? this.Write(SnipObj) : 0), -100)
       } Catch as e
@@ -82,8 +86,9 @@ Class History {
          Return ""
       pBitmap := 0, written := ""
       Try {
-         fileName := this.NewName(this.SourceAt(Area.X + Area.W // 2, Area.Y + Area.H // 2), Area.W, Area.H)
-         this._MakeFolder()
+         fileName := this.NewName(Snips.timeTag " (" Area.W "x" Area.H ")")   ; as Save names it
+         this._SplitSource(this.SourceAt(Area.X + Area.W // 2, Area.Y + Area.H // 2), &app, &title)
+         this.IndexAdd(fileName, app, title)
          pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
          If (dpi)
             GDIp.BitmapSetResolution(pBitmap, dpi)
@@ -98,9 +103,14 @@ Class History {
 
    /**
     * A snip was opened from a file (Snips.CreateSnipFromFile). One from the history folder
-    * keeps that file as its history file (written there when it closes, if changed) and is
-    * otherwise treated as a snip never saved: Ctrl-S saves it to the snip folder under the
-    * usual new-snip name, and F2 names it there, instead of in the history folder.
+    * keeps that file as its history file (written there when it closes, if changed). The
+    * history copy of a file of the user's that still exists (SaveBackTarget) belongs to that
+    * file: Ctrl-S saves to it and the title shows its name (not marked unsaved: closing
+    * unchanged doesn't ask). Any other is treated as a snip never saved: Ctrl-S saves it to
+    * the snip folder under the usual new-snip name, and F2 names it there, instead of in the
+    * history folder. A file named like a saved snip (Snips.timeTag " (WxH)") keeps its
+    * capture time, so Ctrl-S saves it under the history file's own name. One taken out of
+    * the snip dock is listed there again (SetHidden).
     * @param {GuiSnip} SnipObj
     * @param {String} fileName - the file it was opened from
     */
@@ -109,8 +119,26 @@ Class History {
          Return
       SnipObj.HistoryFile := fileName
       SnipObj.FromHistory := 1
+      this.SetHidden(fileName, 0)   ; in use again: back in the dock when it closes
+      If ((orig := this.SaveBackTarget(fileName)) != "") {
+         SnipObj.FileName := orig   ; Ctrl-S saves to the user's file
+         Return
+      }
+      If ((t := this.CaptureTime(fileName)) != "")
+         SnipObj.Time := t
       SnipObj.FileName := ""
       SnipObj.Title := "SnipShapeWindow - " SnipObj.BaseName   ; the FileName setter emptied it
+   }
+
+   /**
+    * The user's own file a history file is the latest version of, when that file still
+    * exists: where Ctrl-S and Save and Remove from Dock save it
+    * @param {String} fileName - full path of a history file
+    * @returns {String} full path, or "" (a capture never saved, or its file is gone)
+    */
+   Static SaveBackTarget(fileName) {
+      orig := this.IndexPath(fileName)
+      Return (orig != "" AND NOT this.IsHistoryFile(orig) AND FileExist(orig)) ? orig : ""
    }
 
    /**
@@ -126,7 +154,10 @@ Class History {
    /**
     * A snip is closing (GuiSnip.Destroy, before its shapes are cleared). A snip with a
     * history file is written again; a snip opened from a file gets a history file only if
-    * it was changed since it was opened. Remembers the file for Reopen Last Closed.
+    * it was changed since it was opened. History keeps one file per file of the user's:
+    * the latest version, found by the file's path in the index (HistoryFor), else a new one
+    * named as that file. A snip with a file of its own (opened, or saved) has that path
+    * recorded on its history file's index line. Remembers the file for Reopen Last Closed.
     * @param {GuiSnip} SnipObj
     */
    Static Closing(SnipObj) {
@@ -135,8 +166,13 @@ Class History {
       SnipObj.HistoryDone := 1
       Try {
          If (this.Enabled) {
-            If (NOT SnipObj.HistoryFile AND SnipObj.Edited)
-               SnipObj.HistoryFile := this.NewName(SnipObj.FileName ? this._BaseName(SnipObj.FileName) : "Snip", , , SnipObj)
+            own := (SnipObj.FileName != "" AND NOT this.IsHistoryFile(SnipObj.FileName)) ? SnipObj.FileName : ""
+            If (NOT SnipObj.HistoryFile AND SnipObj.Edited) {   ; opened from a file
+               hist := own != "" ? this.HistoryFor(own) : ""
+               SnipObj.HistoryFile := (hist != "" AND NOT this._InUse(hist)) ? hist : this.NewName(SnipObj.BaseName)
+            }
+            If (SnipObj.HistoryFile != "" AND own != "")
+               this.SetPath(SnipObj.HistoryFile, own)
             If (SnipObj.HistoryFile) {
                ; A snip reopened from history is written again only if it changed
                If ((SnipObj.Edited OR NOT SnipObj.FromHistory) ? this.Write(SnipObj) : FileExist(SnipObj.HistoryFile)) {
@@ -153,7 +189,8 @@ Class History {
 
    /**
     * Write the snip to its history file: the picture with its shapes (no export edge) and,
-    * when it has shapes, the shapes so it can be edited again. Replaces the earlier version.
+    * when it has shapes, the shapes so it can be edited again. Replaces the earlier version;
+    * a file taken out of the snip dock is listed there again (SetHidden).
     * @param {GuiSnip} SnipObj
     * @returns {Integer} 1 if written
     */
@@ -177,6 +214,8 @@ Class History {
          Upload.SaveMeta(SnipObj, fileName)
          SnipObj.Edited := 0
          ok := FileExist(fileName) ? 1 : 0
+         If (ok)
+            this.SetHidden(fileName, 0)   ; a new version: listed in the dock again
       } Catch as e {
          elog(e, "History: writing " fileName)
          ok := 0
@@ -222,7 +261,7 @@ Class History {
 
    /**
     * Delete history files older than the History days setting, except kept (pinned) ones
-    * and their sidecar .json
+    * and their sidecar .json; then drop the index lines of files that are gone
     */
    Static Prune(*) {
       If NOT this.Enabled
@@ -238,6 +277,220 @@ Class History {
          }
       } Catch as e
          elog(e, "History: deleting old files")
+      this._IndexCompact()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Index (Folder "Index.txt"): one line per history file,
+   ; "name<tab>app<tab>title<tab>path[<tab>1]" (UTF-8). History files are named as Save names a snip, so this is where search and the
+   ; dock find the program and window title it was captured from (app "File", title = the
+   ; path, for a snip opened from a file). Path: the user's own file the snip was opened
+   ; from or saved to, "" if none: History keeps one history file per such file
+   ; (HistoryFor). A last column of 1: taken out of the snip dock (Remove from Dock), so it
+   ; isn't listed there again, also after a restart, until it is opened, written again or
+   ; pinned. Lines are appended and a later line for a name wins; Prune rewrites it with
+   ; one line per history file that is still there.
+   ;----------------------------------------------------------------------
+   Static IndexFile => this.Folder "Index.txt"
+   Static _idx := 0          ; loaded index: Map name -> {App, Title, Path, Hidden} (0 = not loaded)
+   Static _idxPath := 0      ; loaded index: Map path -> name (the later line wins)
+   Static _idxStamp := ""    ; Index.txt modified time and size when it was loaded
+
+   /**
+    * Add a history file's line to the index
+    * @param {String} fileName - the history file (full path)
+    * @param {String} app - program ("chrome"), or e.g. "Clipboard", "File", "Screen"
+    * @param {String} title - window title, or the file it was opened from
+    * @param {String} [path] - the user's own file it was opened from or saved to
+    * @param {Integer} [hidden] - 1: taken out of the snip dock
+    */
+   Static IndexAdd(fileName, app, title, path := "", hidden := 0) {
+      SplitPath(fileName, &name)
+      clean := (s) => Trim(RegExReplace(s, "[\t\r\n]+", " "))
+      Try {
+         this._MakeFolder()
+         FileAppend(name "`t" clean(app) "`t" clean(title) "`t" clean(path) (hidden ? "`t1" : "") "`n", this.IndexFile, "UTF-8-RAW")
+      } Catch as e
+         elog(e, "History: writing the index")
+   }
+
+   /**
+    * Where a history file was captured, from the index
+    * @param {String} fileName - full path (a file outside the history folder has none)
+    * @returns {String} "app - title", "app", "title", or ""
+    */
+   Static IndexText(fileName) {
+      If NOT (ent := this._IndexEntry(fileName))
+         Return ""
+      Return (ent.App != "" AND ent.Title != "") ? ent.App " - " ent.Title : ent.App ent.Title
+   }
+
+   /**
+    * The user's own file a history file is the latest version of, from the index
+    * @param {String} fileName - full path of a history file
+    * @returns {String} full path, or "" (a capture never saved, or not a history file)
+    */
+   Static IndexPath(fileName) => (ent := this._IndexEntry(fileName)) ? ent.Path : ""
+
+   /**
+    * Record the user's own file a history file is the latest version of (opened from, or
+    * saved to), on its index line. A capture keeps where it was captured; any other line
+    * becomes app "File", title = the path. Nothing if it is already recorded.
+    * @param {String} fileName - full path of a history file
+    * @param {String} path - full path of the user's file
+    */
+   Static SetPath(fileName, path) {
+      If (path = "" OR NOT this.IsHistoryFile(fileName) OR this.IndexPath(fileName) = path)
+         Return
+      ent := this._IndexEntry(fileName)
+      If (ent AND ent.App != "File")   ; a capture saved: keep where it was captured
+         this.IndexAdd(fileName, ent.App, ent.Title, path, ent.Hidden)
+      Else
+         this.IndexAdd(fileName, "File", path, path, ent ? ent.Hidden : 0)
+   }
+
+   /**
+    * The history file was taken out of the snip dock (Remove from Dock): not listed there
+    * @param {String} fileName - full path
+    * @returns {Integer}
+    */
+   Static IsHidden(fileName) => (ent := this._IndexEntry(fileName)) ? ent.Hidden : 0
+
+   /**
+    * Mark a history file taken out of the snip dock, or not (its index line again, with the
+    * mark changed). Nothing for a file outside the history folder, or if it already is.
+    * @param {String} fileName - full path
+    * @param {Integer} [hidden] - 1 = taken out, 0 = listed again
+    */
+   Static SetHidden(fileName, hidden := 1) {
+      If NOT this.IsHistoryFile(fileName)
+         Return
+      ent := this._IndexEntry(fileName)
+      If ((ent ? ent.Hidden : 0) = (hidden ? 1 : 0))
+         Return
+      this.IndexAdd(fileName, ent ? ent.App : "", ent ? ent.Title : "", ent ? ent.Path : "", hidden)
+   }
+
+   /**
+    * The history file that holds the latest version of a file of the user's: the one whose
+    * index line has that path, else (history files from before paths were recorded) one
+    * named as that file with no path on its line
+    * @param {String} path - full path of the user's file
+    * @returns {String} full path of the history file, or "" if none
+    */
+   Static HistoryFor(path) {
+      If (path = "")
+         Return ""
+      this._IndexMap()
+      If this._idxPath.Has(path)
+         Return this.Folder this._idxPath[path]
+      SplitPath(path, , , , &base)
+      ent := this._IndexEntry(this.Folder base ".png")
+      Return (ent AND ent.Path = "" AND FileExist(this.Folder base ".png")) ? this.Folder base ".png" : ""
+   }
+
+   /**
+    * A history file's index line
+    * @param {String} fileName - full path
+    * @returns {Object|Integer} {App, Title, Path}, or 0 if it has none
+    */
+   Static _IndexEntry(fileName) {
+      If NOT this.IsHistoryFile(fileName)
+         Return 0
+      SplitPath(fileName, &name)
+      Return this._IndexMap().Get(name, 0)
+   }
+
+   /**
+    * The index (name -> {App, Title, Path}; also _idxPath), read again when Index.txt
+    * changed. It is released a minute after the last use (searches and dock labels use it
+    * in bursts).
+    * @returns {Map}
+    */
+   Static _IndexMap() {
+      Static release := () => (History._idx := 0, History._idxPath := 0, History._idxStamp := "")
+      IdleTimer.Set(release, -60000)
+      stamp := ""
+      Try stamp := FileGetTime(this.IndexFile, "M") FileGetSize(this.IndexFile)
+      If (this._idx AND stamp == this._idxStamp)
+         Return this._idx
+      m := this._NoCaseMap(), paths := this._NoCaseMap()
+      If (stamp != "") {
+         Try {
+            Loop Parse FileRead(this.IndexFile, "UTF-8-RAW"), "`n", "`r" {
+               f := StrSplit(A_LoopField, "`t")
+               If (f.Length < 3 OR f[1] = "")
+                  Continue
+               path := f.Length >= 4 ? f[4] : ""
+               m[f[1]] := { App: f[2], Title: f[3], Path: path, Hidden: (f.Length >= 5 AND f[5] = "1") ? 1 : 0 }
+               If (path != "")
+                  paths[path] := f[1]
+            }
+         } Catch as e
+            elog(e, "History: reading the index")
+      }
+      this._idx := m, this._idxPath := paths, this._idxStamp := stamp
+      Return m
+   }
+
+   /**
+    * Rewrite the index with one line (the latest) per history file that is still there (a
+    * temp file moved over it, so a failure leaves the old one)
+    */
+   Static _IndexCompact() {
+      If NOT FileExist(this.IndexFile)
+         Return
+      Try {
+         lines := [], at := this._NoCaseMap(), dropped := 0
+         Loop Parse FileRead(this.IndexFile, "UTF-8-RAW"), "`n", "`r" {
+            If (A_LoopField = "")
+               Continue
+            name := StrSplit(A_LoopField, "`t")[1]
+            If (name = "" OR NOT FileExist(this.Folder name)) {
+               dropped++
+               Continue
+            }
+            If at.Has(name)   ; an earlier line for this file: replaced
+               lines[at[name]] := "", dropped++
+            lines.Push(A_LoopField)
+            at[name] := lines.Length
+         }
+         If NOT dropped
+            Return
+         keep := ""
+         For line in lines
+            If (line != "")
+               keep .= line "`n"
+         tmp := this.IndexFile ".tmp"
+         Try FileDelete(tmp)
+         FileAppend(keep, tmp, "UTF-8-RAW")
+         FileMove(tmp, this.IndexFile, 1)
+         this._idx := 0
+      } Catch as e
+         elog(e, "History: compacting the index")
+   }
+
+   /**
+    * Split a SourceAt text ("process - title") into program and title
+    * @param {String} src
+    * @param {VarRef} app
+    * @param {VarRef} title
+    */
+   Static _SplitSource(src, &app, &title) {
+      p := InStr(src, " - ")
+      app := p ? SubStr(src, 1, p - 1) : src
+      title := p ? SubStr(src, p + 3) : ""
+   }
+
+   /**
+    * Capture time part of a file named as Save names a snip (Snips.timeTag " (WxH)",
+    * maybe with a " 2" NewName added): what GuiSnip.Time was
+    * @param {String} fileName - full path or base name
+    * @returns {String} e.g. "✂️ 2026-12-18 14˸30˸05", or "" for any other name
+    */
+   Static CaptureTime(fileName) {
+      SplitPath(fileName, , , , &base)
+      Return RegExMatch(base, "^(\D*\d{4}-\d\d-\d\d \d\d\x{02F8}\d\d\x{02F8}\d\d) \(\d+x\d+\)(?: \d+)?$", &m) ? m[1] : ""
    }
 
    /**
@@ -265,22 +518,14 @@ Class History {
    }
 
    /**
-    * Full path for a new history file: "yyyy-MM-dd HH.mm.ss - source (WxH).png", with
-    * the source cut to plain ASCII without characters a file name can't have
-    * @param {String} source - e.g. "chrome - Page title"
-    * @param {Integer} [W] - picture width (default: the snip's picture)
-    * @param {Integer} [H]
-    * @param {GuiSnip} [SnipObj] - for the picture size when W and H aren't given
+    * Full path for a new history file named as Save would name the snip (GuiSnip.BaseName:
+    * "✂️ yyyy-MM-dd HH˸mm˸ss (WxH)"), with " 2", " 3"... if that name is taken. Where it
+    * was captured goes in the index (IndexAdd).
+    * @param {String} baseName - the name without folder or extension
     * @returns {String}
     */
-   Static NewName(source, W := 0, H := 0, SnipObj?) {
-      If (!W AND IsSet(SnipObj) AND SnipObj.BaseBitmap)
-         GDI.GetHBitmapDimensions(SnipObj.BaseBitmap, &W, &H)
-      src := RegExReplace(source, '[^\x20-\x7E]|[\\/:*?"<>|]', " ")   ; ASCII only, no emoji
-      src := Trim(RegExReplace(src, "\s{2,}", " "), " .-")
-      If (StrLen(src) > 80)
-         src := RTrim(SubStr(src, 1, 80), " .-")
-      base := FormatTime(, "yyyy-MM-dd HH.mm.ss") (src != "" ? " - " src : "") (W ? " (" W "x" H ")" : "")
+   Static NewName(baseName) {
+      base := baseName
       fileName := this.Folder base ".png"
       n := 1
       While (FileExist(fileName) OR this._InUse(fileName)) {
@@ -296,10 +541,6 @@ Class History {
          If (SnipObj.HistoryFile = fileName)
             Return true
       Return false
-   }
-   Static _BaseName(fileName) {
-      SplitPath(fileName, , , , &baseName)
-      Return baseName
    }
    Static _MakeFolder() {
       If NOT DirExist(this.Folder)

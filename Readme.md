@@ -100,7 +100,7 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
 - Minimized snips show as thumbnails in a dock at the left or right screen edge,
   with a tray icon to show or hide it: click a thumbnail to bring that snip
   back, or drag it out into another app. Drop picture files on the dock to pin them there. Pin a snip to keep it in the dock across days and restarts, and search
-  the whole history by file name from the dock.
+  the whole history by name, program or window title from the dock.
 
 See [Copying and saving](UserGuide.md#-copying-and-saving).
 
