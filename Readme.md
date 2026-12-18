@@ -12,14 +12,19 @@ additional windows.
 
 Editing works differently from most editors: moving the cursor over a shape
 shows its focus rectangle, and you can move or resize it right away without
-clicking on it first. Editing mode is full time, annotation is never baked
-into the snip unless you export or copy to clipboard.
+clicking on it first. Selecting a shape, or a group of shapes, brings up shape
+bars that let you adjust the shape's characteristics. Editing mode is always
+on; annotations are never baked into the snip unless you export it or copy it
+to the clipboard.
 
-It has full Undo/Redo, and saves PNG files with sidecar data to allow round-trip
-editing, while still preserving the normal PNG screenshot/annotation data for use
-in other applications. Snips can also be exported at various sizes for pure
-bitmap files (png, bmp, jpg, tif). Snips can be dragged into other apps for
-immediate embedding.
+It has full Undo/Redo, and saves PNG files with optional embedded shape data
+for round-trip editing, while still keeping a normal PNG screenshot, with the
+annotations, for use in other applications. Snips can also be exported at
+various sizes as plain bitmap files (png, bmp, jpg, tif), and dragged into
+other apps for immediate embedding.
+
+It includes an optional snip dock that shows minimized, recent and pinned
+snips, with full drag-and-drop support to and from the dock.
 
 SnipShape was originally based on the AutoHotkey **Snipper** concept of keeping
 the editing surface directly on the screen rather than moving the image to a
