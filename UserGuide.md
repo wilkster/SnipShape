@@ -311,8 +311,17 @@ it is pinned.
   history is off; a minimized snip that has neither yet (history off, never saved) can't be pinned until it is
   saved. Opening or closing a pinned snip keeps the pin, and it stays one thumbnail: when a pinned saved snip is
   edited and closed, its new history copy isn't listed separately. **Unpin from Dock**, **Remove from Dock** (or its **X**)
-  and **Remove from History** unpin it. History never deletes a pinned file, however old. Pins are kept in
+  and **Remove from History** unpin it. An unpinned snip that only the pin kept in the dock leaves it at once: a file from
+  outside history (orange label), or a history snip older than the dock's history days. A history snip within those
+  days stays until it ages out. History never deletes
+  a pinned file, however old. Pins are kept in
   `[Snip Dock Pins]` in the ini file; a pinned file that no longer exists is dropped at startup.
+- **Drop pictures on the dock:** drag picture files (PNG, JPG, BMP... any type a snip opens) from Explorer onto the
+  dock to pin them there. They are listed among the history thumbnails by the file's date (newest first, where they also
+  return after being opened and closed), with the orange label of a file outside history; one already in the dock or open as a snip just gets the pin. The dock has to be showing (it
+  appears when a snip is minimized or pinned, or from the tray icon). A dropped file's **X** (or Remove from Dock)
+  unpins it and takes it out of the dock; the file itself is never deleted (Recycle and Delete only act on history
+  files).
 - **Search history:** click the **magnifier** at the left of the dock's title (or choose **Search History...** in the
   tray menu, which shows the dock even when it is empty) to open a search box at the top of the dock. Type part of a
   file name: every history file from any day (and every pinned snip) whose name has all the words you type, case

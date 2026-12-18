@@ -19,6 +19,7 @@
  *     click = menu; wheel = scroll when they don't all fit; drag the title strip (or any
  *     space) to move it: on release it snaps to the nearer left/right edge of that monitor
  *     (saved: [Snip Dock] Edge, Monitor X/Y, Top).
+ *   - Drop: picture files dropped on the dock (Explorer...) are pinned and listed (PinFiles).
  *   - Tray icon: left click shows/hides the dock, right click = menu. A snip minimized while
  *     the dock is hidden shows it again.
  *   - Never in screen captures (WDA_EXCLUDEFROMCAPTURE).
@@ -205,7 +206,56 @@ Class SnipDock extends DrawnBar {
       this._Changed()
    }
    /**
-    * Unpin an entry (it stays in the dock until it is removed, or until tomorrow)
+    * DropFiles handler for the dock: picture files (the types a snip takes) dropped on it are
+    * pinned and listed among the history entries by their modified time (PinFiles). A file
+    * already listed or open as a snip is only pinned. Files from SnipShape's own drags
+    * (SnipDrag.TempDir, deleted at the next start) are ignored. Deferred with a timer so the
+    * drag source (Explorer) isn't kept waiting.
+    * @param {Gui} GuiObj - the dock
+    * @param {Gui.Control} GuiCtrlObj - unused (no controls)
+    * @param {Array} FileArray - dropped files, full paths
+    * @param {Integer} X - drop point (client), unused
+    * @param {Integer} Y
+    */
+   Static DropFiles(GuiObj, GuiCtrlObj, FileArray, X, Y) {
+      files := []
+      For file in FileArray
+         If (file ~= Clipboard.ImageFileRegEx AND InStr(file, SnipDrag.TempDir "\") != 1)
+            files.Push(file)
+      If (files.Length)
+         SetTimer(this.PinFiles.Bind(this, files), -1)
+   }
+   /**
+    * Pin picture files and list them in the dock (DropFiles). A new one goes among the
+    * history entries by its modified time (AddHistoryFile), where it also comes back after
+    * being opened and closed; one already listed or open as a snip keeps its place and only
+    * gets the pin.
+    * @param {Array} files - full paths of picture files
+    */
+   Static PinFiles(files) {
+      If NOT this.Enabled
+         Return
+      For file in files {
+         If NOT FileExist(file)
+            Continue
+         this.Pins[file] := file
+         If (i := this._FindFile(file))
+            this._Describe(this.Entries[i])
+         Else If this._FileOpen(file) {
+            For e in this.Entries
+               If (e.Snip AND (e.Snip.FileName = file OR e.Snip.HistoryFile = file))
+                  this._Describe(e)
+         } Else
+            this.AddHistoryFile(file)
+      }
+      this._SavePins()
+      this._Changed()
+   }
+   /**
+    * Unpin an entry. A minimized snip, or a history file within the history days, stays in the
+    * dock until it is removed or ages out. A file that only its pin kept there leaves at once
+    * (_ListedUnpinned: one outside history, such as a dropped picture or a pinned saved snip,
+    * or an older history file), as it would be gone at the next start anyway.
     * @param {Object} e - entry
     */
    Static Unpin(e) {
@@ -217,6 +267,10 @@ Class SnipDock extends DrawnBar {
       If NOT changed
          Return
       this._SavePins()
+      If (e.Disk AND NOT (FileExist(e.File) AND this._ListedUnpinned(e.File, e.Time ?? FileGetTime(e.File, "M")))) {
+         this.RemoveEntry(e)
+         Return
+      }
       If (e.Snip OR e.File)
          this._Describe(e)
       this._Changed()
@@ -278,16 +332,23 @@ Class SnipDock extends DrawnBar {
     * (seen once in a harness: 4 of 5 after Minimize All). Called on each refresh and by
     * a 5 s timer while the dock exists. Add/Remove only when something differs. On a new
     * day the history entries are described again: labels ("12-16 14:30 ...") and tooltips
-    * ("Yesterday") change (one FileGetTime each, once a day).
+    * ("Yesterday") change (one FileGetTime each, once a day); unpinned ones now older than
+    * History Days leave, so the dock matches what a restart would show.
     */
    Static _Sync() {
       If NOT this.Enabled
          Return
       If (this._day != (today := SubStr(A_Now, 1, 8))) {
          If (this._day != "") {
-            For e in this.Entries
-               If (e.Disk AND e.File != "")
-                  this._Describe(e)
+            ; as a restart would list them: unpinned ones now past History Days leave
+            For e in this.Entries.Clone()
+               If (e.Disk AND e.File != "") {
+                  If (this.IsPinned(e.File) OR (FileExist(e.File)
+                     AND this._ListedUnpinned(e.File, FileGetTime(e.File, "M"))))
+                     this._Describe(e)
+                  Else
+                     this.RemoveEntry(e)
+               }
             this._Changed()
          }
          this._day := today
@@ -357,6 +418,14 @@ Class SnipDock extends DrawnBar {
     * @param {String} time - YYYYMMDDHH24MISS
     */
    Static _Recent(time) => DateDiff(SubStr(A_Now, 1, 8), SubStr(time, 1, 8), "Days") < this.HistDays
+   /**
+    * A file is listed in the dock without a pin (as LoadHistory finds them at startup): history
+    * on, the file in the History folder, and within the history days
+    * @param {String} file
+    * @param {String} time - its modified time (YYYYMMDDHH24MISS)
+    * @returns {Integer}
+    */
+   Static _ListedUnpinned(file, time) => (History.Enabled AND History.IsHistoryFile(file) AND this._Recent(time))
    /**
     * Days since a history entry's file was modified (0 = today, 1 = yesterday...)
     * @param {Object} e - a history entry (Disk), with Day set by _Describe
@@ -482,10 +551,8 @@ Class SnipDock extends DrawnBar {
       If NOT (this.Enabled AND FileExist(file))
          Return
       time := FileGetTime(file, "M")
-      If NOT this.IsPinned(file) {
-         If ((NOT History.Enabled) OR NOT this._Recent(time))
-            Return
-      }
+      If NOT (this.IsPinned(file) OR this._ListedUnpinned(file, time))
+         Return
       If (this._FindFile(file) OR this._FileOpen(file) OR this._IsPinCopy(file))
          Return
       this._Counts(&live, &disk)
@@ -574,7 +641,7 @@ Class SnipDock extends DrawnBar {
       keep := []
       For e in this.Entries {
          this._FreeThumb(e)
-         If (e.Disk AND this.Enabled AND (this._Pinned(e) OR (FileExist(e.File) AND this._Recent(FileGetTime(e.File, "M")))))
+         If (e.Disk AND this.Enabled AND (this._Pinned(e) OR (FileExist(e.File) AND this._ListedUnpinned(e.File, FileGetTime(e.File, "M")))))
             keep.Push(e)
          Else
             e.Snip := 0, e.File := ""
@@ -700,6 +767,7 @@ Class SnipDock extends DrawnBar {
          this.Colors.Own := GetWindowsTheme() ? 0xFFFD5D00 : 0xFFC84A00
          this.gui.OnMessage(0x207, this.WM_MBUTTONDOWN.Bind(this))   ; middle click: close
          this.gui.OnMessage(0x20A, this.WM_MOUSEWHEEL.Bind(this))
+         this.gui.OnEvent("DropFiles", this.DropFiles.Bind(this))   ; picture files dropped: pinned
          ; A tool, not content: never in screen captures (WDA_EXCLUDEFROMCAPTURE)
          SetWindowExcludeFromCapture(this.hWnd)
          this._raise := true   ; first shown
