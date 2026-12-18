@@ -851,11 +851,16 @@ dash dot or dash dot dot. Dots are round, and a rectangle's or ellipse's outline
 | --- | ---------------------------------------------------------------------- |
 | P   | Free-hand Pen in current color, shift to stay on an axis               |
 | M   | Free-hand Wide (Marker) Pen in current color, shift to stay on an axis |
+| Shift   | How down to create straight line segments |
 
 **Smoothing** on the shape bar sets how much freehand strokes (pens, highlighters, arc arrows) are smoothed while they
 are drawn. At **Extreme** the finished stroke is smoothed again when the button is released, so it loses the wobble of
 the hand. The Arc Arrow uses this setting by default. With Shift held, straight lines are drawn, and a pause marks a 
 corner exactly where the mouse stopped.
+
+When drawing freehand, holding the shift key down will draw a straight line. Briefly
+pausing and moving to the next location will essentially created connected line
+segments.
 
 **Convert to shape** (the circle-and-square button on the Pen and Wide Pen shape bar) turns rough shapes into neat ones.
 While it is on, a stroke that looks like a straight line, a rectangle or an ellipse is replaced by one when you
