@@ -1311,6 +1311,10 @@ Choose `Settings...` from the tray menu to change SnipShape's settings without e
 
 - Pick a category on the left: General, Toolbar, Capture, Snip Window, Clipboard & Saving, Export Edge, Uploads, Hotkeys,
   Shapes: General, Default Colors, Arrows, Pens & Highlighters, Obscure & Magnify, Text: Fill, Text: Outline, Text: Tags.
+- Type in the filter box above the categories to find settings: it matches the setting's name, its `[Section] Key`
+  in the ini file, its value (e.g. `Tahoma` or `0xFF0000`) and its help text, case ignored. The list keeps only
+  the categories with a match (with a count), and each shows only its matching settings. Escape clears the filter
+  (a second Escape closes the window).
 - Point at a setting to see what it does, its range, its default and where it is kept in the file
   (`[Section] Key`), on the line below the settings.
 - Settings marked ⟳ are read when SnipShape starts: they take effect after a restart. All others take effect at

@@ -33,6 +33,8 @@ Class SettingsEditor {
    Static curCat   := 0     ; category shown
    Static restartPending := false  ; a ⟳ setting was applied
    Static catList  := 0     ; category list box
+   Static shownCats := 0    ; categories in the list box (only those with a match while filtered)
+   Static filterBox := 0    ; filter edit above the category list
    Static helpText := 0     ; help line
    Static helpBottom := 0   ; bottom of the help line's room (above the buttons)
    Static noteText := 0     ; ⟳ note
@@ -296,7 +298,7 @@ Class SettingsEditor {
       e := {Cat: cat, Title: title, Sec: sec, Key: key, Def: def, Type: type,
             Live: opt.Live ?? 0, Values: opt.Values ?? 0, Min: opt.Min ?? "", Max: opt.Max ?? "",
             Blank: opt.Blank ?? "", After: opt.After ?? 0, Help: opt.Help ?? "",
-            Ctrl: 0, Ctrls: [], Orig: ""}
+            Ctrl: 0, Ctrls: [], Orig: "", Match: true, Y: 0}
       ; Only a setting with no running value needs a restart; Live: 0 = read when used
       e.Restart := NOT opt.HasOwnProp("Live")
       this.items.Push(e)
@@ -441,8 +443,13 @@ Class SettingsEditor {
       cx := lx + this.LabelW + 10         ; controls
       pageW := this.LabelW + 10 + 360
 
-      lb := this.catList := g.AddListBox(Format("x10 y10 w{} h{}", this.ListW, pageH), this.cats)
-      lb.OnEvent("Change", (ctl, *) => this._ShowCat(ctl.Text))
+      ; Filter box over the category list: title, [Section] key, value or help
+      fb := this.filterBox := g.AddEdit(Format("x10 y10 w{} h24", this.ListW))
+      SendMessage(0x1501, 1, StrPtr("Filter settings"), fb)   ; EM_SETCUEBANNER, shown when focused too
+      fb.OnEvent("Change", (ctl, *) => this._Filter(ctl.Text))
+      this.shownCats := this.cats.Clone()
+      lb := this.catList := g.AddListBox(Format("x10 y42 w{} h{}", this.ListW, pageH - 32), this.cats)
+      lb.OnEvent("Change", this._CatPicked.Bind(this))
 
       ; Each category's rows, hidden until its category is chosen
       row := Map()
@@ -470,17 +477,15 @@ Class SettingsEditor {
       btn := g.AddButton("x+8 yp w90 h26", "&Apply")
       btn.OnEvent("Click", (*) => this._Apply())
       g.OnEvent("Close", (*) => this._Close())
-      g.OnEvent("Escape", (*) => this._Close())
+      g.OnEvent("Escape", (*) => this._Escape())
 
       this.themer := ControlThemes(g, dark)
       this.mouseFn := this._MouseMove.Bind(this)
       OnMessage(0x200, this.mouseFn)   ; WM_MOUSEMOVE: help line
       this.curCat := 0
-      cat := this._Has(this.cats, startCat) ? startCat : this.cats[1]
-      lb.Choose(cat)
-      this._ShowCat(cat)
+      this._GoToCat(this._Has(this.cats, startCat) ? startCat : this.cats[1])
       g.Show("AutoSize Center")
-      lb.Focus()
+      fb.Focus()
    }
    /**
     * Make the label and controls of a setting (hidden)
@@ -527,6 +532,7 @@ Class SettingsEditor {
       }
       e.Ctrl := ctl
       e.Ctrls.Push(ctl)
+      e.Y := y
       If (e.Type = "color")
          this._Swatch(e)
       For c in e.Ctrls
@@ -541,24 +547,114 @@ Class SettingsEditor {
          list.Push(e.Orig)
       Return list
    }
-   ; Show one category's rows
-   Static _ShowCat(cat) {
-      If (cat = this.curCat)
+   /**
+    * Show one category's rows: those that match the filter, moved up to close the gaps
+    * @param {String} cat - category to show; 0 = none (nothing matches the filter)
+    * @param {Integer} [force=false] - lay out again even if it is the category shown (filter changed)
+    */
+   Static _ShowCat(cat, force := false) {
+      If (cat = this.curCat AND NOT force)
          Return
+      n := 0
       For e in this.items {
-         If (e.Cat = this.curCat OR e.Cat = cat)
+         show := (cat AND e.Cat = cat AND e.Match)
+         If show {
+            y := 10 + n * this.RowH
+            n++
+            If (y != e.Y) {
+               For c in e.Ctrls
+                  c.Move(, y)
+               e.Y := y
+            }
+         }
+         If (show OR e.Cat = this.curCat OR e.Cat = cat)
             For c in e.Ctrls
-               c.Visible := (e.Cat = cat)
+               c.Visible := show
       }
       this.curCat := cat
       this.helpFor := 0
-      this.helpText.Text := ""
+      this.helpText.Text := cat ? "" : "No setting matches the filter."
       ; Help right under this category's last row, down to the buttons
-      n := 0
-      For e in this.items
-         n += (e.Cat = cat)
       hy := 10 + n * this.RowH + 8
       this.helpText.Move(, hy, , this.helpBottom - hy)
+   }
+   /**
+    * Category list click: show the category picked
+    * @param {Gui.ListBox} ctl - the category list
+    */
+   Static _CatPicked(ctl, *) {
+      If ctl.Value
+         this._ShowCat(this.shownCats[ctl.Value])
+   }
+   /**
+    * Select a category in the list and show it; clears the filter if it hides the category
+    * @param {String} cat - category name
+    */
+   Static _GoToCat(cat) {
+      Loop 2 {
+         For i, c in this.shownCats
+            If (c = cat) {
+               this.catList.Choose(i)
+               this._ShowCat(cat)
+               Return
+            }
+         this.filterBox.Text := ""
+         this._Filter("")
+      }
+   }
+   /**
+    * Filter the settings: keep those whose title, [Section] key, value (as typed) or help holds
+    * the text (case-insensitive). The category list keeps only categories with a match, with a count.
+    * @param {String} text - filter text; blank shows everything
+    */
+   Static _Filter(text) {
+      f := Trim(text)
+      counts := Map()
+      For e in this.items {
+         e.Match := (f = "") OR InStr(this._FilterText(e), f)
+         If e.Match
+            counts[e.Cat] := counts.Get(e.Cat, 0) + 1
+      }
+      this.shownCats := []
+      labels := []
+      For cat in this.cats
+         If counts.Has(cat) {
+            this.shownCats.Push(cat)
+            labels.Push(f = "" ? cat : cat "  (" counts[cat] ")")
+         }
+      this.catList.Delete()
+      this.catList.Add(labels)
+      ; Stay on the category shown if it still has a match, else the first one
+      cat := counts.Has(this.curCat) ? this.curCat : (this.shownCats.Length ? this.shownCats[1] : 0)
+      For i, c in this.shownCats
+         If (c = cat)
+            this.catList.Choose(i)
+      this._ShowCat(cat, true)
+   }
+   /**
+    * The text a setting is filtered on: title, [Section] key, value as typed (and a hotkey's name), help
+    * @param {Object} e - settings entry
+    * @returns {String}
+    */
+   Static _FilterText(e) {
+      t := e.Title "`n[" e.Sec "] " e.Key "`n" e.Help
+      If (e.Type != "check") {
+         t .= "`n" e.Ctrl.Text
+         If (e.Type = "hotkey")
+            t .= "`n" HotKeys.Display(e.Ctrl.Text)
+      }
+      Return t
+   }
+   /**
+    * Escape: clear the filter if there is one, else close the window
+    */
+   Static _Escape() {
+      If (this.filterBox.Text != "") {
+         this.filterBox.Text := ""
+         this._Filter("")
+         this.filterBox.Focus()
+      } Else
+         this._Close()
    }
    ; Help line for the setting under the mouse
    Static _MouseMove(wParam, lParam, msg, hwnd) {
@@ -619,8 +715,7 @@ Class SettingsEditor {
          If (String(text) == String(e.Orig))
             Continue
          If (err := this._Parse(e, text, &val)) {
-            this.catList.Choose(e.Cat)
-            this._ShowCat(e.Cat)
+            this._GoToCat(e.Cat)
             this.gui.Opt("+OwnDialogs")
             MsgBox(e.Title " " err ".", "SnipShape Settings", 0x30)
             e.Ctrl.Focus()
@@ -686,7 +781,7 @@ Class SettingsEditor {
       For e in this.items
          e.Ctrls := 0, e.Ctrl := 0, e.DeleteProp("Swatch"), e.After := 0
       this.items := 0, this.byHwnd := 0, this.cats := 0, this.helpFor := 0, this.curCat := 0
-      this.catList := 0, this.helpText := 0, this.noteText := 0
+      this.catList := 0, this.helpText := 0, this.noteText := 0, this.filterBox := 0, this.shownCats := 0
       ; The color wheel is kept for the snips; with none open, let it go
       If NOT Snips.guiSnips.Count
          ColorWheel.Release()

@@ -100,6 +100,7 @@ See [Copying and saving](UserGuide.md#-copying-and-saving).
 **Settings**
 
 - A Settings window (tray menu) edits every setting by category: hotkeys, folders, colors, shape defaults and more.
+  A filter box finds settings by name, ini key, value or help text.
 
 See [Settings window](UserGuide.md#️-settings-window).
 
