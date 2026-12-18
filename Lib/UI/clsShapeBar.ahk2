@@ -1,0 +1,2474 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description Shape bar: a horizontal bar above the active snip with the
+ * properties (color, thickness, opacity, fonts...) of the shape about to be drawn, or
+ * of the selected shapes
+ *
+ * Shown while the snip is in a draw mode or has shapes selected, whenever the button bar
+ * is enabled (F1). The properties come from ShapeStyles.
+ *   - draw mode: changes set the defaults for new shapes, and change the shape just
+ *     drawn (GuiSnip.lastDrawn, until the draw mode changes)
+ *   - selected shape (ShapeSelect): its own properties, and copy and delete
+ *   - group: shows the properties all its shapes share (ShapeStyles.Common); a change
+ *     sets every shape to the same value (one undo step) and leaves the defaults alone.
+ *     Also copy and delete. Shapes with nothing in common show only these and the color
+ *   - slider: drag it, click the track, or turn the wheel over it (Esc while
+ *     dragging puts the old value back); right-click for the list of values
+ *   - list (fonts, alignment...): click for the choices, or turn the wheel
+ *   - color: click for the color popup; right-click to use it for all new shapes
+ *   - drag the icon or background to move the bar out of the way
+ *
+ * It is one layered window drawn with GDI+, not controls (see DrawnBar): the bar must
+ * never take the focus, because deactivating a snip ends its draw mode, and native
+ * sliders, buttons and drop-down lists take it when clicked (tested).
+ ***********************************************************************/
+#include clsDrawnBar.ahk2
+#include ..\Core\Settings.ahk2
+#include ..\Core\libMisc.ahk2
+#include ..\Graphics\clsGDIp.ahk2
+#include ..\Graphics\clsBitmap.ahk2
+#include ..\Shapes\clsShapeStyles.ahk2
+#include clsStylePics.ahk2
+#include clsShapeBar.ahk2
+#include ..\Shapes\clsShapeGroup.ahk2
+#include ..\Shapes\clsShapeSelect.ahk2
+#include ..\Color\ColorPopDown.ahk2
+#include clsPickPop.ahk2
+#include clsSliderPop.ahk2
+#include ..\Core\undo.ahk2
+Class ShapeBar extends DrawnBar {
+   ; Items (from DrawnBar): cells {Kind, Def, X, Y, W, H}. Kind: Icon, Color, Slider, List or
+   ; Button (with Action, File, Tip). DrawnBar.MenuSnip: snip whose value list or color popup
+   ; is open (it ignores being deactivated).
+   Static SnipObj  := 0       ; snip the bar is shown for
+   Static snipHwnd := 0
+   Static Group    := false   ; true: the selected shape(s), false: defaults of the draw mode
+   Static Single   := 0       ; the selected shape, 0 for a group
+   Static Shape    := 0       ; shape type shown, 0 for a group of different types
+   Static Count    := 0       ; shapes in the group, 0 for a single selected shape
+   Static Scale    := 1       ; DPI scale of the snip's monitor
+   Static _menuObj := 0       ; GuiSnip of DrawnBar.MenuSnip while the color popup is open
+   Static _maxW    := 0
+   Static _sig     := ""      ; what the cells were laid out for
+   Static _valSig  := ""      ; values last drawn
+   Static _cancel  := false   ; Esc pressed while dragging
+   Static _wheel   := 0       ; last wheel change of shapes {Key, Tick, Id}
+   Static _menuItem   := 0    ; cell whose menu is open (_CellMenu)
+   Static _wasUp      := false
+   Static _pressTimer := 0
+   Static _lastClosed := 0    ; {Item, Tick}: a press on the bar closed that cell's menu
+   ; Titles that are too long for a cell
+   Static ShortTitles := Map("outlineThickFactor", "Outline Width", "FillOutline", "Border",
+      "TCOpacity", "Center Opacity", "TagScheme", "Numbering", "OLOpacity", "Edge Opacity",
+      "OLBlur", "Edge Blur", "OLFillThickness", "Edge Width", "FillBorder", "BD Fill",
+      "outlineColor", "Outline", "BDColor", "BD Color", "TagBDColor", "BD Color")
+   ; Color cells of other colors (unit "color") that carry an opacity, by Param: color ->
+   ; its opacity, set in the color popup (no slider cell)
+   Static AltOpacity := Map("OutlineColor", "OutlineOpacity", "BDColor", "FTOLOpacity")
+   ; What right-click on such a cell offers, by Param (ShowAltColorMenu)
+   Static OutlineSilver := 0xC0C0C0   ; the original outline color (right-click on Outline)
+   Static AltTips := Map("OutlineColor", "right-click: the default outline color", "BDColor", "right-click: same as the text color")
+   ; Tooltips of check box cells (unit "check"), by key
+   Static CheckTips := Map("FillBorder", "Fill with the border color, no border`n"
+      . "(off: fill with the color under the text)")
+   ; Cell widths (at 96 DPI) of lists, by Param
+   Static ListWidths := Map("FontName", 124, "FillOutline", 116, "Type", 128)
+   ; Cell widths (at 96 DPI) of drop-down slider cells (Pop) whose title is longer, by key
+   Static PopWidths := Map("outlineThickFactor", 94, "fillOpacity", 86, "FTOpacity", 86, "TCOpacity", 98, "OLOpacity", 92, "FTOLFactor", 90, "TagBDWidth", 90, "FTPadding", 98, "OLFillThickness", 86, "OLBlur", 84, "TailFactor", 86)
+   ; Opacity of the main color, by Param: set in the color popup (no slider cell), first one
+   ; found in the definitions. A tag's is its circle's (Tag Center Opacity, in the tag color).
+   Static OpacityParams := Map("Opacity", 1, "TextOpacity", 1, "TCOpacity", 1)
+   Static SegW    := 24       ; width (96 DPI) of one segment of a Segments cell
+   Static _hoverSeg := 0      ; segment under the mouse in the hovered Segments cell (_HoverKey)
+   Static _liveRun := 0       ; popup changing a value live (opacity strip, slider popup): {D, Saved, Posted, Snip, IsGroup}
+
+   Static __New() {
+      ; The window never takes the focus (a deactivated snip leaves its draw mode)
+      this._InitBar(true)
+      this._colorTimer := this._WatchColors.Bind(this)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Show / hide
+   ;----------------------------------------------------------------------
+   /**
+    * A snip's draw mode, group or position changed: show, update or hide the bar
+    * @param {GuiSnip} SnipObj
+    * @param {Integer} [X] - snip screen X, Y override (while the snip is dragged)
+    * @param {Integer} [Y]
+    */
+   Static Update(SnipObj, X?, Y?) {
+      If NOT IsObject(SnipObj)   ; no snip (the bar was hidden by another thread)
+         Return
+      hwnd    := SnipObj.hWnd
+      ; Only for the active snip: a snip being left can report after the next one
+      current := (NOT ButtonBar.SnipObj OR ButtonBar.SnipObj = SnipObj)
+      If (current AND ButtonBar.Enabled AND IsWindowVisible(hwnd) AND NOT DllCall("IsIconic", "Ptr", hwnd)
+          AND (content := this._Content(SnipObj)))
+         this._Place(SnipObj, content, X?, Y?)
+      Else If (current OR this.snipHwnd = hwnd)
+         this.Hide()
+   }
+   /**
+    * What the bar shows for a snip
+    * @param {GuiSnip} SnipObj
+    * @returns {Object|Integer} {Group, Single, Shape, Count, Defs, Color, Sig}, 0 = nothing
+    */
+   Static _Content(SnipObj) {
+      If (ShapeGroup.Active AND ShapeGroup.SnipObj = SnipObj) {
+         seen := Map(), types := [], color := false, sig := "G" ShapeGroup.List.Length
+         For ShapeObj in ShapeGroup.List {
+            color := color OR ShapeGroup._HasColor(ShapeObj)
+            If NOT seen.Has(ShapeObj.Shape) {
+               seen[ShapeObj.Shape] := 1
+               types.Push(ShapeObj.Shape)
+               sig .= "," ShapeObj.Shape
+            }
+         }
+         defs := this._GroupDefs(types)
+         If (fam := this._TypeFamily(ShapeGroup.List))
+            defs.InsertAt(1, this._TypeDef(fam))
+         Return { Group: true, Single: 0, Shape: types.Length = 1 ? types[1] : 0, Count: ShapeGroup.List.Length
+            , Defs: defs, Color: color, Sig: sig }
+      }
+      If (ShapeSelect.SnipObj = SnipObj AND (s := ShapeSelect.Current)) {
+         defs := this._GroupDefs([s.Shape])
+         If (fam := this._TypeFamily([s]))
+            defs.InsertAt(1, this._TypeDef(fam))
+         Return { Group: true, Single: s, Shape: s.Shape, Count: 0, Defs: defs
+            , Color: ShapeGroup._HasColor(s), Sig: "S" ShapeSelect.Id "," s.Shape }
+      }
+      If (mode := SnipObj.DrawMode) {
+         defs := ShapeStyles.DefsFor(mode)
+         If (defs.Length)
+            Return { Group: false, Single: 0, Shape: mode, Count: 0, Defs: defs, Color: this._DrawHasColor(mode), Sig: "D" mode }
+      }
+      Return 0
+   }
+   /**
+    * Definitions of the properties that shape types share. Different types can use
+    * different keys (Keys: shape type -> key) and slider ranges (joined here).
+    */
+   Static _GroupDefs(types) {
+      defs := []
+      For c in ShapeStyles.Common(types) {
+         d := ShapeStyles.Def(c.Keys[types[1]])
+         If (d.Apply = "")   ; new shapes only (smoothing...)
+            Continue
+         rng := 0
+         If IsObject(d.Range) {
+            rng := d.Range.Clone()
+            For n, key in c.Keys {
+               R := ShapeStyles.Def(key).Range
+               rng.Min := Min(rng.Min, R.Min), rng.Max := Max(rng.Max, R.Max), rng.Step := Min(rng.Step, R.Step)
+            }
+         }
+         defs.Push({ Key: d.Key, Owner: d.Owner, Title: d.Title, Param: d.Param, Unit: d.Unit, Values: d.Values
+            , Labels: d.Labels, Show: d.Show, Presets: d.Presets, NoneValue: d.NoneValue, Apply: d.Apply, Range: rng, Keys: c.Keys })
+      }
+      Return defs
+   }
+   /**
+    * A cell whose property does nothing now: shown faded, ignores clicks, the wheel and
+    * right-click. Fill text with no border (the Border cell shows None, not mixed) has no
+    * Border Width or Padding; with BD Fill off as well, no use for the BD Color (and its
+    * opacity) either. A Border Width of 0 (fill text or tag) with BD Fill off leaves no
+    * use for the BD Color. Worked out on each draw, so the bar keeps its size
+    * @param {Object} item - the cell
+    * @returns {String} why it is off ("" = on)
+    */
+   Static _CellOff(item) {
+      If NOT (item AND item.Def)
+         Return ""
+      p := item.Def.Param
+      If NOT (p = "FTOLFactor" OR p = "FTPadding" OR p = "BDColor")
+         Return ""
+      If (p = "BDColor" AND this._CellValue("FTOLFactor") = 0 AND this._CellValue("FillBorder") != 1)
+         Return "Border Width is 0; set a width to use it"
+      If (this._CellValue("FillOutline") != "None")
+         Return ""
+      If (p != "BDColor")
+         Return "Fill Text has no border; choose a Border to use it"
+      Return (this._CellValue("FillBorder") = 0) ? "no border and BD Fill is off; choose a Border or BD Fill to use it" : ""
+   }
+   /**
+    * Value a cell on the bar shows for a property
+    * @param {String} param - the property's Param
+    * @returns {Any} the value; "" if no cell has it or the selected shapes differ
+    */
+   Static _CellValue(param) {
+      For cell in this.Items
+         If (cell.Def AND cell.Def.Param = param)
+            Return ((value := this._Get(cell.Def, &mixed)) != "" AND NOT mixed) ? value : ""
+      Return ""
+   }
+   /**
+    * Shape class whose types all the shapes can switch between (the Type list): TextShape
+    * for text, ObscureShape for pixelate/blur/gaussian blur. 0 = none (mixed, or other shapes)
+    * @param {Array} list - shapes
+    * @returns {Class|Integer}
+    */
+   Static _TypeFamily(list) {
+      fam := 0
+      For ShapeObj in list {
+         cls := 0
+         For c in [TextShape, ObscureShape]
+            If (ShapeObj is c AND this._HasType(c, ShapeObj.Shape))
+               cls := c
+         If (NOT cls OR (fam AND fam != cls))
+            Return 0
+         fam := cls
+      }
+      Return fam
+   }
+   Static _HasType(cls, shapeType) {
+      For t in cls.Types
+         If (t = shapeType)
+            Return true
+      Return false
+   }
+   /**
+    * Definition of the Type list of the selected shapes (their class's ChangeType)
+    * @param {Class} fam - from _TypeFamily
+    */
+   Static _TypeDef(fam) {
+      names := []
+      For tType in fam.Types
+         names.Push(commonShape.TypeName(tType))
+      Return { Key: "Type", Owner: fam, Title: "Type", Param: "Type", Unit: "", Values: names, Labels: 0, Show: "", Apply: "Type", Range: 0 }
+   }
+   ; New shapes of this type have a color that can be set (whiteout and redact sample theirs)
+   Static _DrawHasColor(mode) => Shapes.ColorCat.Has(mode)
+   /**
+    * Size of the bar relative to the default: [Button Bar] Font Size / 8, the setting
+    * the toolbar and color popup are sized by (1 if it isn't a usable number)
+    * @type {Float}
+    */
+   Static SizeFactor {
+      get {
+         fs := ButtonBar.FontSize
+         Return (IsNumber(fs) AND fs > 0) ? fs / 8 : 1
+      }
+   }
+   /**
+    * @param {GuiSnip} SnipObj
+    */
+   Static _Place(SnipObj, content, X?, Y?) {
+      ; An own mouse drag (slider, bar) is running: leave the bar where it is
+      If this.Dragging
+         Return
+      hwnd := SnipObj.hWnd
+      WinGetPos(&sX, &sY, &sW, &sH, hwnd)
+      sX := X ?? sX, sY := Y ?? sY
+      Mon  := windowMonArea(hwnd)
+      ; DPI of the snip's monitor, times the [Button Bar] Font Size the toolbar and the
+      ; color popup are sized by (8 is the default, so 8 = 100%)
+      zoom := WinDPI(hwnd) / 96 * this.SizeFactor
+      maxW := Min(Max(sW, Round(900 * zoom)), Mon.X2 - Mon.X)
+      this.SnipObj  := SnipObj
+      this.snipHwnd := hwnd
+      If (this._sig != content.Sig OR this.Scale != zoom OR this._maxW != maxW) {
+         this._sig  := content.Sig
+         this.Group := content.Group
+         this.Single := content.Single
+         this.Shape := content.Shape
+         this.Count := content.Count
+         this.Scale := zoom
+         this._maxW := maxW
+         this._hover := 0
+         this._Layout(content, maxW)
+      }
+      ; Keep clear of the button bar
+      bb := 0
+      If IsWindowVisible(ButtonBar.bbGui.hWnd) {
+         WinGetPos(&bX, &bY, &bW, &bH, ButtonBar.bbGui.hWnd)
+         bb := { X: bX, Y: bY, W: bW, H: bH }
+      }
+      pos := this.BarPos(sX, sY, sW, sH, Mon, bb)
+      this._Render(pos.X, pos.Y, true)
+   }
+   /**
+    * The selection may have changed (ShapeGroup/ShapeSelect.Sync, every 200 ms): shapes dropped or their
+    * type changed, or values changed by other means (undo, wheel, menus, color keys)
+    */
+   Static SyncGroup() {
+      ; A local copy: another thread (e.g. the snip deactivated by a MsgBox) can Hide() the
+      ; bar meanwhile, which sets SnipObj to 0
+      snip := this.SnipObj
+      If (NOT this.Group OR NOT this.snipHwnd OR this.Dragging OR NOT IsObject(snip))
+         Return
+      If (NOT (content := this._Content(snip)) OR content.Sig != this._sig) {
+         If (this.SnipObj = snip)   ; still shown for it
+            this.Update(snip)
+      }
+      Else If (this._ValueSig() != this._valSig)
+         this.Redraw()
+   }
+   Static Hide() {
+      SetTimer(this._hoverTimer, 0)
+      If (this._hover)
+         ToolTip
+      this.gui.Hide()
+      this.SnipObj  := 0
+      this.snipHwnd := 0
+      this.Group    := false
+      this.Single   := 0
+      this._sig     := ""   ; the next Update lays the cells out again
+      this.Items    := []   ; button actions hold the selected shape, and so its snip
+      this._hover   := 0
+      this._wheel   := 0
+   }
+   /**
+    * Where the bar goes: above the snip from its left edge, or below it when there is
+    * no room, or over its top edge when there is no room there either. Kept inside the
+    * monitor's work area and off the button bar.
+    * @param {Integer} sX, sY, sW, sH - snip window (screen)
+    * @param {Object} Mon - {X, Y, X2, Y2} work area
+    * @param {Object|Integer} bb - button bar {X, Y, W, H} (screen), 0 if it isn't shown
+    * @returns {Object} {X, Y}
+    */
+   Static BarPos(sX, sY, sW, sH, Mon, bb) {
+      W := this.BarW, H := this.BarH
+      ; A horizontal button bar is above the snip too: go above it
+      top := (bb AND NOT ButtonBar.Vertical) ? Min(sY, bb.Y) : sY
+      X := Max(Mon.X, Min(sX, Mon.X2 - W))
+      Y := top - H
+      If (Y < Mon.Y)
+         Y := (sY + sH + H <= Mon.Y2) ? sY + sH : Mon.Y
+      If (bb AND X < bb.X + bb.W AND bb.X < X + W AND Y < bb.Y + bb.H AND bb.Y < Y + H) {
+         If NOT ButtonBar.Vertical
+            Y := bb.Y + bb.H
+         Else If (bb.X <= X OR bb.X - W < Mon.X)
+            X := Min(bb.X + bb.W, Max(Mon.X, Mon.X2 - W))
+         Else
+            X := bb.X - W
+      }
+      Return { X: X, Y: Y }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Layout
+   ;----------------------------------------------------------------------
+   /**
+    * Place the shape icon, the color, one cell per property and the group buttons, in
+    * rows no wider than maxW. Continuation rows start under the first cell.
+    * @param {Object} content - what the bar shows, from _Content: {Group, Single (the
+    *   selected commonShape or 0), Shape, Count, Defs, Color, Sig}
+    * @param {Integer} maxW - widest row, in pixels
+    */
+   Static _Layout(content, maxW) {
+      pad  := this._Px(4), gap := this._Px(2)
+      rowH := this._Px(38)
+      icoW := this._Px(34)
+      cells := []
+      ; The color's opacity (Opacity, or Text Opacity) is set in the color popup, not with
+      ; a slider of its own
+      opa := 0
+      If (content.Color) {
+         For d in content.Defs
+            If (this.OpacityParams.Has(d.Param) AND IsObject(d.Range) AND NOT opa)
+               opa := d
+         tip := content.Single ? "Color of the selected shape" : content.Group ? "Color of the selected shapes" : "Color for new shapes"
+         tip .= opa ? " and its " StrLower(opa.Title) " (wheel: " StrLower(opa.Title) ")" : ""
+         cells.Push({ Kind: "Color", Def: 0, Opa: opa, W: this._Px(42), Tip: tip "`n(right-click: use the color for all new shapes)" })
+      }
+      ; Color properties (unit "color", e.g. the border color of fill text) and check
+      ; boxes (unit "check", e.g. fill with that color) go next to Color, the others
+      ; after them in table order
+      at := cells.Length
+      ; Other colors carry their opacity the same way (outline, fill text border)
+      altOpa := Map(), carried := Map()
+      For c in content.Defs {
+         If (c.Unit != "color" OR NOT this.AltOpacity.Has(c.Param))
+            Continue
+         For d in content.Defs
+            If (d.Param = this.AltOpacity[c.Param] AND IsObject(d.Range))
+               altOpa[c] := d, carried[d] := 1
+      }
+      For d in content.Defs {
+         If (d = opa OR carried.Has(d))
+            Continue
+         If (d.Unit = "color") {
+            aOpa := altOpa.Get(d, 0)
+            tip  := d.Title (aOpa ? " and " StrLower(aOpa.Title) " (wheel: " StrLower(aOpa.Title) ")" : "")
+            cells.InsertAt(++at, { Kind: "AltColor", Def: d, Opa: aOpa, W: this._Px(50)
+               , Tip: tip "`n(" this.AltTips.Get(d.Param, "right-click: menu") ")" })
+         } Else If (d.Unit = "check") {
+            cells.InsertAt(++at, { Kind: "Check", Def: d, W: this._Px(46), Tip: this.CheckTips.Get(d.Key, d.Title) })
+         } Else If ((d.Show ?? "") = "Slider" AND IsObject(d.Range)) {
+            cells.Push({ Kind: "Pop", Def: d, W: this._Px(this.PopWidths.Get(d.Key, 80)) })
+         } Else If (StylePics.HasGallery(d)) {
+            cells.Push({ Kind: "Pick", Def: d, W: this._Px(StylePics.Gallery[d.Param].BarW) })
+         } Else If (this._IsSegments(d)) {
+            cells.Push({ Kind: "Segments", Def: d, W: 2 * this._Px(4) + this._SegValues(d).Length * this._Px(this.SegW) })
+         } Else {
+            isSlider := IsObject(d.Range)
+            cells.Push({ Kind: isSlider ? "Slider" : "List", Def: d, W: this._Px(isSlider ? 128 : this.ListWidths.Get(d.Param, 86)) })
+         }
+      }
+      ; Action buttons: small icons (bW cells), the occasional actions in the ... menu
+      bW := this._Px(26)
+      /** @type {commonShape} */
+      If (SelObj := content.Single) {
+         If (SelObj.Source = "Text")
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Edit.ico", Tip: "Edit text (Double-Click)", Action: (*) => SelObj.EditDispText() })
+         ; Pictures: rotate and flip
+         If (SelObj.Source = "File" OR SelObj.Source = "Clip") {
+            ; Note, if png files are present they will be used and will scale better at 96 dpi
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "rotateRight.ico", Tip: "Rotate +90", Action: this._RotateFlip.Bind(this, SelObj, 90, 0) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "rotateLeft.ico", Tip: "Rotate -90", Action: this._RotateFlip.Bind(this, SelObj, -90, 0) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipHorz.ico", Tip: "Flip left/right", Action: this._RotateFlip.Bind(this, SelObj, 0, 2) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipVert.ico", Tip: "Flip top/bottom", Action: this._RotateFlip.Bind(this, SelObj, 0, 1) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off", On: (*) => SelObj.Shadow ? 1 : 0, Action: this._Shadow.Bind(this, SelObj) })
+         }
+         more := this._MoreActions(SelObj)
+         If (this._IsRedactBox(SelObj) OR SelObj.Source = "File" OR SelObj.Source = "Clip" OR this._IsPen(SelObj)
+             OR this._IsTwoEndArrow(SelObj)) {
+            ; Redact boxes are often pushed under other shapes, and z-order is all their
+            ; ... menu would hold; pictures, pens and arrows (two rows anyway) have room for
+            ; reset, z-order (and transparent background): their items are buttons instead
+            For a in more
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: a.Icon, Tip: a.Text, Action: a.Action })
+         } Else If (more.Length) {
+            cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, SelObj) })
+         }
+         If (SelObj.HasProp("CanSnapShape") AND SelObj.CanSnapShape)
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip, Action: this._SnapConvert.Bind(this, [SelObj]) })
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Duplicate.ico", Tip: "Duplicate selected shape (Ctrl-D)", Action: this._Duplicate.Bind(this, SelObj) })
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape (Ctrl-C)", Action: (*) => ShapeGroup.CopyShapes(SelObj.Gui, [SelObj]) })
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shape (Del)", Action: (*) => ShapeSelect.Delete() })
+      } Else If (content.Group) {
+         ; Pictures among them: reset their size, drop shadow
+         For ShapeObj in ShapeGroup.List
+            If (ShapeObj is BMShape) {
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Reset.ico", Tip: "Reset the size of the selected pictures", Action: (*) => ShapeGroup.ResetPictureSize() })
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off for the selected pictures", On: (*) => ShapeGroup.AllShadowed(), Action: (*) => ShapeGroup.ToggleShadow() })
+               Break
+            }
+         ; Pen strokes among them: snap them to shapes
+         For ShapeObj in ShapeGroup.List
+            If (ShapeObj.HasProp("CanSnapShape") AND ShapeObj.CanSnapShape) {
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip, Action: (*) => this._SnapConvert(ShapeGroup.List.Clone()) })
+               Break
+            }
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shapes (Ctrl-C)", Action: (*) => ShapeGroup.CopyToClipboard(true) })
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shapes (Del)", Action: (*) => ShapeGroup.Delete() })
+      } Else If (content.Shape = Shapes.SHAPE_PEN OR content.Shape = Shapes.SHAPE_WIDEPEN) {
+         ; Draw mode, pens: snap each stroke to a line, rectangle or ellipse as it is drawn
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png"
+            , Tip: "Convert to shape: a stroke that looks like a line, a rectangle or an ellipse becomes one (on/off)"
+            , On: (*) => Shapes.PenSnapShape, Action: this._SnapToggle.Bind(this) })
+      }
+      this.Items := [{ Kind: "Icon", Def: 0, X: pad, Y: pad, W: icoW, H: rowH }]
+      ; Selected shape(s) of one type with a drawing tool: clicking the icon draws another
+      If (this._IconMode(content))
+         this.Items[1].Tip := "Draw " Trim(StrSplit(Shapes.ShapeName[content.Shape], " - ")[1])
+            . " (drag: move the bar)"
+      left := pad + icoW + gap
+      X := left, Y := pad, right := left
+      ; The buttons stay together: width of the block they need from the first one on
+      btnW := 0, inBtns := false, total := left
+      For cell in cells {
+         btnW  += (cell.Kind = "Button") ? cell.W + gap : 0
+         total += cell.W + gap
+      }
+      ; If it takes more than one row anyway, text starts the second one with its opacities
+      split := (total - gap + pad > maxW)
+      ; ...or earlier when the second row would be shorter (plain text: Text Opacity and
+      ; the buttons): cells at the end of the first row move down while that evens the
+      ; rows out and the second still fits. brk: index of the cell that starts row two.
+      brk := 0
+      If (split) {
+         ; (Text Opacity itself is in the Color cell: the next text opacity, if any)
+         For i, cell in cells {
+            If (cell.Def AND cell.Def.Owner = TextShape AND cell.Def.Unit = "alpha") {
+               brk := i
+               Break
+            }
+         }
+      }
+      If (brk) {
+         head := 0, tail := 0
+         For i, cell in cells {
+            If (i < brk)
+               head += cell.W + gap
+            Else
+               tail += cell.W + gap
+         }
+         While (brk > 2) {
+            w := cells[brk - 1].W + gap
+            If (left + tail + w - gap + pad > maxW OR Max(head - w, tail + w) >= Max(head, tail))
+               Break
+            head -= w, tail += w, brk--
+         }
+      }
+      ; Six sliders or more (rounded rectangles), or four or more when it takes two rows
+      ; anyway (rectangles, ellipses): half the sliders on each row, so the buttons
+      ; don't end up alone on the second one
+      nSliders := 0
+      For cell in cells
+         nSliders += (cell.Kind = "Slider")
+      breakAt := (nSliders >= 6 OR (split AND nSliders >= 4)) ? Ceil(nSliders / 2) + 1 : 0, nSlider := 0
+      For i, cell in cells {
+         need := (cell.Kind = "Button" AND NOT inBtns) ? btnW - gap : cell.W
+         inBtns := (cell.Kind = "Button")
+         opac := (i = brk AND Y = pad)
+         half := (cell.Kind = "Slider" AND ++nSlider = breakAt AND Y = pad)
+         If (X > left AND (opac OR half OR X + need + pad > maxW))
+            X := left, Y += rowH + gap
+         cell.X := X, cell.Y := Y, cell.H := rowH
+         this.Items.Push(cell)
+         X += cell.W + gap
+         right := Max(right, X)
+      }
+      this.BarW := right - gap + pad
+      this.BarH := Y + rowH + pad
+   }
+   ; Slider track of a cell: {X, W, Y (center), R (knob radius)} in bar coordinates
+   Static _Track(item) {
+      r   := this._Px(6)
+      ins := this._Px(7) + r
+      Return { X: item.X + ins, W: item.W - 2 * ins, Y: item.Y + this._Px(27), R: r }
+   }
+   ; Knob center of a slider cell showing value (values outside the range stop at the ends)
+   Static _KnobX(item, value) {
+      T := this._Track(item), R := item.Def.Range
+      Return T.X + T.W * Constrain(0, 1, (value - R.Min) / (R.Max - R.Min))
+   }
+   ; Value at a bar X coordinate, in the slider's steps
+   Static ValueAt(item, x) {
+      T := this._Track(item), R := item.Def.Range
+      Return this.Snap(item.Def, R.Min + (x - T.X) / T.W * (R.Max - R.Min))
+   }
+   ; Nearest step inside the range; whole numbers as integers
+   Static Snap(d, value) {
+      R := d.Range
+      v := Constrain(R.Min, R.Max, Round(value / R.Step) * R.Step)
+      Return (v = Round(v)) ? Round(v) : Round(v, 2)
+   }
+   /**
+    * Value one wheel notch up or down: 5% for opacities, otherwise one step
+    * (two or more if the range is long, so it can be crossed in about 60 notches)
+    */
+   Static Nudge(d, value, dir) {
+      If (d.Unit = "alpha") {
+         pct := (Round(value / 12.75) + dir) * 5
+         Return this.Snap(d, pct * 2.55)
+      }
+      stp := d.Range.Step * Max(1, Round((d.Range.Max - d.Range.Min) / d.Range.Step / 60))
+      Return this.Snap(d, value + dir * stp)
+   }
+   ; Text shown for a value (a list's Labels: line glyphs for the line type names)
+   Static ValueText(d, value) {
+      If ((lbl := d.Labels ?? 0) AND lbl.Has(value))
+         Return lbl[value]
+      If NOT (IsObject(d.Range) AND IsNumber(value))
+         Return value
+      Switch d.Unit {
+         Case "alpha": Return Round(value / 255 * 100) "%"
+         Case "px", "pt": Return Format("{:g}", Round(value, 1)) " " d.Unit
+         Case "x": Return value > 0 ? Format("{:g}", Round(value, 2)) "x" : "None"
+         Case "%": Return Format("{:g}", value) "%"
+      }
+      Return Format("{:g}", Round(value, 1))
+   }
+   ; ItemAt, _MouseItem, MouseOver (wheel hotkeys), Hover: DrawnBar
+
+   ;----------------------------------------------------------------------
+   ; Mouse
+   ;----------------------------------------------------------------------
+   /**
+    * Left button pressed on the bar (Snips.WM_LBUTTONDOWN)
+    */
+   Static Click() {
+      ; The color or picture popup is open (the bar doesn't take the focus, so it stays):
+      ; close it
+      If (DrawnBar.MenuSnip AND (pop := this._ShownPopup())) {
+         pop.Close()
+         WinActivate(DrawnBar.MenuSnip)
+         Return
+      }
+      idx  := this._MouseItem(&x, &y)
+      item := idx ? this.Items[idx] : 0
+      ; The press that closed this cell's own menu (_MenuPress): don't open it again
+      lc := this._lastClosed
+      If (item AND lc AND lc.Item = item AND A_TickCount - lc.Tick < 300)
+         Return
+      ; A menu closed by this press is still finishing: act once it has
+      If (DrawnBar.MenuSnip) {
+         If (item AND item.Kind != "Icon" AND item.Kind != "Slider")
+            this._ClickLater(item, x, y, A_TickCount)
+         Return
+      }
+      this._ClickItem(item, x, y)
+   }
+   /**
+    * Retry a click until the bar menu that was open is gone (at most a second)
+    * @param {Object} item - the cell clicked
+    * @param {Number} x - where, in bar coordinates (a segment)
+    * @param {Number} y
+    * @param {Integer} tick - A_TickCount of the click
+    */
+   Static _ClickLater(item, x, y, tick) {
+      If NOT DrawnBar.MenuSnip
+         this._ClickItem(item, x, y)
+      Else If (A_TickCount - tick < 1000)
+         SetTimer(this._ClickLater.Bind(this, item, x, y, tick), -20)
+   }
+   Static _ClickItem(item, x, y) {
+      If this._CellOff(item)
+         Return
+      Switch item ? item.Kind : "Icon" {
+         Case "Icon":   this._IconPress(item)
+         Case "Slider": this._DragSlider(item, x, y)
+         ; leave the button message first, as the button bar does
+         Case "List":   SetTimer(this.ShowValues.Bind(this, item), -10)
+         Case "Pick":   SetTimer(this.ShowPick.Bind(this, item), -10)
+         Case "Pop":    SetTimer(this.ShowSlider.Bind(this, item), -10)
+         Case "Segments":
+            If (seg := this._SegAt(item, x))
+               SetTimer(this._SegPick.Bind(this, item.Def, seg), -10)
+         Case "Color":  SetTimer(this.ShowColors.Bind(this), -10)
+         Case "AltColor": SetTimer(this.ShowAltColor.Bind(this, item), -10)
+         Case "Check":  SetTimer(this._ToggleCheck.Bind(this, item), -10)
+         Case "Button": SetTimer(item.Action, -10)
+      }
+   }
+   /**
+    * Press on the shape icon or the background: drag the bar. A click on the icon that
+    * doesn't move it, while the bar shows selected shapes of one type that has a drawing
+    * tool, starts that draw mode again.
+    * @param {Object|Integer} item - the Icon cell, 0 for the background
+    */
+   Static _IconPress(item) {
+      MouseGetScreenPos(&sX, &sY)
+      this._DragBar()
+      MouseGetScreenPos(&mX, &mY)
+      If (item AND Abs(mX - sX) <= 3 AND Abs(mY - sY) <= 3 AND (mode := this._IconMode()))
+         SetTimer(this._DrawAgain.Bind(this, mode, this.snipHwnd), -10)
+   }
+   /**
+    * Draw mode the shape icon starts: selected shapes (one, or a group of one type) whose
+    * type has a drawing tool
+    * @param {Object} [content] - from _Content; default: what the bar shows now
+    * @returns {Integer} shape type number, 0 = none
+    */
+   Static _IconMode(content?) {
+      group := IsSet(content) ? content.Group : this.Group
+      shape := IsSet(content) ? content.Shape : this.Shape
+      Return (group AND Shapes.CanDraw(shape)) ? shape : 0
+   }
+   ; Leave the selection and draw that type again (the snip may have closed meanwhile)
+   Static _DrawAgain(mode, hwnd) {
+      If NOT (hwnd AND Snips.IsValid(hwnd))
+         Return
+      If (ShapeGroup.Active AND ShapeGroup.SnipObj AND ShapeGroup.SnipObj.hWnd = hwnd)
+         ShapeGroup.Clear()
+      Snips.SetDrawMode(mode, hwnd)
+   }
+   ; Right click: list of values, also for sliders
+   Static RightClick() {
+      If (NOT (idx := this._MouseItem(&x, &y)) OR this._CellOff(this.Items[idx]))
+         Return
+      If (this.Items[idx].Kind = "AltColor")
+         this.ShowAltColorMenu(this.Items[idx])
+      Else If (this.Items[idx].Def)
+         this.ShowValues(this.Items[idx])
+      Else If (this.Items[idx].Kind = "Color")
+         this.ShowColorMenu(this.Items[idx])
+   }
+   /**
+    * Wheel over the bar: change the property under the mouse
+    * @param {Integer} dir - +1 up, -1 down
+    */
+   Static Wheel(dir) {
+      If (NOT (idx := this._MouseItem(&x, &y)) OR this._CellOff(this.Items[idx]))
+         Return
+      ; Not the text type: a stray notch would change the shape. Not a color (no steps)
+      ; or a check box. The Color cell: its opacity.
+      item := this.Items[idx]
+      d := (item.Kind = "Color" OR item.Kind = "AltColor") ? (item.Opa ?? 0) : item.Def
+      If (NOT d OR d.Apply = "Type" OR d.Unit = "color" OR d.Unit = "check")
+         Return
+      cur := this._Get(d)
+      If IsObject(d.Range) {
+         value := this.Nudge(d, cur, dir)
+      } Else {
+         ; wheel up = previous entry of the list
+         pos := 0
+         For i, val in d.Values
+            If (val = cur)
+               pos := i
+         value := d.Values[Constrain(1, d.Values.Length, pos - dir)]
+      }
+      this.SetValue(d, value, true)
+   }
+   /**
+    * Drag a slider. Pressing the track jumps to that value; the knob or the title drags
+    * from the current value. Esc puts the old values back (CancelDrag hotkey). A group
+    * gets one undo step, posted with the first change.
+    */
+   Static _DragSlider(item, x, y) {
+      d      := item.Def
+      T      := this._Track(item)
+      starts := this._Save(d)
+      start  := this._Get(d)
+      knob   := this._KnobX(item, start)
+      grab   := (y < T.Y - T.R * 1.5 OR Abs(x - knob) <= T.R * 1.3) ? x - knob : 0
+      snip   := this.SnipObj
+      isGroup := this.Group AND NOT this.Single
+      last   := start
+      posted := 0
+      this.Dragging := true
+      this._cancel  := false
+      lastX  := grab ? x : ""   ; a press on the track sets the value at once
+      Try {
+         Loop {
+            this._MouseItem(&mX, &mY)
+            If (A_Index = 1)
+               mX := x
+            If (mX != lastX) {
+               lastX := mX
+               value := this.ValueAt(item, mX - grab)
+               If (value != last) {
+                  If NOT posted
+                     posted := this._PostUndo(d)
+                  this._SetAll(d, value)
+                  last := value
+               }
+            }
+            If NOT GetKeyState("LButton", "P")
+               Break
+            Sleep(10)
+            If (this._cancel) {
+               this._Restore(d, starts)
+               Loop posted
+                  snip.UnDo.PopAction()
+               posted := 0
+               Break
+            }
+         }
+      } Finally {
+         this.Dragging := false
+      }
+      If (posted)
+         this._Finish(snip, isGroup)
+   }
+   ; Esc while dragging a slider (hotkey, so it doesn't clear the group or leave draw mode)
+   Static CancelDrag() {
+      this._cancel := true
+   }
+   ; _DragBar (move the bar by its icon or background, until it is next placed): DrawnBar
+   /**
+    * Menu of a property's values under its cell, current one checked
+    */
+   Static ShowValues(item) {
+      If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
+         Return
+      d   := item.Def
+      cur := this._Get(d, &mixed)
+      M   := Menu()
+      lbl := d.Labels ?? 0
+      For val in d.Values {
+         txt := (lbl AND lbl.Has(val)) ? lbl[val] : val   ; shown as its label, if it has one
+         M.Add(txt, this._ValuePicked.Bind(this, d))
+         If (d.Apply = "Type")
+            M.SetEntryIcon(txt, val . ".cur")   ; the shape's cursor (assets\cursors)
+         If (val = cur AND NOT mixed)
+            M.Check(txt)
+      }
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      ; Menu.Show activates the script's main window: the snip ignores that meanwhile
+      ; (DrawnBar._GuardedMenu), or it would leave draw mode and hide the bar
+      this._ItemMenu(item, ShowIt)
+      ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
+   }
+   /**
+    * Show a cell's menu (ShowIt blocks until it closes) while the snip ignores the menu's
+    * activation (_GuardedMenu). A menu holds the mouse and doesn't take a press on the bar
+    * (one of this script's windows, never activated) as a click outside it: it keeps the
+    * press waiting. So a timer closes the menu on a new press on the bar; the waiting press
+    * then reaches Click, which opens the cell pressed (not the same cell again: a toggle).
+    * As ButtonBar._MenuSlide.
+    * @param {Object} item - the cell the menu belongs to
+    * @param {Func} ShowIt
+    */
+   Static _ItemMenu(item, ShowIt) {
+      this._pressTimer := this._pressTimer || this._MenuPress.Bind(this)
+      this._menuItem := item
+      this._wasUp := false   ; a press counts only after the button has been released
+      SetTimer(this._pressTimer, 40)
+      Try
+         this._GuardedMenu(this.SnipObj, ShowIt)
+      Finally {
+         SetTimer(this._pressTimer, 0)
+         this._menuItem := 0
+      }
+   }
+   ; Timer while a cell's menu is open: a new left press on the bar closes it
+   Static _MenuPress() {
+      If NOT this._LeftDown() {
+         this._wasUp := true
+         Return
+      }
+      If (this._wasUp AND this.MouseOver) {
+         SetTimer(this._pressTimer, 0)
+         this._lastClosed := { Item: this._menuItem, Tick: A_TickCount }
+         EndMenu()
+      }
+   }
+   ; The menu shows labels: the value is the one at the item's position
+   Static _ValuePicked(d, ItemName, ItemPos, *) {
+      this.SetValue(d, d.Values[ItemPos])
+   }
+   /**
+    * Right-click on the Color cell: a menu to make the color shown the default of all
+    * kinds of new shapes (Shapes.SetAllColors: every category but highlighters, as the
+    * number keys in select mode). Nothing when the cell shows several colors.
+    */
+   Static ShowColorMenu(item) {
+      If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
+         Return
+      list := this._ColorsShown()
+      If (list.Length != 1)
+         Return
+      clr := list[1]
+      M := Menu(), txt := "Use This Color for All New Shapes"
+      M.Add(txt, (*) => this._ColorForAll(clr))
+      If (icon := this._ColorIcon(clr, this._Px(16)))
+         M.SetIcon(txt, "HICON:" icon)   ; the menu owns it
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      this._ItemMenu(item, ShowIt)
+      ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
+   }
+   /**
+    * Make a color the default of all kinds of new shapes (not highlighters), and show it
+    * on the snip border if a drawing tool is on
+    */
+   Static _ColorForAll(clr) {
+      Shapes.SetAllColors(clr)
+      If ((snip := this.SnipObj) AND snip.DrawMode)
+         snip.BackColor := Shapes.DefaultColor(snip.DrawMode)
+      qToolTip("Color of all new shapes set to " RGBHex(clr))
+   }
+   /**
+    * A round color swatch for a menu item
+    * @param {Integer} clr - RGB
+    * @param {Integer} size - pixels
+    * @returns {Ptr} HICON (the caller owns it), 0 on failure
+    */
+   Static _ColorIcon(clr, size) {
+      pB := GDIp.CreateBitmap(size, size)
+      G  := GDIp.GraphicsFromImage(pB)
+      GDIp.SetSmoothingMode(G, 4)
+      brush := GDIp.BrushCreateSolid(0xFF000000 | clr)
+      GDIp.FillEllipse(G, brush, 1, 1, size - 2, size - 2)
+      pen := GDIp.CreatePen(this.Colors.Edge, 1)
+      GDIp.DrawEllipse(G, pen, 1, 1, size - 2, size - 2)
+      GDIp.DeletePen(pen), GDIp.DeleteBrush(brush), GDIp.DeleteGraphics(G)
+      icon := GDIp.CreateHICONFromBitmap(pB)
+      GDIp.DisposeImage(pB)
+      Return icon
+   }
+   /**
+    * The occasional actions of a selected shape, for the ... menu: reset (pictures, pen
+    * strokes, text), z-order (as the shape menu: to the back when there are other shapes,
+    * one step back when there are at least two others), transparent background (pictures)
+    * @param {commonShape} ShapeObj
+    * @returns {Array} of {Text, Icon, Action}
+    */
+   Static _MoreActions(ShapeObj) {
+      list := []
+      Switch ShapeObj.Source {
+         Case "File", "Clip": list.Push({ Text: "Reset Picture Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, ShapeObj) })
+         Case "FreeHand":     list.Push({ Text: "Reset Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, ShapeObj) })
+         Case "Text":         list.Push({ Text: "Reset Font Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, ShapeObj) })
+      }
+      peers := PeerCount(ShapeObj)
+      If (peers > 1)
+         list.Push({ Text: "Send to Back", Icon: "MoveBottom.ico", Action: this._ZOrder.Bind(this, ShapeObj, true) })
+      If (peers > 2)
+         list.Push({ Text: HotKeys.Label("Send Backwards ({!LButton})"), Icon: "MoveBack.ico", Action: this._ZOrder.Bind(this, ShapeObj, false) })
+      If (ShapeObj.Source = "File" OR ShapeObj.Source = "Clip") {
+         ; +/-90 and the flips are buttons on the bar, free turns use the rotate handle
+         list.Push({ Text: "Transparent Background", Icon: "Transparent.ico", Action: this._Transparent.Bind(this, ShapeObj) })
+      }
+      ; Numbered tags: close gaps in the snip's sequence (after deleting one), and the label
+      ; scheme of all its tags (1 2 3 / A B C / a b c / I II III)
+      If (ShapeObj.Shape = Shapes.SHAPE_TAG) {
+         list.Push({ Text: "Renumber Tags", Icon: "Tag.cur", Action: this._TagChange.Bind(this, ShapeObj, "") })
+         sub := []
+         For scheme in TextShape.TagSchemes
+            sub.Push({ Text: scheme, Checked: ShapeObj.TagScheme = scheme, Action: this._TagChange.Bind(this, ShapeObj, scheme) })
+         list.Push({ Text: "Tag Scheme", Icon: "Tag.cur", Sub: sub })
+      }
+      Return list
+   }
+   /**
+    * Redact, Pixelate, Blur, Gaussian Blur, Magnifier and block highlight boxes: their ... menu actions
+    * (z-order) go on the bar as buttons
+    * @param {commonShape} ShapeObj
+    * @returns {Boolean}
+    */
+   Static _IsRedactBox(ShapeObj) {
+      Switch ShapeObj.Shape {
+         Case Shapes.SHAPE_REDAC, Shapes.SHAPE_PIXELATE, Shapes.SHAPE_BLUR, Shapes.SHAPE_GAUS_BLUR, Shapes.SHAPE_MAGNIFY, Shapes.SHAPE_HILITE:
+            Return true
+      }
+      Return false
+   }
+   /**
+    * Pens, highlighters, whiteout and smudge (free-hand strokes other than the arc arrow):
+    * a short bar, so their ... menu actions go on it as buttons
+    * @param {commonShape} ShapeObj
+    * @returns {Boolean}
+    */
+   Static _IsPen(ShapeObj) => (ShapeObj.Source = "FreeHand" AND ShapeObj.Shape != Shapes.SHAPE_ARCARROW)
+   /**
+    * Arrow and arc arrow (Start and End lists): their bar takes two rows, so their ...
+    * menu actions go on it as buttons
+    * @param {commonShape} ShapeObj
+    * @returns {Boolean}
+    */
+   Static _IsTwoEndArrow(ShapeObj) => (ShapeObj.Shape = Shapes.SHAPE_OARROW OR ShapeObj.Shape = Shapes.SHAPE_ARCARROW)
+   ; Tooltip of the ... button: what is in its menu
+   Static _MoreTip(list) {
+      s := ""
+      For a in list
+         s .= (A_Index > 1 ? ", " : "") a.Text
+      Return s
+   }
+   /**
+    * The ... menu under its button (shown as the value lists are: the snip ignores the
+    * menu's activation). Built when it opens, not at layout: the tag scheme check mark and
+    * the z-order items follow changes made since the bar was laid out.
+    * @param {commonShape} ShapeObj - the selected shape
+    */
+   Static ShowMore(ShapeObj, *) {
+      If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
+         Return
+      If NOT (list := this._MoreActions(ShapeObj)).Length
+         Return
+      item := 0
+      For cell in this.Items
+         If (cell.Kind = "Button" AND cell.HasOwnProp("Glyph"))
+            item := cell
+      If NOT item
+         Return
+      M := Menu()
+      For a in list {
+         If a.HasOwnProp("Sub") {
+            sm := Menu()
+            For s in a.Sub {
+               sm.Add(s.Text, s.Action)
+               If (s.Checked)
+                  sm.Check(s.Text)
+            }
+            M.Add(a.Text, sm)
+         } Else
+            M.Add(a.Text, a.Action)
+         If ((a.Icon ?? "") != "")
+            M.SetEntryIcon(a.Text, a.Icon)
+      }
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      this._ItemMenu(item, ShowIt)
+      ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
+   }
+
+   ;----------------------------------------------------------------------
+   ; Color
+   ;----------------------------------------------------------------------
+   ; Colors shown: the default for the draw mode, or the different ones of the group (the
+   ; list may be shared through _memo: read it, don't change it)
+   Static _ColorsShown() {
+      If (this._memo AND this._memo.Has("Colors"))
+         Return this._memo["Colors"]
+      If NOT this.Group
+         list := [Shapes.DefaultColor(this.Shape)]
+      Else {
+         list := [], seen := Map()
+         For ShapeObj in this._List() {
+            If (ShapeGroup._HasColor(ShapeObj) AND NOT seen.Has(clr := RGBval(ShapeObj.Color)))
+               seen[clr] := 1, list.Push(clr)
+         }
+      }
+      If (this._memo)
+         this._memo["Colors"] := list
+      Return list
+   }
+   /**
+    * The first color shown (RGB), gray when there is none
+    * @returns {Integer}
+    */
+   Static _MainRGB() {
+      shown := this._ColorsShown()
+      Return shown.Length ? shown[1] & 0xFFFFFF : 0x808080
+   }
+   /**
+    * The first color shown, opaque (ARGB), the bar's text color when there is none
+    * @returns {Integer}
+    */
+   Static _MainARGB() {
+      shown := this._ColorsShown()
+      Return shown.Length ? 0xFF000000 | shown[1] : this.Colors.Value
+   }
+
+   ;----------------------------------------------------------------------
+   ; Values worked out once per render (_memo). The cells and the popup presets ask for the
+   ; colors and font shown, and the values, many times in one Draw; each answer walks the
+   ; selected shapes. While a render runs (_Render), or the slider popup draws its presets
+   ; (_PopPictureMemo), _memo holds the answers: "Colors", "Font", "Family" (font family
+   ; of Font, freed with the memo), "Outline", "BD", "Opa:<Param>", and during a render
+   ; only, the values (_Get) by ObjPtr of their definition. Values can change while a
+   ; popup is open, so a popup's memo never holds them.
+   ;----------------------------------------------------------------------
+   Static _memo    := 0   ; Map while a render or a preset picture draws, else 0
+   Static _getMemo := 0   ; Map of the values (_Get) while a render runs, else 0
+   Static _popMemo := 0   ; the slider popup's memo (open popup), freed by _WatchColors
+   /**
+    * A value from the memo, worked out and kept there the first time (no memo: worked out)
+    * @param {String} key
+    * @param {Func} fn - Func() -> the value
+    * @returns {Any}
+    */
+   Static _Cached(key, fn) {
+      If NOT this._memo
+         Return fn()
+      If NOT this._memo.Has(key)
+         this._memo[key] := fn()
+      Return this._memo[key]
+   }
+   /**
+    * Free what a memo owns (the font family)
+    * @param {Map|Integer} memo
+    */
+   Static _MemoFree(memo) {
+      If (memo AND memo.Has("Family") AND memo["Family"])
+         GDIpText.DeleteFontFamily(memo["Family"])
+   }
+   /**
+    * Font family of the font shown on the bar (Segoe UI if it can't be made). Kept in the
+    * memo when there is one, else the caller frees it.
+    * @param {VarRef} owned - set true when the caller must delete the family
+    * @returns {Ptr} font family
+    */
+   Static _ShownFamily(&owned) {
+      owned := false
+      If (this._memo AND this._memo.Has("Family"))
+         Return this._memo["Family"]
+      If NOT (family := GDIpText.FontFamilyCreate(this._FontShown()))
+         family := GDIpText.FontFamilyCreate("Segoe UI")
+      If (this._memo)
+         this._memo["Family"] := family
+      Else
+         owned := true
+      Return family
+   }
+   /**
+    * Draw a preset's picture for the slider popup with the popup's memo
+    * @param {Map} memo - the popup's memo
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition
+    * @param {Number} value
+    * @param {Number} x1 - as _PopPicture
+    * @param {Number} x2
+    * @param {Number} cy
+    * @param {Number} maxW
+    */
+   Static _PopPictureMemo(memo, G, d, value, x1, x2, cy, maxW) {
+      old := this._memo
+      this._memo := memo
+      Try this._PopPicture(G, d, value, x1, x2, cy, maxW)
+      Finally this._memo := old
+   }
+   /**
+    * The first cell whose definition has this Param
+    * @param {String} param
+    * @param {String} [kind] - and this Kind
+    * @returns {Object|Integer} the cell, or 0
+    */
+   Static _ItemFor(param, kind?) {
+      For item in this.Items
+         If (item.Def AND item.Def.Param = param AND (NOT IsSet(kind) OR item.Kind = kind))
+            Return item
+      Return 0
+   }
+   /**
+    * The color, picture or slider popup that is showing, 0 if none
+    * @returns {Class|Integer}
+    */
+   Static _ShownPopup() {
+      For pop in [ColorPopDown, PickPop, SliderPop]
+         If pop.IsShown
+            Return pop
+      Return 0
+   }
+   /**
+    * Open a popup from the bar. It takes the focus, so the snip keeps its draw mode until
+    * the popup (or a color dialog it opened) is gone: see _WatchColors
+    * @param {Func} show - Func() that shows the popup
+    */
+   Static _PopupFromBar(show) {
+      If (NOT this.snipHwnd OR DrawnBar.MenuSnip OR NOT this.hWnd)
+         Return
+      DrawnBar.MenuSnip := this.snipHwnd
+      this._menuObj := this.SnipObj
+      show()
+      SetTimer(this._colorTimer, 100)
+   }
+   /**
+    * Screen point just under a cell, where its popup goes
+    * @param {Object} item - the cell
+    * @param {VarRef} X
+    * @param {VarRef} Y
+    */
+   Static _BelowCell(item, &X, &Y) {
+      WinGetPos(&bX, &bY,,, this.hWnd)
+      X := bX + item.X, Y := bY + item.Y + item.H + this._Px(2)
+   }
+   /**
+    * Color popup, with an opacity strip when the Color cell carries the opacity
+    */
+   Static ShowColors() {
+      this._PopupFromBar(ShowIt)
+      ShowIt() {
+         list := this._ColorsShown()
+         opa  := (item := this._ItemOfKind("Color")) AND (d := item.Opa ?? 0) ? this._LiveArg(d) : 0
+         ColorPopDown.ShowColorPopup((cb, clr, *) => this._ColorPicked(clr), list.Length ? list[1] : -1, this.snipHwnd, opa)
+      }
+   }
+   /**
+    * The first cell of a Kind
+    * @param {String} kind
+    * @returns {Object|Integer} the cell, or 0
+    */
+   Static _ItemOfKind(kind) {
+      For item in this.Items
+         If (item.Kind = kind)
+            Return item
+      Return 0
+   }
+   /**
+    * Picture popup of a Pick cell's values (arrow ends, line types), under the cell
+    * @param {Object} item - the Pick cell
+    */
+   Static ShowPick(item) {
+      this._PopupFromBar(ShowIt)
+      ShowIt() {
+         d     := item.Def
+         value := this._Get(d, &mixed)
+         this._BelowCell(item, &X, &Y)
+         PickPop.Show(d, value, mixed, X, Y, this.Scale, this._PickPicked.Bind(this, d), this.snipHwnd, this._PicExtra(d))
+      }
+   }
+   /**
+    * Slider popup of a Pop cell (thickness): presets and a slider under the cell, changing
+    * the value live (_LiveArg: one undo step per opening, Esc puts it back)
+    * @param {Object} item - the Pop cell
+    */
+   Static ShowSlider(item) {
+      this._PopupFromBar(ShowIt)
+      ShowIt() {
+         d   := item.Def
+         arg := this._LiveArg(d)
+         ; the presets drawn as the cell draws the value; the colors and font they show
+         ; don't change while it is open: worked out once (memo)
+         this._MemoFree(this._popMemo)
+         memo := this._popMemo := Map()
+         arg.Picture := (G, v, x1, x2, cy, maxW) => this._PopPictureMemo(memo, G, d, v, x1, x2, cy, maxW)
+         ; opacities and percentages: presets labeled in %; opacities also get the color
+         ; fading in above the track
+         If (d.Unit = "alpha" OR d.Unit = "%")
+            arg.Label := (v) => this.ValueText(d, v)
+         If (d.Unit = "alpha")
+            arg.Strip := this._OpacityRGB(d)
+         this._BelowCell(item, &X, &Y)
+         SliderPop.Show(arg, X, Y, this.Scale, this.snipHwnd)
+      }
+   }
+   /**
+    * Picture of a value (Pop cells and the slider popup's presets): a line that thick,
+    * capped to maxW; for the outline width a line in the shape color with the outline
+    * behind it, wider by the factor (the core keeps one size so the border shows the
+    * proportion); for a font size Aa in the shape's font (_PopFontPicture); for an
+    * opacity a swatch of the color it applies to at that opacity (_OpacityRGB); for the
+    * fill text border width and padding an A in a frame (_PopBoxPicture); for the
+    * outline text edge width and blur an outlined A (_PopEdgePicture); for roundness a
+    * rounded rectangle, square to pill; for the tail factor a tapered arrow with that tail
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition
+    * @param {Number} value - the width, outline factor, font size, opacity or %
+    * @param {Number} x1 - line start
+    * @param {Number} x2 - line end
+    * @param {Number} cy - its center
+    * @param {Number} maxW - widest line to draw (font size: tallest letter; opacity:
+    *   the swatch height)
+    */
+   Static _PopPicture(G, d, value, x1, x2, cy, maxW) {
+      If (d.Param = "FontSize") {
+         this._PopFontPicture(G, d, value, (x1 + x2) / 2, cy, maxW)
+         Return
+      }
+      If (d.Unit = "alpha") {   ; a swatch of the color at that opacity
+         this._DrawAlphaRamp(G, x1, cy - maxW / 2, x2 - x1, maxW, this._OpacityRGB(d), Round(value))
+         Return
+      }
+      If (d.Param = "FTOLFactor" OR d.Param = "FTPadding") {
+         this._PopBoxPicture(G, d, value, (x1 + x2) / 2, cy, maxW)
+         Return
+      }
+      If (d.Param = "OLFillThickness" OR d.Param = "OLBlur") {
+         this._PopEdgePicture(G, d, value, (x1 + x2) / 2, cy, maxW)
+         Return
+      }
+      If (d.Param = "TailFactor") {
+         ; a tapered arrow pointing right: the flat tail (this % of the shaft at the head's
+         ; base; 0 = a point) widening to the shaft, then the head
+         brush := GDIp.BrushCreateSolid(this._MainARGB())
+         hh    := maxW / 2               ; head half height
+         s     := maxW * 0.22             ; shaft half width at the head's base
+         t     := s * Constrain(0, 1, value / 100)
+         xb    := x2 - maxW * 0.6         ; head's base
+         pts   := [x1, cy - t, xb, cy - s, xb, cy - hh, x2, cy, xb, cy + hh, xb, cy + s, x1, cy + t]
+         buf   := Buffer(pts.Length * 4)
+         For i, v in pts
+            NumPut("Float", v, buf, (i - 1) * 4)
+         GDIp.FillPolygon(G, brush, buf, pts.Length // 2)
+         GDIp.DeleteBrush(brush)
+         Return
+      }
+      If (d.Param = "Roundness") {   ; the rectangle's own rule: radius = shorter side x 0.05 x Roundness
+         h     := maxW * 0.9
+         pen   := GDIp.CreatePen(this._MainARGB(), Max(1, this.Scale * 1.5))
+         GDIp.DrawRoundedRectangle(G, pen, x1, cy - h / 2, x2 - x1, h, h * 0.05 * value)
+         GDIp.DeletePen(pen)
+         Return
+      }
+      If (d.Param = "OutlineFactor") {
+         core  := maxW / 4
+         argb  := this._MainARGB()
+         back := Min(maxW, core * (1 + value))
+         If (value > 0) {
+            pen := GDIp.CreatePen(0xFF000000 | this._OutlineRGB(), back)
+            GDIp.DrawLine(G, pen, x1, cy, x2, cy)
+            GDIp.DeletePen(pen)
+         }
+         pen := GDIp.CreatePen(argb, core)
+         GDIp.DrawLine(G, pen, x1 + (back - core) / 2, cy, x2 - (back - core) / 2, cy)
+         GDIp.DeletePen(pen)
+         Return
+      }
+      If ((lw := Min(value * this.Scale, maxW)) > 0) {
+         pen := GDIp.CreatePen(this.Colors.Value, lw)
+         GDIp.DrawLine(G, pen, x1, cy, x2, cy)
+         GDIp.DeletePen(pen)
+      }
+   }
+   /**
+    * Picture of a font size: Aa in the font shown on the bar, sized between the smallest
+    * preset (40% of maxW) and the largest (a capital about maxW tall). True sizes don't
+    * fit a preset button: 16 pt and up would all look the same
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition (its Presets give the scale)
+    * @param {Number} value - font size (pt)
+    * @param {Number} cx - center of the letter
+    * @param {Number} cy
+    * @param {Number} maxW - capital height of the largest preset (px)
+    */
+   Static _PopFontPicture(G, d, value, cx, cy, maxW) {
+      lo := d.Presets ? d.Presets[1] : d.Range.Min
+      hi := d.Presets ? d.Presets[d.Presets.Length] : d.Range.Max
+      ; smallest preset 40% of full height, largest 100%, spread in between
+      part := (hi > lo) ? Constrain(0.4, 1, 0.4 + 0.6 * (value - lo) / (hi - lo)) : 1
+      em   := Max(this._Px(5), maxW / 0.7 * part)   ; a capital is about 0.7 em
+      this._DrawLetter(G, "Aa", cx, cy, em)
+   }
+   /**
+    * Picture of the fill text border width or padding: an A in a frame in the border
+    * color. Border Width: the frame's thickness, Padding: the gap from the A to the frame,
+    * each in proportion to its range (true proportions don't fit a preset button)
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition (FTOLFactor or FTPadding)
+    * @param {Number} value - %
+    * @param {Number} cx - center
+    * @param {Number} cy
+    * @param {Number} maxW - size: the picture is about 1.35 x maxW tall
+    */
+   Static _PopBoxPicture(G, d, value, cx, cy, maxW) {
+      H    := maxW * 1.35
+      em   := maxW * 0.75
+      capH := em * 0.7, letW := em * 0.62   ; a capital A, about
+      part := Constrain(0, 1, value / d.Range.Max)
+      If (d.Param = "FTOLFactor") {   ; a fixed gap, the frame grows outward
+         gap   := Max(1, maxW * 0.12)
+         thick := value > 0 ? Max(1, ((H - capH) / 2 - gap) * part) : 0
+      } Else {                        ; a thin frame, the gap grows
+         thick := Max(1, maxW * 0.1)
+         gap   := ((H - capH) / 2 - thick) * part
+      }
+      hx := letW / 2 + gap, hy := capH / 2 + gap   ; half the frame's inside
+      If (thick)
+         pen := GDIp.CreatePen(0xFF000000 | this._BDColorRGB(), thick)
+      Else   ; no border: a faint outline where it would be
+         pen := GDIp.CreatePen(this.Colors.Track, 1), thick := 1
+      GDIp.DrawRectangle(G, pen, cx - hx - thick / 2, cy - hy - thick / 2, 2 * hx + thick, 2 * hy + thick)
+      GDIp.DeletePen(pen)
+      this._DrawLetter(G, "A", cx, cy, em)
+   }
+   /**
+    * Picture of the outline text edge: an A in the text color with its edge in the
+    * complement color, as TextShape draws it (a pen along the letter's outline, em x
+    * Edge Width %). Edge Width: the edge at that width, to scale. Edge Blur: the edge at
+    * 16% softened into a glow (wider, fainter passes; the shape blurs a bitmap), its
+    * spread in proportion to the range
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - definition (OLFillThickness or OLBlur)
+    * @param {Number} value - % (width) or blur amount
+    * @param {Number} cx - center
+    * @param {Number} cy - center of the capital
+    * @param {Number} maxW - size: the letter's em is about 1.05 x maxW
+    */
+   Static _PopEdgePicture(G, d, value, cx, cy, maxW) {
+      em    := maxW * 1.05
+      main  := this._MainRGB()
+      edge  := Complementary(main, 0.75) & 0xFFFFFF
+      family := this._ShownFamily(&owned)
+      fmt := GDIpText.StringFormatCreate(0x1000)
+      GDIpText.SetStringFormatAlign(fmt, 1)
+      GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
+      path := GDIp.CreatePath(0)
+      GDIp.CreateRectF(&rc, cx - em, cy - em + em * 0.08, 2 * em, 2 * em)
+      GDIpText.AddPathString(path, "A", -1, family, 0, em, &rc, fmt)
+      If (d.Param = "OLFillThickness") {
+         passes := value > 0 ? [[Max(1, em * value / 100), 255]] : []
+      } Else {
+         base   := em * 0.16
+         spread := em * 0.25 * Constrain(0, 1, (value - d.Range.Min) / (d.Range.Max - d.Range.Min))
+         passes := []
+         n := spread > 0.5 ? 6 : 0
+         Loop n   ; widest and faintest first: they add up to a soft edge
+            passes.Push([base + 2 * spread * (n - A_Index + 1) / n, 60])
+         passes.Push([base, 255])
+      }
+      For p in passes {
+         pen := GDIp.CreatePen((p[2] << 24) | edge, p[1])
+         GDIp.SetPenLineJoin(pen, 2)   ; round, no spikes
+         GDIp.DrawPath(G, pen, path)
+         GDIp.DeletePen(pen)
+      }
+      brush := GDIp.BrushCreateSolid(0xFF000000 | main)
+      GDIp.FillPath(G, brush, path)
+      GDIp.DeleteBrush(brush)
+      GDIp.DeletePath(path)
+      GDIpText.DeleteStringFormat(fmt)
+      If (owned)
+         GDIpText.DeleteFontFamily(family)
+   }
+   /**
+    * Draw text centered on a point in the font shown on the bar (Segoe UI if that font
+    * can't be made), in the bar's value color
+    * @param {Ptr} G - Graphics
+    * @param {String} text
+    * @param {Number} cx - center
+    * @param {Number} cy - center of a capital
+    * @param {Number} em - font em size (px)
+    */
+   Static _DrawLetter(G, text, cx, cy, em) {
+      family := this._ShownFamily(&owned)
+      font  := GDIpText.FontCreate(family, em, 0, 2)   ; UnitPixel
+      fmt   := GDIpText.StringFormatCreate(0x1000)     ; no wrap
+      GDIpText.SetStringFormatAlign(fmt, 1)
+      GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
+      brush := GDIp.BrushCreateSolid(this.Colors.Value)
+      ; the line box is centred: a capital sits above its middle, so move it down a little
+      GDIp.CreateRectF(&rc, cx - em, cy - em + em * 0.08, 2 * em, 2 * em)
+      GDIpText.DrawString(G, text, font, fmt, brush, &rc)
+      GDIp.DeleteBrush(brush)
+      GDIpText.DeleteStringFormat(fmt)
+      GDIpText.DeleteFont(font)
+      If (owned)
+         GDIpText.DeleteFontFamily(family)
+   }
+   /**
+    * Border color shown: that of the BD Color cell (the first of the selected shapes, or
+    * the default), else the shape color
+    * @returns {Integer} RGB
+    */
+   Static _BDColorRGB() => this._Cached("BD", () => this._AltRGB("BDColor", () => this._MainRGB()))
+   /**
+    * First color shown by an AltColor cell, else a fallback
+    * @param {String} param - the cell's Param (BDColor, OutlineColor)
+    * @param {Func} fallback - Func() -> RGB when there is no such cell (or no color)
+    * @returns {Integer} RGB
+    */
+   Static _AltRGB(param, fallback) {
+      If ((item := this._ItemFor(param, "AltColor")) AND (list := this._AltColorsShown(item.Def)).Length)
+         Return list[1]
+      Return fallback()
+   }
+   /**
+    * Color an opacity applies to, for its swatches and strip: the fill text fill is the
+    * border color with BD Fill on, else the color sampled under the text (a single
+    * selected shape's; gray otherwise); the outline text edge is the complement of the
+    * text color (as TextShape draws it); the rest (box fill, tag center) the shape color
+    * @param {Object} d - definition (unit "alpha")
+    * @returns {Integer} RGB
+    */
+   Static _OpacityRGB(d) => this._Cached("Opa:" d.Param, () => this._OpacityRGBNow(d))
+   /**
+    * _OpacityRGB worked out (no memo)
+    * @param {Object} d - definition (unit "alpha")
+    * @returns {Integer} RGB
+    */
+   Static _OpacityRGBNow(d) {
+      Switch d.Param {
+         Case "FTOpacity":
+            If ((item := this._ItemFor("FillBorder")) AND this._Get(item.Def, &mixed) AND NOT mixed)
+               Return this._BDColorRGB()
+            Return (this.Single AND this.Single.HasProp("_BGColor")) ? this.Single._BGColor & 0xFFFFFF : 0x808080
+         Case "OLOpacity":
+            Return Complementary(this._MainRGB(), 0.75) & 0xFFFFFF
+      }
+      Return this._MainRGB()
+   }
+   /**
+    * Font shown on the bar (its Font cell), or Segoe UI when there is none or it is mixed
+    * @returns {String} font name
+    */
+   Static _FontShown() => this._Cached("Font", () => this._FontShownNow())
+   /**
+    * _FontShown worked out (no memo)
+    * @returns {String} font name
+    */
+   Static _FontShownNow() {
+      If NOT (item := this._ItemFor("FontName"))
+         Return "Segoe UI"
+      font := this._Get(item.Def, &mixed)
+      Return (mixed OR font = "") ? "Segoe UI" : font
+   }
+   /**
+    * Outline color shown: that of the Outline cell (the first of the selected shapes, or
+    * the default), else the default
+    * @returns {Integer} RGB
+    */
+   Static _OutlineRGB() => this._Cached("Outline", () => this._AltRGB("OutlineColor", () => Shapes.outlineColor & 0xFFFFFF))
+   /**
+    * What a definition's pictures need besides the value (StylePics.Draw's extra): the font
+    * shown on the bar for font styles (Segoe UI when there is none or it is mixed)
+    * @param {Object} d - definition
+    * @returns {Object|Integer} {Font}, or 0
+    */
+   Static _PicExtra(d) => (d.Param = "FontStyle") ? { Font: this._FontShown() } : 0
+   /**
+    * A picture was picked in the picture popup: set it
+    * @param {Object} d - definition
+    * @param {Any} value - the value picked
+    */
+   Static _PickPicked(d, value) {
+      this.SetValue(d, value)
+      this.Redraw()
+   }
+   /**
+    * A popup's argument to change a slider value live (the color popup's opacity strip,
+    * the slider popup), and the run it changes (this._liveRun: one undo step per opening,
+    * posted with the first change)
+    * @param {Object} d - definition with a Range
+    * @returns {Object} {Value, Mixed, Min, Max, Title, Presets (Array or 0), Change, Cancel,
+    *   Nudge, Text}: see ColorPopDown.ShowColorPopup, SliderPop.Show
+    */
+   Static _LiveArg(d) {
+      value := this._Get(d, &mixed)
+      run := { D: d, Saved: this._Save(d), Posted: 0, Snip: this.SnipObj, IsGroup: this.Group AND NOT this.Single }
+      this._liveRun := run
+      Return { Value: value, Mixed: mixed, Min: d.Range.Min, Max: d.Range.Max, Title: d.Title, Presets: d.Presets ?? 0
+         , Change: this._LiveChange.Bind(this, run), Cancel: this._LiveCancel.Bind(this, run)
+         , Nudge: (v, dir) => this.Nudge(d, v, dir), Text: (v) => this.ValueText(d, v) }
+   }
+   /**
+    * Opacity strip or slider popup moved: set the value live (selected shapes, or the
+    * default and the shape just drawn); the first change posts the undo step
+    * @param {Object} run - from _LiveArg
+    * @param {Number} value - new value
+    * @returns {Number} the value, snapped to the definition's steps
+    */
+   Static _LiveChange(run, value) {
+      d     := run.D
+      value := this.Snap(d, value)
+      ; The bar moved on to something else meanwhile
+      If (run != this._liveRun OR this.SnipObj != run.Snip)
+         Return value
+      If (this._Get(d, &mixed) = value AND NOT mixed AND NOT this._Differs(d, value))
+         Return value
+      If NOT run.Posted
+         run.Posted := this._PostUndo(d)
+      this._SetAll(d, value)
+      Return value
+   }
+   /**
+    * Esc in the popup: put the values back and drop the undo step
+    * @param {Object} run - from _LiveArg
+    */
+   Static _LiveCancel(run) {
+      If (run != this._liveRun OR this.SnipObj != run.Snip)
+         Return
+      this._Restore(run.D, run.Saved)
+      Loop run.Posted
+         run.Snip.UnDo.PopAction()
+      run.Posted := 0
+   }
+   ; The popup closed: changes made with it live mark the snip (_Finish)
+   Static _LiveDone() {
+      If NOT (run := this._liveRun)
+         Return
+      this._liveRun := 0
+      If (run.Posted)
+         this._Finish(run.Snip, run.IsGroup)
+   }
+   Static _WatchColors() {
+      hwnd := DrawnBar.MenuSnip
+      If this._ShownPopup()
+         Return
+      fg := DllCall("GetForegroundWindow", "Ptr")
+      ; A color dialog of this script (right-click on a color): wait for it
+      own := 0
+      Try
+         own := (WinGetPID(fg) = DllCall("GetCurrentProcessId"))
+      If (own AND IsWindowVisible(fg) AND NOT Snips.IsValid(fg) AND fg != ButtonBar.bbGui.hWnd)
+         Return
+      SetTimer(this._colorTimer, 0)
+      this._LiveDone()
+      this._MemoFree(this._popMemo)   ; the slider popup's presets
+      this._popMemo := 0
+      snip := this._menuObj
+      DrawnBar.MenuSnip := 0
+      this._menuObj := 0
+      If (hwnd)
+         DrawnBar._AfterMenu(snip, hwnd)
+   }
+   Static _ColorPicked(clr) {
+      snip := this.SnipObj
+      If (this.Single) {
+         If (RGBval(this.Single.Color) != clr) {
+            this.Single.PostAction(UnDo.SHAPE_COLOR)
+            this.Single.Color := clr
+            this.Single.Refresh()
+            this._Finish(snip, false)
+         }
+      } Else If (this.Group) {
+         ShapeGroup.SetColor(clr)
+      } Else {
+         Shapes.SetDefaultColor(this.Shape, clr)   ; its category
+         If (snip AND snip.DrawMode)
+            snip.BackColor := clr   ; border of a snip in draw mode
+      }
+      ; and the shape just drawn
+      If (NOT this.Group AND (ShapeObj := this._LastDrawn()) AND ShapeGroup._HasColor(ShapeObj) AND RGBval(ShapeObj.Color) != clr) {
+         ShapeObj.PostAction(UnDo.SHAPE_COLOR)
+         ShapeObj.Color := clr
+         ShapeObj.Refresh()
+         this._Finish(snip, false)
+      }
+      this.Redraw()
+      If (snip)
+         WinActivate(snip.hWnd)
+   }
+   ;----------------------------------------------------------------------
+   ; Alternate colors (AltColor cells): extra color properties of a shape beside its main
+   ; Color, style table unit "color" (e.g. BD Color of fill text). A value like any other
+   ; (undo, groups, defaults, Copy/Paste Style through SetValue), picked from the color
+   ; popup. -1 = the shape's own Color (the text color).
+   ;----------------------------------------------------------------------
+   /**
+    * Colors shown for a color property: -1 shows as the shape's text color, which for a
+    * tag is its number's (black or white on the tag's color, as TextShape draws it)
+    * @param {Object} d - the cell's definition (unit "color")
+    * @returns {Array} RGB colors, one per distinct value
+    */
+   Static _AltColorsShown(d) {
+      If NOT this.Group {
+         ; (Keys only on definitions joined for several types, _GroupDefs)
+         key := (keys := d.Keys ?? 0) ? keys.Get(this.Shape, d.Key) : d.Key
+         v := ShapeStyles.GetDefault(key)
+         Return [(v >= 0) ? (v & 0xFFFFFF) : this._TextRGB(this.Shape, Shapes.DefaultColor(this.Shape))]
+      }
+      list := [], seen := Map()
+      For ShapeObj in this._List() {
+         If NOT (key := d.Keys.Get(ShapeObj.Shape, ""))
+            Continue
+         prop := ShapeStyles.Def(key).Prop
+         v    := ShapeObj.%prop%
+         clr  := (v >= 0) ? (v & 0xFFFFFF) : this._TextRGB(ShapeObj.Shape, RGBval(ShapeObj.Color))
+         If NOT seen.Has(clr)
+            seen[clr] := 1, list.Push(clr)
+      }
+      Return list
+   }
+   /**
+    * Color of a shape's text, from its main color: a tag's number is black or white
+    * (whichever reads on the tag's color); other text is the main color
+    * @param {Integer} shape - shape type number
+    * @param {Integer} rgb - the shape's main color (RGB)
+    * @returns {Integer} RGB
+    */
+   Static _TextRGB(shape, rgb) => (shape = Shapes.SHAPE_TAG) ? BlackOrWhite(rgb & 0xFFFFFF) & 0xFFFFFF : rgb
+   /**
+    * Click on an AltColor cell: the color popup (focus handling as ShowColors), with an
+    * opacity strip when the cell carries an opacity (Opa)
+    * @param {Object} item - the AltColor cell
+    */
+   Static ShowAltColor(item) {
+      this._PopupFromBar(ShowIt)
+      ShowIt() {
+         d    := item.Def
+         list := this._AltColorsShown(d)
+         ; with an opacity strip when the cell carries one
+         opa := (item.Opa ?? 0) ? this._LiveArg(item.Opa) : 0
+         ColorPopDown.ShowColorPopup((cb, clr, *) => this._AltColorPicked(d, clr), list.Length ? list[1] : -1, this.snipHwnd, opa)
+      }
+   }
+   Static _AltColorPicked(d, clr) {
+      snip := this.SnipObj
+      this.SetValue(d, RGBval(clr))
+      this.Redraw()
+      If (snip)
+         WinActivate(snip.hWnd)
+   }
+   /**
+    * Right-click on an AltColor cell. The fill text border: back to the text color (-1).
+    * The outline: the default outline color, i.e. that of new shapes for selected shapes,
+    * and the original Silver for the default itself (a draw mode).
+    * @param {Object} item - the AltColor cell
+    */
+   Static ShowAltColorMenu(item) {
+      If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
+         Return
+      d   := item.Def
+      cur := this._Get(d, &mixed)
+      If (d.Param = "OutlineColor") {
+         value := this.Group ? Shapes.outlineColor : this.OutlineSilver
+         txt   := "Default Outline Color (" (this.Group ? "as new shapes" : "Silver") ")"
+      } Else
+         value := -1, txt := "Same as Text Color"
+      M := Menu()
+      M.Add(txt, (*) => this.SetValue(d, value))
+      If (cur = value AND NOT mixed)
+         M.Check(txt)
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      this._ItemMenu(item, ShowIt)
+      ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
+   }
+
+   /**
+    * Click on a check box cell (unit "check"): turn it on, or off when it is on for all
+    * (mixed turns it on). A value like any other: undo, groups, defaults (SetValue).
+    * @param {Object} item - the cell
+    */
+   ;----------------------------------------------------------------------
+   ; Segments cells: a list with few choices shown as pictures side by side (StylePics);
+   ; click one to set it. The wheel and the right-click value list work as for a list.
+   ;----------------------------------------------------------------------
+   /**
+    * True if a definition is shown as a Segments cell
+    * @param {Object} d - definition
+    * @returns {Integer}
+    */
+   Static _IsSegments(d) => (d.Show ?? "") = "Segments" AND NOT IsObject(d.Range) AND StylePics.Has(d)
+   /**
+    * Rectangle of one segment, under the cell's title
+    * @param {Object} item - the Segments cell
+    * @param {Integer} seg - 1-based index into item.Def.Values
+    * @returns {Object} {X, Y, W, H} in bar coordinates
+    */
+   Static _SegRect(item, seg) {
+      sw := this._Px(this.SegW)
+      Return { X: item.X + this._Px(4) + (seg - 1) * sw, Y: item.Y + this._Px(18), W: sw, H: item.H - this._Px(19) }
+   }
+   /**
+    * Segment at a bar X coordinate
+    * @param {Object} item - the Segments cell
+    * @param {Number} x - in bar coordinates
+    * @returns {Integer} 1-based index into _SegValues(item.Def), 0 if none (the cell's margin)
+    */
+   Static _SegAt(item, x) {
+      seg := Floor((x - item.X - this._Px(4)) / this._Px(this.SegW)) + 1
+      Return (seg >= 1 AND seg <= this._SegValues(item.Def).Length) ? seg : 0
+   }
+   /**
+    * Values shown as segments: all but the definition's NoneValue (e.g. "None" for the
+    * fill text border: no segment selected)
+    * @param {Object} d - definition
+    * @returns {Array}
+    */
+   Static _SegValues(d) {
+      If ((none := d.NoneValue ?? "") = "")
+         Return d.Values
+      list := []
+      For v in d.Values
+         If (v != none)
+            list.Push(v)
+      Return list
+   }
+   /**
+    * A segment was clicked: set its value. With a NoneValue, a click on the selected one
+    * turns it off (sets the NoneValue).
+    * @param {Object} d - definition
+    * @param {Integer} seg - 1-based index into _SegValues(d)
+    */
+   Static _SegPick(d, seg) {
+      v := this._SegValues(d)[seg]
+      If ((none := d.NoneValue ?? "") != "" AND this._Get(d, &mixed) = v AND NOT mixed)
+         v := none
+      this.SetValue(d, v)
+   }
+   /**
+    * Hover key (DrawnBar): a Segments cell highlights the segment under the mouse
+    * (remembered in _hoverSeg for Draw)
+    * @param {Integer} idx - cell under the mouse, 0 for none
+    * @param {Number} x - in bar coordinates
+    * @param {Number} y
+    * @returns {Any}
+    */
+   Static _HoverKey(idx, x, y) {
+      this._hoverSeg := (idx AND this.Items[idx].Kind = "Segments") ? this._SegAt(this.Items[idx], x) : 0
+      Return idx "." this._hoverSeg
+   }
+   /**
+    * Hover tip (DrawnBar): a segment's own name, otherwise the cell's Tip
+    * @param {Object} item - the cell
+    * @param {Number} x - in bar coordinates
+    * @param {Number} y
+    * @returns {String}
+    */
+   Static _HoverTip(item, x, y) {
+      If (item.Kind = "Segments") {
+         If NOT (seg := this._SegAt(item, x))
+            Return ""
+         d := item.Def, v := this._SegValues(d)[seg]
+         tip := this.ShortTitles.Get(d.Key, d.Title) ": " this.ValueText(d, v)
+         If ((d.NoneValue ?? "") != "" AND this._Get(d, &mixed) = v AND NOT mixed)
+            tip .= " (click again: " d.NoneValue ")"
+         Return tip
+      }
+      If ((why := this._CellOff(item)) != "")
+         Return item.Def.Title " (off: " why ")"
+      If (item.Kind = "Pop")
+         Return item.Def.Title " (click: presets and a slider; wheel: step; right-click: list)"
+      ; A picture alone: name the value (not the Labels glyphs)
+      If (item.Kind = "Pick") {
+         value := this._Get(item.Def, &mixed)
+         Return item.Def.Title ": " (mixed ? "Mixed" : value) " (click: pick from pictures; right-click: list)"
+      }
+      Return super._HoverTip(item, x, y)
+   }
+   /**
+    * Draw the segments of a cell: the current value with the pressed look (none when the
+    * selected shapes differ), the one under the mouse highlighted
+    * @param {Ptr} G - Graphics of the bar's surface
+    * @param {Object} item - the Segments cell
+    * @param {Integer} idx - its index in Items
+    * @param {Object} C - bar colors (this.Colors)
+    * @param {Ptr} bHover - hover brush
+    */
+   Static _DrawSegments(G, item, idx, C, bHover) {
+      d     := item.Def
+      value := this._Get(d, &mixed)
+      hov   := (idx = this._hover) ? this._hoverSeg : 0
+      pOn   := GDIp.CreatePen(C.Accent, 1)
+      rad   := this._Px(3)
+      For seg, v in this._SegValues(d) {
+         R  := this._SegRect(item, seg)
+         on := (NOT mixed AND v = value)
+         If (on OR seg = hov)
+            GDIp.FillRoundedRectangle(G, bHover, R.X, R.Y, R.W - 1, R.H, rad)
+         If (on)
+            GDIp.DrawRoundedRectangle(G, pOn, R.X, R.Y, R.W - 1, R.H - 1, rad)
+         StylePics.Draw(G, d, v, R, C.Value, this.Scale)
+      }
+      GDIp.DeletePen(pOn)
+   }
+   Static _ToggleCheck(item) {
+      If NOT this.snipHwnd
+         Return
+      cur := this._Get(item.Def, &mixed)
+      this.SetValue(item.Def, (cur AND NOT mixed) ? 0 : 1)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Values: defaults in draw mode, the shapes' own in a group
+   ;----------------------------------------------------------------------
+   /**
+    * Current value, in the units of the default. Group: the first shape's value.
+    * @param {Object} d - definition
+    * @param {VarRef} [mixed] - receives true if the shapes' values differ
+    */
+   Static _Get(d, &mixed?) {
+      ; In a render the answer is kept (_getMemo): Draw and _ValueSig both ask for each cell
+      If (this._getMemo AND (got := this._getMemo.Get(ObjPtr(d), 0))) {
+         mixed := got[2]
+         Return got[1]
+      }
+      mixed := false
+      list  := this._Values(d)
+      first := list.Length ? list[1] : ShapeStyles.GetDefault(d.Key)
+      For value in list {
+         If (IsNumber(value) AND IsNumber(first) AND IsObject(d.Range))
+            mixed := mixed OR Abs(value - first) > d.Range.Step / 2
+         Else
+            mixed := mixed OR value != first
+      }
+      If (this._getMemo)
+         this._getMemo[ObjPtr(d)] := [first, mixed]
+      Return first
+   }
+   /**
+    * The scheme the next tag on the bar's snip gets: that of its tags (the highest one), or
+    * the default when it has none (as Shapes.DrawTag)
+    */
+   Static _SnipTagScheme() {
+      If (this.SnipObj AND (seq := Shapes.TagSequence(this.SnipObj)).Length)
+         Return seq[-1].shape.TagScheme
+      Return TextShape.TagScheme
+   }
+   ; All current values: one for draw mode, one per shape for a group (in list order)
+   Static _Values(d) {
+      If (NOT this.Group AND d.Key = "TagScheme")
+         Return [this._SnipTagScheme()]
+      If NOT this.Group
+         Return [ShapeStyles.GetDefault(d.Key)]
+      list := []
+      If (d.Apply = "Type") {
+         For ShapeObj in this._List()
+            list.Push(commonShape.TypeName(ShapeObj.Shape))
+         Return list
+      }
+      For ShapeObj in this._List()
+         If (key := d.Keys.Get(ShapeObj.Shape, ""))
+            list.Push(ShapeStyles.GetValue(ShapeObj, key))
+      Return list
+   }
+   /**
+    * Shape just drawn in the draw mode shown, which changes along with the defaults
+    * @returns {commonShape|Integer} 0 if none (undone, deleted, other mode)
+    */
+   Static _LastDrawn() {
+      ; Shape controls are recycled: still shown and of this type
+      ShapeObj := this.SnipObj ? this.SnipObj.lastDrawn : 0
+      Try {
+         If (ShapeObj AND ShapeObj.Visible AND ShapeObj.Shape = this.Shape)
+            Return ShapeObj
+      }
+      Return 0
+   }
+   ; The selected shapes
+   Static _List() => this.Single ? [this.Single] : ShapeGroup.List
+   ; Shapes a change of a property is applied to: the selected ones, or the one just drawn
+   Static _Targets(d) {
+      If this.Group
+         Return this._List()
+      Return (d.Apply != "" AND (ShapeObj := this._LastDrawn())) ? [ShapeObj] : []
+   }
+   /**
+    * Key of a property for a shape, "" if it doesn't have it
+    * @param {commonShape} ShapeObj
+    */
+   Static _KeyFor(d, ShapeObj) => this.Group ? d.Keys.Get(ShapeObj.Shape, "") : d.Key
+   /**
+    * Set a property: the default for new shapes and the shape just drawn, or every
+    * shape of the group (undo)
+    * @param {Object} d - definition
+    * @param {Any} value - in the units of the default
+    * @param {Integer} [wheel] - true: one notch of the wheel; notches in a row on one
+    *   property make one undo step
+    */
+   Static SetValue(d, value, wheel := false) {
+      If (d.Apply = "Type") {
+         this._SetType(value)
+         Return
+      }
+      value := IsNumber(value) ? Number(value) : value
+      ; Tag tool: a new tag continues the scheme of the snip's tags, so the scheme is
+      ; changed for those too (one undo step), not only the default for snips with no tags
+      If (d.Key = "TagScheme" AND NOT this.Group) {
+         this._SetAll(d, value)
+         If (this.SnipObj)
+            Shapes.SetTagScheme(this.SnipObj, value)
+         this.Redraw()
+         Return
+      }
+      If (this._Get(d, &mixed) = value AND NOT mixed AND NOT this._Differs(d, value))
+         Return
+      If NOT this._Differs(d, value) {
+         this._SetAll(d, value)   ; only the default
+         Return
+      }
+      hist  := this.SnipObj.UnDo
+      lw    := this._wheel
+      ; Nothing else was posted, undone or redone since (Id) and not long ago
+      If NOT (wheel AND lw AND lw.Key = d.Key AND lw.Id AND lw.Id = hist.TopId AND A_TickCount - lw.Tick < UnDo.RUN_MS)
+         this._PostUndo(d)
+      this._wheel := wheel ? { Key: d.Key, Tick: A_TickCount, Id: hist.TopId } : 0
+      this._SetAll(d, value)
+      If NOT wheel
+         this._Finish()   ; also the auto clipboard copy, too slow for each notch
+   }
+   /**
+    * Change the selected shapes (text, or pixelate/blur) to another type of their family,
+    * one undo step
+    * @param {String} name - type name (commonShape.TypeName)
+    */
+   Static _SetType(name) {
+      list := this._List()
+      If NOT (fam := this._TypeFamily(list))
+         Return
+      newType := 0
+      For tType in fam.Types
+         If (commonShape.TypeName(tType) = name)
+            newType := tType
+      tag := UnDo.NewTag("ShapeType"), changed := 0
+      For ShapeObj in list {
+         If (newType AND ShapeObj.Shape != newType) {
+            ShapeObj.ChangeType(newType, tag)
+            changed++
+         }
+      }
+      If NOT changed
+         Return
+      ShapeGroup._resizePosted := false
+      this._SyncBox()
+      this.Update(this.SnipObj)   ; the new type has other properties
+      this._Finish()
+   }
+   ; Any shape the property applies to has another value (a shape drawn with Alt, say)
+   Static _Differs(d, value) {
+      For ShapeObj in this._Targets(d) {
+         If NOT (key := this._KeyFor(d, ShapeObj))
+            Continue
+         prop := ShapeStyles.Def(key).Prop
+         If (ShapeObj.%prop% != ShapeStyles.PropValue(ShapeObj, key, value))
+            Return true
+      }
+      Return false
+   }
+   /**
+    * Post one undo step for the shapes a property applies to
+    * @returns {Integer} number of entries posted
+    */
+   Static _PostUndo(d) {
+      tag  := UnDo.NewTag("BarStyle")
+      list := this._Targets(d)
+      For ShapeObj in list
+         ShapeObj.PostAction(d.Apply = "Text" ? UnDo.TEXT_CHANGE : UnDo.SHAPE_STYLE, tag)
+      ShapeGroup._resizePosted := false
+      Return list.Length
+   }
+   /**
+    * Shapes were changed: mark the snip, auto clipboard.
+    * @param {GuiSnip} [snip] - the snip they are on; a caller that ran a loop passes the one
+    *        it started with: a timer (ShapeSelect.Sync) can Hide() the bar meanwhile, which
+    *        sets SnipObj to 0
+    * @param {Integer} [isGroup] - the bar showed a group (not one selected shape) then
+    */
+   Static _Finish(snip?, isGroup?) {
+      isGroup := isGroup ?? (this.Group AND NOT this.Single)
+      snip    := snip ?? this.SnipObj
+      If NOT IsObject(snip)
+         Return
+      If (isGroup AND ShapeGroup.Active AND ShapeGroup.SnipObj = snip) {
+         ShapeGroup._Changed()
+         Return
+      }
+      snip.Dirty++
+      If (Snips.UpdateClipboard) {
+         snip.Snip2Clipboard()
+         snip.flashBorder()
+      }
+   }
+   ; Set without undo, and redraw
+   Static _SetAll(d, value) {
+      If NOT this.Group
+         ShapeStyles.SetDefault(d.Key, value)
+      For ShapeObj in this._Targets(d)
+         this._SetShape(d, ShapeObj, value)
+      If (this.Group) {
+         this.SnipObj.Dirty++
+         this._SyncBox()
+      }
+      this.Redraw()
+   }
+   /**
+    * @param {commonShape} ShapeObj
+    */
+   Static _SetShape(d, ShapeObj, value) {
+      If NOT (key := this._KeyFor(d, ShapeObj))
+         Return
+      prop   := ShapeStyles.Def(key).Prop
+      newVal := ShapeStyles.PropValue(ShapeObj, key, value)
+      If (ShapeObj.%prop% = newVal)
+         Return
+      ShapeObj.SetStyle(prop, newVal)
+      ShapeObj.Refresh()
+   }
+   ; Default and shape values, for _Restore
+   Static _Save(d) {
+      vals := []
+      For ShapeObj in this._Targets(d)
+         vals.Push((key := this._KeyFor(d, ShapeObj)) ? ShapeStyles.GetValue(ShapeObj, key) : "")
+      Return { Default: this.Group ? "" : ShapeStyles.GetDefault(d.Key), Vals: vals }
+   }
+   Static _Restore(d, saved) {
+      If NOT this.Group
+         ShapeStyles.SetDefault(d.Key, saved.Default)
+      For i, ShapeObj in this._Targets(d)
+         If (i <= saved.Vals.Length)
+            this._SetShape(d, ShapeObj, saved.Vals[i])
+      If (this.Group)
+         this._SyncBox()
+      this.Redraw()
+   }
+   ; The shapes may have changed size: group box or focus border
+   Static _SyncBox() {
+      If (this.Single)
+         ShapeSelect.SyncBorder()
+      Else
+         ShapeGroup.Sync()
+   }
+   ; Values and colors as a string, to notice changes made elsewhere
+   Static _ValueSig() {
+      sig := ""
+      For item in this.Items {
+         If (item.Def) {
+            sig .= this._Get(item.Def, &mixed) "|" mixed ";"
+            If (opa := item.Opa ?? 0)   ; an AltColor's opacity
+               sig .= this._Get(opa, &mixed) "|" mixed ";"
+         }
+         Else If (item.Kind = "Button" AND (on := item.On ?? 0))
+            sig .= on() ";"   ; a toggle button's state (pressed look)
+         Else If (item.Kind = "Color") {
+            For clr in this._ColorsShown()
+               sig .= clr ","
+            If (opa := item.Opa ?? 0)
+               sig .= this._Get(opa, &mixed) "|" mixed ";"
+         }
+      }
+      Return sig
+   }
+   ;----------------------------------------------------------------------
+   ; Drawing (Hover, Redraw: DrawnBar)
+   ;----------------------------------------------------------------------
+   /**
+    * Draw and show (DrawnBar), and remember the values drawn (SyncGroup). The colors,
+    * font and values shown are worked out once for both (_memo, _getMemo).
+    * @param {Integer} sX - screen position
+    * @param {Integer} sY
+    * @param {Integer} [raise=false] - as DrawnBar._Render
+    * @param {Integer} [activate=false]
+    */
+   Static _Render(sX, sY, raise := false, activate := false) {
+      ; Uninterrupted: a value changed meanwhile (wheel, timer) would be drawn from the memo
+      ; as it was. A few ms.
+      wasCritical := A_IsCritical
+      Critical
+      oldMemo := this._memo, oldGet := this._getMemo
+      this._memo := Map(), this._getMemo := Map()
+      Try {
+         super._Render(sX, sY, raise, activate)
+         this._valSig := this._ValueSig()
+      } Finally {
+         this._MemoFree(this._memo)
+         this._memo := oldMemo, this._getMemo := oldGet
+         Critical(wasCritical)
+      }
+   }
+   /**
+    * Draw the bar
+    * @returns {DIBSurface}
+    */
+   Static Draw() {
+      C    := this.Colors
+      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
+      G    := Surf.G
+      Surf.GraphicsClear(0)
+      GDIpText.SetTextRenderingHint(G, 3)   ; grid fit: ClearType needs an opaque surface
+      brushes := GDIp.Brushes()
+      bHover  := brushes.Add(C.Hover)
+      bTitle  := brushes.Add(C.Title), bValue := brushes.Add(C.Value)
+      bTrack  := brushes.Add(C.Track), bAccent := brushes.Add(C.Accent)
+      pOn     := GDIp.CreatePen(C.Accent, 1)   ; outline of a toggle button that is on
+      fTitle  := this._Font(this._Px(11))
+      fValue  := this._Font(this._Px(11), 1)
+      fList   := this._Font(this._Px(12), 1)
+      fmtL    := this._Format(0, 0, 3)   ; left, ellipsis
+      fmtR    := this._Format(2)         ; right
+
+      this._DrawBack(G, this._Px(6))
+
+      fmtC := this._Format(1)   ; centered
+      For idx, item in this.Items {
+         ins := this._Px(5)
+         isOn := (item.Kind = "Button" AND (on := item.On ?? 0) AND on())
+         ; The icon highlights only when a click on it draws (it has a tip then)
+         If (isOn OR (idx = this._hover AND item.Kind != "Segments" AND (item.Kind != "Icon" OR item.HasOwnProp("Tip"))))
+            GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, this._Px(4))
+         If (isOn)   ; a toggle that is on: pressed look, the hover fill and an accent outline
+            GDIp.DrawRoundedRectangle(G, pOn, item.X, item.Y, item.W - 1, item.H - 1, this._Px(4))
+         Switch item.Kind {
+            Case "Icon":
+               If (this.Shape != 0)   ; one type (pictures are negative)
+                  this._DrawShapeIcon(Surf, item)
+               If (this.Group) {
+                  ; number of shapes: under the icon, or alone for different types.
+                  ; A single selected shape has just the icon
+                  If (this.Single)
+                     Continue
+                  alone := (this.Shape = 0)
+                  GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(alone ? 4 : 23), item.W, this._Px(17))
+                  GDIpText.DrawString(G, String(this.Count), alone ? fList : fValue, fmtC, bValue, &rc)
+                  If (alone) {
+                     GDIp.CreateRectF(&rc, item.X - this._Px(4), item.Y + this._Px(20), item.W + this._Px(8), this._Px(17))
+                     GDIpText.DrawString(G, this.Count = 1 ? "shape" : "shapes", fTitle, fmtC, bTitle, &rc)
+                  }
+               }
+               Continue
+            Case "Button":
+               this._DrawButton(Surf, item)
+               Continue
+            Case "Color":
+               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
+               GDIpText.DrawString(G, "Color", fTitle, fmtC, bTitle, &rc)
+               this._DrawColors(G, item, C.Edge)
+               If (item.Opa ?? 0)
+                  this._DrawOpacityBar(G, item, bTrack, bAccent)
+               Continue
+            Case "AltColor":
+               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
+               GDIpText.DrawString(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle, &rc)
+               this._DrawColors(G, item, C.Edge, this._AltColorsShown(item.Def))
+               If (item.Opa ?? 0)
+                  this._DrawOpacityBar(G, item, bTrack, bAccent)
+               Continue
+            Case "Segments":
+               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
+               GDIpText.DrawString(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle, &rc)
+               this._DrawSegments(G, item, idx, C, bHover)
+               Continue
+            Case "Check":
+               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
+               GDIpText.DrawString(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle, &rc)
+               this._DrawCheck(G, item, C, bAccent)
+               Continue
+         }
+         d     := item.Def
+         value := this._Get(d, &mixed)
+         text  := mixed ? "Mixed" : this.ValueText(d, value)
+         ; Title on the left (short of the value), value on the right
+         GDIp.CreateRectF(&rc, item.X + ins, item.Y + this._Px(2), item.W - 2 * ins - (item.Kind = "Slider" ? this._Px(30) : 0), this._Px(17))
+         GDIpText.DrawString(G, this.ShortTitles.Get(d.Key, d.Title), fTitle, fmtL, bTitle, &rc)
+         If (item.Kind = "Slider") {
+            GDIp.CreateRectF(&rc, item.X + ins, item.Y + this._Px(2), item.W - 2 * ins, this._Px(17))
+            GDIpText.DrawString(G, text, fValue, fmtR, bValue, &rc)
+            T  := this._Track(item)
+            kx := this._KnobX(item, value)
+            th := Max(2, this._Px(3))
+            GDIp.FillRoundedRectangle(G, bTrack, T.X - T.R, T.Y - th / 2, T.W + 2 * T.R, th, th / 2)
+            If NOT mixed
+               GDIp.FillRoundedRectangle(G, bAccent, T.X - T.R, T.Y - th / 2, Max(th, kx - T.X + T.R), th, th / 2)
+            GDIp.FillEllipse(G, mixed ? bTrack : bAccent, kx - T.R, T.Y - T.R, 2 * T.R, 2 * T.R)
+         } Else If (item.Kind = "Pop") {
+            ; the width as a line, the value, the chevron
+            chev := this._Px(8)
+            ; a short stub of the width (_PopPicture), then the value right of it
+            stub := this._Px(d.Param = "FontSize" ? 18 : 14)
+            ; (font size: Aa at full size, a fixed mark: the value is the text). Mixed: none,
+            ; "Mixed" takes the whole width
+            If NOT mixed {
+               If (d.Param = "FontSize")
+                  this._PopFontPicture(G, d, d.Range.Max, item.X + ins + stub / 2, item.Y + this._Px(27), this._Px(10))
+               Else
+                  this._PopPicture(G, d, value, item.X + ins, item.X + ins + stub, item.Y + this._Px(27), this._Px(d.Unit = "px" ? 8 : 12))   ; widths: a line; the rest: a picture
+            }
+            tx := item.X + ins + (mixed ? 0 : stub + this._Px(4))
+            GDIp.CreateRectF(&rc, tx, item.Y + this._Px(17), item.X + item.W - ins - chev - this._Px(2) - tx, this._Px(19))
+            GDIpText.DrawString(G, text, fValue, mixed ? fmtL : fmtR, bValue, &rc)
+            this._DrawChevron(G, item, C, ins, chev)
+         } Else If (item.Kind = "Pick") {
+            ; the current value's picture (or Mixed), then the chevron
+            chev := this._Px(8)
+            If (mixed) {
+               GDIp.CreateRectF(&rc, item.X + ins, item.Y + this._Px(17), item.W - 2 * ins - chev, this._Px(19))
+               GDIpText.DrawString(G, text, fList, fmtL, bValue, &rc)
+            } Else {
+               R := { X: item.X + ins, Y: item.Y + this._Px(18), W: item.W - 2 * ins - chev - this._Px(2), H: this._Px(18) }
+               StylePics.Draw(G, d, value, R, C.Value, this.Scale, 0, this._PicExtra(d))
+            }
+            this._DrawChevron(G, item, C, ins, chev)
+         } Else {
+            chev := this._Px(8)
+            GDIp.CreateRectF(&rc, item.X + ins, item.Y + this._Px(17), item.W - 2 * ins - chev, this._Px(19))
+            GDIpText.DrawString(G, text, fList, fmtL, bValue, &rc)
+            this._DrawChevron(G, item, C, ins, chev)
+         }
+      }
+      ; Cells that do nothing now (_CellOff): faded under the bar's background color
+      bOff := 0
+      For item in this.Items {
+         If NOT this._CellOff(item)
+            Continue
+         bOff := bOff ? bOff : GDIp.BrushCreateSolid((C.Back & 0xFFFFFF) | 0xB0000000)
+         GDIp.FillRectangle(G, bOff, item.X, item.Y, item.W, item.H)
+      }
+      If (bOff)
+         GDIp.DeleteBrush(bOff)
+      GDIp.DeletePen(pOn)
+      Return Surf
+   }
+   /**
+    * Drop-down chevron at the right of a List or Pick cell
+    * @param {Ptr} G - Graphics of the bar's surface
+    * @param {Object} item - the cell
+    * @param {Object} C - bar colors (this.Colors)
+    * @param {Number} ins - the cell's inner margin
+    * @param {Number} chev - chevron width
+    */
+   Static _DrawChevron(G, item, C, ins, chev) {
+      pen := GDIp.CreatePen(C.Title, Max(1, this.Scale * 1.3))
+      cx := item.X + item.W - ins - chev / 2, cy := item.Y + this._Px(27)
+      w  := chev / 2.5
+      GDIp.DrawLine(G, pen, cx - w, cy - w / 2, cx, cy + w / 2)
+      GDIp.DrawLine(G, pen, cx, cy + w / 2, cx + w, cy - w / 2)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Draw the box of a check box cell under its title: filled with a check mark when
+    * on, a dash when the selected shapes differ, empty when off
+    * @param {Ptr} G - Graphics of the bar's surface
+    * @param {Object} item - the Check cell
+    * @param {Object} C - bar colors (this.Colors)
+    * @param {Ptr} bAccent - accent brush
+    */
+   Static _DrawCheck(G, item, C, bAccent) {
+      value := this._Get(item.Def, &mixed)
+      sz := this._Px(13)
+      X  := item.X + (item.W - sz) / 2, Y := item.Y + this._Px(20)
+      If (value OR mixed) {
+         GDIp.FillRoundedRectangle(G, bAccent, X, Y, sz, sz, this._Px(2))
+         pen := GDIp.CreatePen(C.Back, Max(1.5, this.Scale * 1.8))
+         If (mixed) {
+            GDIp.DrawLine(G, pen, X + sz * 0.25, Y + sz / 2, X + sz * 0.75, Y + sz / 2)
+         } Else {
+            GDIp.DrawLine(G, pen, X + sz * 0.22, Y + sz * 0.52, X + sz * 0.42, Y + sz * 0.72)
+            GDIp.DrawLine(G, pen, X + sz * 0.42, Y + sz * 0.72, X + sz * 0.78, Y + sz * 0.30)
+         }
+      } Else {
+         pen := GDIp.CreatePen(C.Title, Max(1, this.Scale))
+         GDIp.DrawRoundedRectangle(G, pen, X, Y, sz, sz, this._Px(2))
+      }
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Draw the icon of the shape type the bar is for (this.Shape) in the "Icon" cell:
+    * 26 px and centred, or 20 px at the top when a group's count goes under it.
+    * Drawing tools use the tool's .cur file loaded at the drawn size (DrawnBar._Icon,
+    * cached); types without a tool (pictures) use their png from Shapes.ShapeImage.
+    * Draws nothing when the type has neither.
+    * @param {DIBSurface} Surf - the bar's surface (Draw)
+    * @param {Object} item - the Icon cell {X, Y, W, H}, bar coordinates
+    */
+   Static _DrawShapeIcon(Surf, item) {
+      sz := this._Px(this.Count ? 20 : 26.5)
+      X  := item.X + (item.W - sz) // 2
+      Y  := item.Y + (this.Count ? this._Px(3) : (item.H - sz) // 2)
+      ; Types without a drawing tool (pictures) have a picture of their own
+      If (fileName := Shapes.ShapeImage(this.Shape)) {
+         this._DrawPicture(Surf, fileName, X, Y, sz)
+         Return
+      }
+      If NOT Shapes.ShapeName.Has(this.Shape)
+         Return
+      ; The tool's .cur loaded at sz (picks its 32/40/48/56/64 frame), not ButtonBar.ShapeIcon:
+      ; that is already resampled to the menu size, and DrawIconEx stretching it again is blocky
+      sna := StrSplit(Shapes.ShapeName[this.Shape], " - ")
+      this._DrawPicture(Surf, Trim(sna[1]) ".cur", X, Y, sz)
+   }
+   /**
+    * Draw an action button's face in its cell (the hover highlight is drawn by Draw):
+    * a text glyph (the ⋯ More button) in the theme's value color, else the cell's
+    * picture at 18 px, centred (DrawnBar._DrawPicture: Name.png when present, else the
+    * icon file).
+    * @param {DIBSurface} Surf - the bar's surface (Draw)
+    * @param {Object} item - the Button cell {X, Y, W, H} with File (picture in the cursor
+    *   folder) or Glyph (text)
+    */
+   Static _DrawButton(Surf, item) {
+      sz := this._Px(18)
+      If (item.HasOwnProp("Glyph")) {
+         ; The ... button: the glyph in the text color (follows the light/dark theme)
+         brush  := GDIp.BrushCreateSolid(this.Colors.Value)
+         GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
+         GDIpText.DrawString(Surf.G, item.Glyph, this._Font(this._Px(20), 1), this._Format(1, 1), brush, &rc)
+         GDIp.DeleteBrush(brush)
+         Return
+      }
+      this._DrawPicture(Surf, item.File, item.X + (item.W - sz) // 2, item.Y + (item.H - sz) // 2, sz)
+   }
+   /**
+    * Rotate or flip a selected picture shape (BMShape.Rotate/Flip post their own undo)
+    * @param {commonShape} ShapeObj
+    * @param {Integer} angle - +90/-90 (bar buttons), 0 for none
+    * @param {Integer} flip - 1 top/bottom, 2 left/right, 0 for none
+    */
+   Static _RotateFlip(ShapeObj, angle, flip, *) {
+      If (angle)
+         ShapeObj.Rotate(angle)
+      If (flip)
+         ShapeObj.Flip(flip)
+      ShapeObj.Gui.Dirty++
+      focusBorder.ShowSelected(true)   ; the border fits the new size (a rotate swaps W/H)
+   }
+   /**
+    * Send the selected shape to the back, or one step back (as the shape menu; no undo yet)
+    * @param {Integer} toBottom - true: to the back, false: one step
+    */
+   /**
+    * Renumber the snip's tags (scheme "") or give them all a label scheme (own undo)
+    * @param {commonShape} ShapeObj
+    */
+   Static _TagChange(ShapeObj, scheme, *) {
+      If (scheme = "")
+         Shapes.RenumberTags(ShapeObj.Gui)
+      Else
+         Shapes.SetTagScheme(ShapeObj.Gui, scheme)
+      ShapeSelect.SyncBorder()
+      this.Redraw()
+   }
+   /**
+    * @param {commonShape} ShapeObj
+    */
+   Static _ZOrder(ShapeObj, toBottom, *) {
+      If (toBottom)
+         ShapeObj.PushToBottom()
+      Else
+         ShapeObj.PushDown()
+      ShapeObj.Gui.Dirty++
+      focusBorder.ShowSelected(true)
+   }
+   /**
+    * Put a selected shape back to its own size: a picture's size, a pen stroke's size, a
+    * text's font size (undo: RESIZE_SHAPE)
+    * @param {commonShape} ShapeObj
+    */
+   Static _ResetSize(ShapeObj, *) {
+      ShapeObj.PostAction(UnDo.RESIZE_SHAPE)
+      ShapeObj.ResetSize()
+      ShapeObj.Gui.Dirty++
+      focusBorder.ShowSelected(true)
+   }
+   Static SnapConvertTip := "Convert to shape: strokes that look like a line, a rectangle or an ellipse become one"
+   /**
+    * Draw mode, pens: turn Convert to shape on or off for the strokes drawn next
+    */
+   Static _SnapToggle(*) {
+      Shapes.PenSnapShape := Shapes.PenSnapShape ? 0 : 1
+      this.Redraw()   ; the button's pressed look
+   }
+   /**
+    * Snap selected pen strokes to shapes (Shapes.ConvertPens, one undo step) and select
+    * what they became, with the strokes that stayed
+    * @param {Array} list - the selected shapes
+    */
+   Static _SnapConvert(list, *) {
+      snip := list.Length ? list[1].Gui : 0
+      done := Shapes.ConvertPens(list)
+      If NOT done.Count {
+         qTrayTip("No line, rectangle or ellipse found in the stroke" (list.Length > 1 ? "s" : ""), 2)
+         Return
+      }
+      sel := []
+      For ShapeObj in list
+         sel.Push(done.Get(ShapeObj, ShapeObj))
+      If (sel.Length = 1) {
+         ShapeSelect.Select(sel[1])
+         focusBorder.ShowSelected(true)
+      } Else
+         ShapeGroup.Select(snip, sel)
+   }
+   /**
+    * Duplicate the selected shape (as Ctrl-D / the shape menu) and select the copy, so the
+    * next click copies the copy
+    * @param {commonShape} ShapeObj
+    */
+   Static _Duplicate(ShapeObj, *) {
+      If (CloneObj := Shapes.Duplicate("lbutton", ShapeObj)) {
+         CloneObj.Gui.Dirty++
+         ShapeSelect.Select(CloneObj)
+         focusBorder.ShowSelected(true)
+      }
+   }
+   /**
+    * Turn a selected picture's drop shadow on or off (BMShape.ToggleShadow posts its own
+    * BITMAP_CHANGE undo)
+    * @param {commonShape} ShapeObj
+    */
+   Static _Shadow(ShapeObj, *) {
+      ShapeObj.ToggleShadow()
+      ShapeObj.Gui.Dirty++
+      focusBorder.ShowSelected(true)   ; the border fits the new size
+      this.Redraw()                    ; the button's pressed look
+   }
+   /**
+    * Make a selected picture's background color transparent (BMShape.TransparentBackground
+    * posts its own BITMAP_CHANGE undo)
+    * @param {commonShape} ShapeObj
+    */
+   Static _Transparent(ShapeObj, *) {
+      ShapeObj.TransparentBackground(1) ; Could be a setting, will force the color picker
+      ShapeObj.Gui.Dirty++
+      focusBorder.ShowSelected(true)
+   }
+   /**
+    * Color dots: one, or up to three overlapping ones for different colors. A bit smaller
+    * and higher when an opacity bar goes under them (item.Opa).
+    * @param {Ptr} G - Graphics of the bar's surface
+    * @param {Object} item - the Color or AltColor cell
+    * @param {Integer} edge - ARGB of the dots' outline
+    * @param {Array} [list] - RGB colors; default: _ColorsShown
+    */
+   Static _DrawColors(G, item, edge, list?) {
+      list := list ?? this._ColorsShown()
+      n    := Min(list.Length, 3)
+      small := (item.Opa ?? 0) != 0
+      dia  := this._Px(small ? 15 : 17), stp := this._Px(8)
+      X    := item.X + (item.W - dia - (n - 1) * stp) / 2
+      Y    := item.Y + this._Px(small ? 18 : 19)
+      pen  := GDIp.CreatePen(edge, Max(1, this.Scale))
+      Loop n {
+         brush := GDIp.BrushCreateSolid(0xFF000000 | list[A_Index])
+         GDIp.FillEllipse(G, brush, X, Y, dia, dia)
+         GDIp.DrawEllipse(G, pen, X, Y, dia, dia)
+         GDIp.DeleteBrush(brush)
+         X += stp
+      }
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Thin bar under the Color cell's dots showing its opacity (track filled up to the
+    * value; only the track when the selected shapes differ)
+    * @param {Ptr} G - Graphics of the bar's surface
+    * @param {Object} item - the Color cell (item.Opa: the opacity definition)
+    * @param {Ptr} bTrack - track brush
+    * @param {Ptr} bAccent - accent brush
+    */
+   Static _DrawOpacityBar(G, item, bTrack, bAccent) {
+      d     := item.Opa
+      value := this._Get(d, &mixed)
+      th    := Max(2, this._Px(3))
+      X     := item.X + this._Px(8), W := item.W - 2 * this._Px(8)
+      Y     := item.Y + item.H - th - this._Px(1)
+      GDIp.FillRoundedRectangle(G, bTrack, X, Y, W, th, th / 2)
+      If NOT mixed {
+         ; as a share of fully opaque (the percent shown), not of the slider's range
+         f := Constrain(0, 1, value / d.Range.Max)
+         GDIp.FillRoundedRectangle(G, bAccent, X, Y, Max(th, W * f), th, th / 2)
+      }
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

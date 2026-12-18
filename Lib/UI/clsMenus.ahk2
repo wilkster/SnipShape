@@ -1,0 +1,532 @@
+/************************************************************************
+ * @description Menu Class Wrapper for RMB menu
+ * @file clsMenus.ahk2
+ * @author Tom Wilkason - Derived from fantastic guru OG Snipper code
+ * @date 2024/04/20
+ * @version 1.0.0
+ ***********************************************************************/
+#include ..\Core\Settings.ahk2
+#include ..\Core\libMisc.ahk2
+#include ..\Graphics\clsBitmap.ahk2
+#include ..\Shapes\clsShapes.ahk2
+#include ..\Graphics\clsCursor.ahk2
+#include ..\Graphics\clsClipboard.ahk2
+#include clsButtonBar.ahk2
+#include ..\Shapes\clsShapeStyles.ahk2
+#include ..\Color\ColorPopDown.ahk2
+; #include Shapes\clsCommonShape.ahk2
+/**
+ * Static Class for menus
+ * @param None
+ * @returns None
+ */   
+Class SnipMenus {
+   Static csMenu := Menu()
+   Static SnipMenu := Menu()
+   Static ResizeCloneMenu := Menu()
+   Static ResizeMenu := Menu()
+   Static BitmapMenu := Menu()
+   Static OCRMenu := Menu()
+   Static UploadMenu := Menu()
+   Static EdgeMenu := Menu()
+   Static _edgeSnip := 0   ; snip the Export Edge menu is for (SyncEdgeMenu)
+   ; Resize Snip submenu zooms; the one matching the snip's zoom is checked (SyncResizeMenu)
+   Static ResizeScales := [0.23, 0.28, 0.33, 0.4, 0.5, 0.6, 0.70, 0.80, 1.0, 1.20, 1.4, 1.7, 2.0, 2.4, 2.9, 3.5, 4.2]
+   ; Paste items, added in Post only when the clipboard has that format (found by name)
+   Static PasteText   := HotKeys.Label("Paste Clipboard Text ({^v})")
+   Static PasteImage  := HotKeys.Label("Paste Clipboard Image ({^v})")
+   Static PasteShapes := HotKeys.Label("Paste Shapes ({^v})")
+   Static ButtonBarItem := HotKeys.Label("Button Bar ({F1})")   ; checked in SyncBB
+   /**
+    * Build all right-click context menus, submenus, and icons at parse time,
+    * and register the tray message handler
+    */
+   Static __New() {
+      handler := this.ContextSnipMenu_Handler.bind(this)   ; one handler for all the snip menu items
+      this.csMenu.AddEntry(HotKeys.Label('Copy Snip to Clipboard ({^c})'), handler, "Clipboard.ico")
+      this.csMenu.AddEntry(HotKeys.Label('Cut Snip to Clipboard ({^x})'), handler, "SnipShape.ico")
+      this.csMenu.AddEntry(HotKeys.Label("Duplicate Snip ({^d})"), handler, "Duplicate.ico")
+      this.csMenu.AddEntry(HotKeys.Label('Rename: ({F2})'), handler, "Edit.ico")
+      this.csMenu.AddEntry(HotKeys.Label('Save: ({^s})'), handler, "SaveAs.ico")
+      this.csMenu.AddEntry('Export Snip', handler, "SaveAs.ico")
+      ; Upload the rendered snip; the link goes on the clipboard (clsUpload)
+      this.csMenu.AddEntry("Upload Snip", this.UploadMenu, A_WinDir "\System32\shell32.dll", 14)
+      For s in Upload.Sites
+         this.UploadMenu.Add(s.Label, this.UploadMenu_Handler.Bind(this, s.Site))
+      ; This snip's export edge (also on the toolbar: right-click Copy or Save)
+      this.EdgeMenu.Add("Default", this.EdgeMenu_Handler.Bind(this))   ; renamed in SyncEdgeMenu
+      this.EdgeMenu.Add()
+      For edge in Snips.EdgeNames
+         this.EdgeMenu.Add(edge, this.EdgeMenu_Handler.Bind(this))
+      this.csMenu.AddEntry("Export Edge", this.EdgeMenu, "SaveAs.ico")
+      this.csMenu.Add()
+
+      this.csMenu.AddEntry("OCR Text", this.OCRMenu, "OCR.ico")
+      this.OCRMenu.AddEntry(HotKeys.Label('OCR Text Lines to Clipboard ({^r})'), handler, "Ocr.ico")
+      this.OCRMenu.AddEntry('OCR Text Words to Clipboard', handler, "Ocr.ico")
+      this.OCRMenu.AddEntry(HotKeys.Label('OCR Text Table to Clipboard ({^t})'), handler, "Ocr.ico")
+
+      this.csMenu.AddEntry("Snip Effects", this.BitmapMenu, "screenshot.ico")
+      this.BitmapMenu.AddEntry("Rotate +90", handler, "rotateRight.ico") ;
+      this.BitmapMenu.AddEntry("Rotate -90", handler, "RotateLeft.ico")
+      this.BitmapMenu.AddEntry("Rotate +45", handler, "rotateRight.ico")
+      this.BitmapMenu.AddEntry("Rotate -45", handler, "RotateLeft.ico")
+      this.BitmapMenu.AddEntry("Flip Horizontal", handler, "flipHorz.ico")
+      this.BitmapMenu.AddEntry("Flip Vertical", handler, "flipVert.ico")
+      this.BitmapMenu.Add()
+
+      this.BitmapMenu.AddEntry(HotKeys.Label('Invert Snip ({^i})'), handler, "screenshot.ico")
+      this.BitmapMenu.AddEntry(HotKeys.Label('Grayscale Snip ({^g})'), handler, "screenshot.ico")
+      this.BitmapMenu.AddEntry(HotKeys.Label('B&W Snip ({^b})'), handler, "screenshot.ico")
+      this.BitmapMenu.AddEntry(HotKeys.Label('Stretch Contrast ({^l})'), handler, "screenshot.ico")
+      this.BitmapMenu.AddEntry("Trim Transparent Edges", handler, "Crop.cur")
+      this.BitmapMenu.AddEntry('Replace Background Color', handler, "colors.ico")
+      this.BitmapMenu.AddEntry("Pick Background Color", handler, "EyeDropper.ico") ; 
+      this.BitmapMenu.AddEntry("Make Background Color Transparent", handler, "Transparent.ico")
+
+      ; Note, these two are renamed with current file name in Post
+      this.csMenu.AddEntry("Resize Snip", this.ResizeMenu, "Resize.ico")
+      ; Resize Submenu
+      For Val in this.ResizeScales {
+         this.ResizeMenu.Add(round(val*100) . "%", this.rescale.bind(this,val))
+      }
+      this.csMenu.Add()
+      ; this.csMenu.Add() ;14
+      this.csMenu.AddEntry("Minimize This Snip", handler, "Minimize.ico")
+      this.csMenu.AddEntry(HotKeys.Label("Minimize All Snips ({^Down})"), handler, "Minimize.ico")
+      this.csMenu.AddEntry(HotKeys.Label("Restore Other Snips ({^Up})"), handler, "Restore.ico")
+      this.csMenu.Add() ;12
+      this.csMenu.AddEntry(HotKeys.Label("Clear all Shapes ({+Del})"), handler, "Clear.ico")
+      ; Don't rename this ust here
+      this.csMenu.AddEntry(this.ButtonBarItem, handler, "BBClose.ico") ;15
+      ; Submenus
+      this.csMenu.Add() ;16
+      ; IDEA - Can we inhibit paste text/bitmap if none is available on the clipboard     
+      ; this.csMenu.AddEntry("Paste Shape from Clipboard (Ctrl-V)", handler, "Paste.ico")
+      ; Picture shapes (stickies) are on the toolbar (StickyBar); Ctrl-P opens the file dialog
+      this.csMenu.AddEntry(HotKeys.Label("Open Saved Snips ({^o})"), Snips.OpenSnipDialog.Bind(this), "Edit.ico")
+      this.csMenu.AddEntry(HotKeys.Label("Open History ({OpenHistory})"), Snips.OpenHistoryDialog.Bind(this), "History.ico")
+      this.csMenu.Add('')
+      this.csMenu.AddEntry(HotKeys.Label("Close This Snip ({Esc})"), handler, "Close.ico") ;17
+      this.csMenu.AddEntry("&Close All Snips", handler, "Close.ico") ;18
+      logGDI("Completed Loading Snip Menus")
+      ; Handle tray clicks
+      OnMessage(0x404, this.TrayMessage.Bind(this)) ; NOTIFY_ICON
+   }
+   /**
+    * Dispatch right-click context menu selections to the appropriate Snips action
+    * @param {String} ItemName - Display text of the selected menu item
+    * @param {Integer} ItemPos - Position of the selected item in the menu
+    * @param {Object} MyMenu - The Menu object that triggered the callback
+    */
+   Static ContextSnipMenu_Handler(ItemName, ItemPos, MyMenu) {
+      hWnd := WinExist("A")
+      SnipObj := Snips.GetGuiObj(hWnd)
+      Switch {
+         ; First: these carry the snip's name, which could match a later case
+         Case ItemName ~= "^Rename:": SnipObj.Rename()
+         Case ItemName ~= "Copy Snip to Clipboard": SnipObj.Snip2Clipboard()                           
+         Case ItemName ~= "Cut Snip to Clipboard": 
+            if (sw := WinExist("A")) {
+               SnipObj.Snip2Clipboard()
+               Snips.Close(SnipObj, 0)
+            }
+
+         Case ItemName ~= "Flip Horizontal": SnipObj.RotateFlipSnip(0, 2)
+         Case ItemName ~= "Flip Vertical": SnipObj.RotateFlipSnip(0, 1)
+         Case ItemName = "Rotate +90": SnipObj.RotateFlipSnip(90, 0)
+         Case ItemName = "Rotate -90": SnipObj.RotateFlipSnip(-90, 0)
+         Case ItemName = "Rotate +45": SnipObj.RotateFlipSnip(45, 0)
+         Case ItemName = "Rotate -45": SnipObj.RotateFlipSnip(-45, 0)
+
+         Case ItemName ~= "Invert Snip": SnipObj.TransformSnip(1)
+         Case ItemName ~= "Grayscale Snip": SnipObj.TransformSnip(2)
+         Case ItemName ~= "B&W Snip": SnipObj.TransformSnip(3)
+         Case ItemName ~= "Stretch Contrast": SnipObj.StretchSnip()
+         Case ItemName = "Trim Transparent Edges": SnipObj.TrimTransparentEdges()
+         Case ItemName ~= "Replace Background Color": SnipObj.ReplaceSnipBGColor(this.MenuX, this.MenuY, "dialog")
+         Case ItemName ~= "Pick Background Color": SnipObj.ReplaceSnipBGColor(this.MenuX, this.MenuY, "picker")
+         Case ItemName = "Make Background Color Transparent": SnipObj.TransparentSnipBGColor(this.MenuX, this.MenuY)
+
+         Case ItemName ~= "OCR Text Lines": Snips.OCRSnipToClipboard(hWnd,15)                           
+         Case ItemName ~= "OCR Text Words": Snips.OCRSnipToClipboard(hWnd,12)                           
+         Case ItemName ~= "OCR Text Table": Snips.OCRSnipToClipboard(hWnd,14)                           
+         Case ItemName ~= "Save:": SnipObj.Snip2File(SETTINGS.SavePath_Image)                            
+         Case ItemName ~= "Export Snip": SnipObj.Snip2File("")                            
+         Case ItemName ~= "Duplicate": SnipObj.CloneAndScaleSnip(1.0)
+         Case ItemName ~= "Minimize This": SnipObj.Minimize()
+         Case ItemName ~= "Minimize All": Snips.MinimizeAll()                                                   
+         Case ItemName ~= "Restore": Snips.RestoreAll()                                                   
+         Case ItemName ~= "Clear all":
+             SnipObj.PostClearAllShapes()
+             SnipObj.ClearAllShapes(true)
+         Case ItemName ~= "Button Bar": 
+            if ButtonBar.Enabled {
+               ButtonBar.Hide(0)
+            } else {
+               ButtonBar.Show(0,1)
+            }
+            this.SyncBB()
+         Case ItemName ~= "Close This Snip": Snips.Close(SnipObj)                                                   
+         Case ItemName ~= "Close All Snips": Snips.CloseAll()                                                    
+         Case ItemName ~= "Paste Clipboard Text": Shapes.PasteNewShape(1, 0, this.MenuX, this.MenuY)
+         Case ItemName ~= "Paste Clipboard Image": Shapes.PasteNewShape(0, 1, this.MenuX, this.MenuY)
+         Case ItemName ~= "Paste Shapes": Shapes.PasteShapes(SnipObj, this.MenuX, this.MenuY)
+         Default:
+      }
+   }
+
+   /**
+    * Upload Snip submenu: upload the active snip to the site
+    * @param {String} site - Upload.Sites site name
+    */
+   Static UploadMenu_Handler(site, *) {
+      If (SnipObj := Snips.GetGuiObj(WinExist("A")))
+         Upload.Snip(SnipObj, site)
+   }
+
+   /**
+    * Make the Export Edge menu show a snip's choice before it is shown: the first item
+    * names the tray default and is checked when the snip follows it; otherwise the
+    * snip's own edge is checked
+    * @param {GuiSnip} SnipObj
+    */
+   Static SyncEdgeMenu(SnipObj) {
+      this._edgeSnip := SnipObj
+      this.EdgeMenu.Rename("1&", "Default (" Snips.ExportEdge ")")
+      own := SnipObj.HasOwnEdge
+      this._CheckItem(this.EdgeMenu, "1&", NOT own)
+      For edge in Snips.EdgeNames
+         this._CheckItem(this.EdgeMenu, edge, own AND SnipObj.ExportEdge = edge)
+   }
+   /**
+    * Check the Resize Snip entry that matches the snip's zoom (none if no entry matches)
+    * @param {GuiSnip} SnipObj
+    */
+   Static SyncResizeMenu(SnipObj) {
+      For i, val in this.ResizeScales
+         this._CheckItem(this.ResizeMenu, i "&", Abs(SnipObj._zoom - val) < 0.005)
+   }
+   ; Check or uncheck a menu item
+   Static _CheckItem(m, item, on) {
+      If (on)
+         m.Check(item)
+      Else
+         m.UnCheck(item)
+   }
+   /**
+    * Export Edge menu: set the edge of the snip it was shown for (the snip menu's or the
+    * toolbar's); "Default (...)" makes it follow the tray default again
+    */
+   Static EdgeMenu_Handler(ItemName, *) {
+      If NOT (SnipObj := this._edgeSnip)
+         Return
+      this._edgeSnip := 0
+      Try {
+         If NOT Snips.IsValid(SnipObj.hWnd)   ; closed meanwhile (a destroyed snip's hWnd throws)
+            Return
+      } Catch
+         Return
+      SnipObj.ExportEdge := (ItemName ~= "^Default") ? "" : ItemName
+      qToolTip("Export edge: " SnipObj.ExportEdge (SnipObj.HasOwnEdge ? "" : " (default)"), 1500)
+   }
+   /**
+    * Build and display the right-click context menu for a snip picture control.
+    * Dynamically updates the Rename/Save labels with the current snip basename,
+    * and conditionally inserts clipboard paste entries.
+    * Called in the context of the GuiSnip, so avoid using `this` for GUI references.
+    * @param {GuiSnip} SnipObj
+    * @param {Gui.Control} GuiCtrlObj - The picture control that received the right-click
+    * @param {Integer} Item - Item index (unused)
+    * @param {Integer} IsRightClick - Non-zero if triggered by a right-click
+    * @param {Integer} menuX - Window-relative X coordinate where the menu was invoked
+    * @param {Integer} menuY - Window-relative Y coordinate where the menu was invoked
+    */
+   Static Post(SnipObj, GuiCtrlObj, IsRightClick, menuX, menuY, *) {
+      if (GuiCtrlObj) ; Item will be the child object, we don't want one
+         Return
+      ; Get cursor location to place pictures if needed
+      MouseGetWindowPos(SnipObj.hWnd, &mX, &mY)
+      this.menuX := mX
+      this.menuY := mY
+      ; Sync the button bar state
+      this.SyncBB()
+      Try this.csMenu.Delete(this.PasteText)
+      Try this.csMenu.Delete(this.PasteImage)
+      Try this.csMenu.Delete(this.PasteShapes)
+      ; Add Menu entries and icons only if we have that format available
+      ; Position: after "Button Bar (F1)" (counts the Export Edge entry)
+      If Clipboard.hasText() {
+         this.csMenu.Insert("20&", this.PasteText,this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.SetEntryIcon(this.PasteText, "Paste.ico")
+      }
+      If Clipboard.hasImage() {
+         this.csMenu.Insert("20&", this.PasteImage,this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.SetEntryIcon(this.PasteImage, "Paste.ico")
+      }
+      ; Shapes copied in SnipShape: first, as Ctrl-V pastes them before text or a picture
+      If Clipboard.hasShapes() {
+         this.csMenu.Insert("20&", this.PasteShapes,this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.SetEntryIcon(this.PasteShapes, "Paste.ico")
+      }
+      ; NOTE Keep positional rename since menu is renamed dynamically
+      this.csMenu.Rename('4&', "Rename: "  SnipObj.BaseName HotKeys.Label(" ({F2})"))
+      this.csMenu.Rename('5&', "Save: "  SnipObj.BaseName HotKeys.Label(" ({^s})"))
+      this.SyncEdgeMenu(SnipObj)
+      this.SyncResizeMenu(SnipObj)
+
+      ; Show the menu
+      this.csMenu.Show()
+      ; Blocks here
+   }
+   /**
+    * Synchronize the Button Bar menu item checkmark with the current ButtonBar enabled state
+    */
+   Static SyncBB() {
+      if (ButtonBar.Enabled)
+         this.csMenu.Check(this.ButtonBarItem)
+      else
+         this.csMenu.UnCheck(this.ButtonBarItem)
+   }
+   /**
+    * Clone and rescale the active snip to the selected percentage from the resize submenu
+    * @param {Float} Val - Scale factor (e.g. 0.5 for 50%, 2.0 for 200%)
+    * @param {String} ItemName - Display text of the selected menu item (unused)
+    * @param {Integer} ItemPos - Position of the item in the submenu (unused)
+    * @param {Object} MyMenu - The Menu object that triggered the callback (unused)
+    */
+   Static rescale(Val, ItemName, ItemPos, MyMenu) {
+      if (SnipObj := Snips.GetGuiObj())
+         SnipObj.ScaleSnip(-Val)
+   }   
+   /**
+    * WM_INITMENUPOPUP message handler — applies the dark mode theme to menu popups
+    * on systems running Windows in dark mode, to prevent a white flash on slow computers.
+    * @param {Integer} wParam - Handle to the menu about to be shown
+    * @param {Integer} lParam - Additional message data (unused)
+    * @param {Integer} uMsg - Message identifier (0x117)
+    * @param {Integer} hWnd - Handle of the window that owns the menu (unused)
+    */
+   Static WM_INITMENUPOPUP(wParam, lParam, uMsg, hWnd) {
+      ; 376309965, 0, 279, 5245486
+      Static DarkMode := GetWindowsTheme()
+      if (DarkMode)
+         SetControlTheme(wParam, "DarkMode_Explorer")
+   }
+   
+   /**
+    * Handle Windows tray icon notification messages (WM_APP+4 / 0x404).
+    * Left-click shows the Snips tray menu; double-click reloads the script (development aid);
+    * balloon notification clicks paste the clipboard image into a new snip.
+    * @param {Integer} wParam - Handle of the window that owns the tray icon
+    * @param {Integer} lParam - Notification event code (e.g. 0x202 left-click, 0x203 double-click)
+    * @param {Integer} uMsg - Message identifier (0x404)
+    * @param {Integer} hWnd - Handle of the taskbar window receiving the message
+    */
+   Static TrayMessage(wParam, lParam, uMsg, hWnd) {
+      ; Easy reload script - mostly for development
+      if (hwnd != A_ScriptHwnd)
+		   return
+      Switch lParam {
+         Case 0x202:   ; user left-clicked tray icon
+           Snips.TrayMenu.Show()
+            ; Comment out if not debugging
+         Case 0x203:   ; user double left-clicked tray icon
+            ToolTip("Reloading")
+            Reload
+            ; If reload failed it will pass thru here
+            Sleep(6000)
+            TrayTip("Reload Failed")
+            SetTimer(TrayTip,-3000)
+            SoundBeep(600, 200)
+         Case 0x204:   ; user right-clicked tray icon
+         Case 0x208:   ; user middle-clicked tray icon
+         Case 1026:  ; NIN_BALLOONSHOW - Sent when the balloon is shown (balloons are queued)
+         Case 1027:  ; NIN_BALLOONHIDE - Sent when the balloon automatically disappears
+         Case 1028:  ; NIN_BALLOONTIMEOUT - Notification timed out or was closed or right-clicked
+         Case 1029:  ; NIN_BALLOONUSERCLICK - User clicked on the notification
+            ; Force focus to the desktop to help with snip activation after tray message click
+            ; BUG - AHK 2.1 Alpha Work around
+            WinExist("ahk_class Progman") ? (WinActivate() ?? 0)  : (WinActivate("ahk_class WorkerW") ?? 0)
+            If ( NOT (hWnd := Snips.Clipboard2Snip())) {
+               qTrayTip("No image on the clipboard to edit", 2)
+            } Else {
+               ButtonBar.Show(hWnd)
+            }
+         Default:
+      }
+   }
+
+}
+
+/**
+ * Handles right-click context menus for individual shape objects on a snip.
+ * Menu entries are built dynamically based on the shape type and source.
+ */
+Class ShapeMenus {
+   /**
+    * Build and display the right-click context menu for a shape control: only what the
+    * shape bar doesn't have (copy its style, paste a copied one). Nothing is shown when
+    * none of it applies.
+    * @param {commonShape} ShapeObj - The shape object that received the right-click
+    * @param {Integer} Item - Item index (unused)
+    * @param {Integer} IsRightClick - Non-zero if triggered by a right-click
+    * @param {Integer} menuX - Window-relative X coordinate where the menu was invoked
+    * @param {Integer} menuY - Window-relative Y coordinate where the menu was invoked
+    */
+   Static ShapeRMB(ShapeObj, Item, IsRightClick, menuX, menuY) {
+      Static shapeMenu   := Menu()
+      ; AutoHotkey picks the control by its rectangle, but Windows' hit test (as for a
+      ; left click) skips a layered shape's clear pixels: ask it what is really under the
+      ; mouse. Another shape there gets the menu; the bare snip gets the snip menu.
+      If (IsRightClick) {
+         pt := Buffer(8)
+         DllCall("GetCursorPos", "Ptr", pt)
+         hit := GuiCtrlFromHwnd(DllCall("WindowFromPoint", "Int64", NumGet(pt, "Int64"), "Ptr")) ?? 0
+         If (hit != ShapeObj) {
+            If NOT (hit AND hit.HasProp("Shape") AND hit.Gui = ShapeObj.Gui) {
+               SnipMenus.Post(ShapeObj.Gui, 0, Item, IsRightClick, menuX, menuY)
+               Return
+            }
+            ShapeObj := hit
+         }
+      }
+      shapeMenu.Delete()
+      ; Lines and arrows: curve points where the mouse is. Ctrl+right-click adds one there
+      ; (on a point's handle: removes it) with no menu; the menu has the same, plus Straighten.
+      hasCurve := false
+      If (ShapeObj is LineShape AND ShapeObj.Bendable) {
+         mX := mY := "", curveAt := 0
+         If (IsRightClick) {
+            MouseGetWindowPos(ShapeObj.Gui.hWnd, &mX, &mY)
+            curveAt := ShapeObj.CurvePointAt(mX, mY)
+         }
+         If (IsRightClick AND GetKeyState("Ctrl", "P")) {
+            If (curveAt)
+               ShapeMenus.CurveEdit(ShapeObj, "Remove", curveAt)
+            Else
+               ShapeMenus.CurveEdit(ShapeObj, "Add", mX, mY)
+            Return
+         }
+         If (curveAt)
+            shapeMenu.AddEntry("Remove Curve Point", (*) => ShapeMenus.CurveEdit(ShapeObj, "Remove", curveAt), "Clear.ico")
+         Else If (ShapeObj.CurveList.Length < LineShape.MaxCurvePts)
+            shapeMenu.AddEntry("Add Curve Point (Ctrl+Right-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Add", mX, mY), "AddControl.ico")
+         If (ShapeObj.IsCurved)
+            shapeMenu.AddEntry("Straighten (Double-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Straighten"), "Reset.ico")
+         hasCurve := true
+      } Else If (ShapeObj is LineShape AND ShapeObj.NotchMoved) {
+         ; Bracket: its tip back to the default place and depth
+         shapeMenu.AddEntry("Reset Tip (Double-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Straighten"), "Reset.ico")
+         hasCurve := true
+      }
+      ; Everything about the shape itself is on the shape bar (click the shape): properties,
+      ; Edit, rotate/flip, Duplicate, Copy, Delete, and in its ... menu reset, z-order,
+      ; transparent background and the tag numbering. Here: copy its style to paste onto
+      ; other shapes (or a group, from the group box's menu).
+      If (hasCurve AND (ShapeStyles.CanCopy(ShapeObj) OR ShapeStyles.CanPaste(ShapeObj)))
+         shapeMenu.Add()   ; separator
+      If ShapeStyles.CanCopy(ShapeObj) {
+         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Copy Style", "colors.ico")
+         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Set Shape Defaults", "SetImage.ico")
+         If ShapeStyles.CanReset(ShapeObj)
+            ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Reset to Shape Defaults", "Reset.ico")
+      }
+      If ShapeStyles.CanPaste(ShapeObj)
+         ShapeMenus.AddEntry(shapeMenu, ShapeObj, "Paste Style (from " ShapeStyles.Copied.Name ")", "Paste.ico")
+      ; Nothing for this shape: no menu
+      If (DllCall("GetMenuItemCount", "Ptr", shapeMenu.Handle) <= 0)
+         Return
+      ; Blocks here
+      shapeMenu.Show()
+      shapeMenu.Delete()
+   }
+   /**
+    * Paste the copied style onto shapes of a snip (ShapeStyles.PasteStyle), then what any
+    * change of shapes needs: the selection's border or group box, the shape bar's values,
+    * the snip marked changed, the auto clipboard copy
+    * @param {GuiSnip} snip
+    * @param {Array} list - shapes on it
+    * @param {Object} [style] - style to paste (ShapeStyles.DefaultStyle); omit for the copied one
+    */
+   Static PasteStyle(snip, list, style := 0) {
+      If NOT ShapeStyles.PasteStyle(list, style)
+         Return
+      If (ShapeGroup.Active AND ShapeGroup.SnipObj = snip) {
+         ShapeGroup._Changed()
+      } Else {
+         ShapeSelect.SyncBorder()
+         snip.Dirty++
+         If (Snips.UpdateClipboard) {
+            snip.Snip2Clipboard()
+            snip.flashBorder()
+         }
+      }
+      ShapeBar.Redraw()
+   }
+   /**
+    * Change a line/arrow's curve points (shape menu, Ctrl+right-click), then what any
+    * shape change needs: the focus border, the snip marked changed, the auto clipboard copy
+    * @param {LineShape} ShapeObj
+    * @param {String} what - "Add" (at X/Y), "Remove" (point number in X) or "Straighten"
+    *   (a bracket: its tip back to the default)
+    * @param {Number|String} [X=""] - Snip X of the click ("" = no position), or the point number
+    * @param {Number|String} [Y=""] - Snip Y of the click
+    * @returns {Integer} true if the shape changed
+    */
+   Static CurveEdit(ShapeObj, what, X := "", Y := "") {
+      Switch what {
+         Case "Add":
+            done := ShapeObj.AddCurvePoint(X, Y)
+            If (NOT done AND ShapeObj.CurveList.Length >= LineShape.MaxCurvePts)
+               qToolTip("A line can have up to " LineShape.MaxCurvePts " curve points")
+         Case "Remove":     done := ShapeObj.RemoveCurvePoint(X)
+         Case "Straighten": done := ShapeObj.Straighten()
+         Default:           done := false
+      }
+      If (done) {
+         snip := ShapeObj.Gui
+         snip.Dirty++
+         If (Snips.UpdateClipboard) {
+            snip.flashBorder()
+            snip.Snip2Clipboard()
+         }
+      }
+      Return done ? true : false
+   }
+   /**
+    * Add a menu entry with an optional icon to a shape context menu
+    * @param {Menu} Menu - The Menu object to add the entry to
+    * @param {commonShape} shapeObj - The shape object the menu action will operate on
+    * @param {String} title - Display text for the new menu item
+    * @param {String} [icon=""] - Icon file name (Settings.Asset) to display; omit for no icon
+    */
+   Static AddEntry(Menu, shapeObj, title, icon:="") {
+      Menu.AddEntry(title, ShapeMenus.ContextShapeMenu_Handler.bind(this, shapeObj), icon)
+   }
+   /**
+    * Dispatch shape context menu selections to the appropriate shape action
+    * @param {commonShape} shapeObj - The shape object the selected action applies to
+    * @param {String} ItemName - Display text of the selected menu item
+    * @param {Integer} ItemPos - Position of the selected item in the menu
+    * @param {Object} MyMenu - The Menu object that triggered the callback
+    */
+   Static ContextShapeMenu_Handler(shapeObj, ItemName, ItemPos, MyMenu) {
+      Switch {
+         Case ItemName = "Copy Style":
+            ShapeStyles.CopyStyle(shapeObj)
+            qToolTip("Style copied: right-click another shape (or a group) to paste it")
+         Case ItemName ~= "^Paste Style":
+            ShapeMenus.PasteStyle(shapeObj.Gui, [shapeObj])
+         Case ItemName = "Set Shape Defaults":
+            ShapeStyles.SetDefaultsFrom(shapeObj)
+            ShapeBar.Redraw()   ; in a drawing mode it shows the defaults
+            qToolTip("New " RegExReplace(shapeObj.ShapeName, "\s*-.*$") " shapes will look like this one")
+         Case ItemName = "Reset to Shape Defaults":
+            ShapeMenus.PasteStyle(shapeObj.Gui, [shapeObj], ShapeStyles.DefaultStyle(shapeObj))
+         Default:
+      }
+      MyMenu.delete()
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

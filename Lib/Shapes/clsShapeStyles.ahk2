@@ -1,0 +1,479 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description Table of the shape style properties (thickness, opacity, fonts...)
+ *
+ * One entry per style default. It says where the default is kept, which shapes use
+ * it, which property of a shape it sets, and how it can be edited (value list, slider
+ * range). The shape bar (ShapeBar) is built from it: in draw mode it edits the
+ * defaults, with shapes selected the shapes' own values. (The toolbar's category
+ * right-click menus that also used it were removed 2026-11-26.)
+ * Lookups are by shape type number, so they work before a shape exists (draw mode).
+ *
+ * To add a property: read its default in Shapes or TextShape, save it in
+ * SaveSettings and add an entry in Build.
+ * A property set on existing shapes must also be in commonShape.StyleProps (undo).
+ ***********************************************************************/
+#include ..\Core\Settings.ahk2
+#include ..\Core\libMisc.ahk2
+#include clsShapes.ahk2
+Class ShapeStyles {
+   Static Defs     := Map()   ; key -> definition (see Build)
+   Static Order    := []      ; keys in display order
+
+   /**
+    * Build the table. Called by Shapes.__New once the shape numbers, the defaults
+    * and the font list exist.
+    *
+    * Definition properties:
+    *   Key    - name of the default (a static property of Owner)
+    *   Owner  - class holding the default (Shapes or TextShape)
+    *   Title  - short name (shape bar)
+    *   Param  - what is being set. Keys with the same Param are the same property of
+    *            different shape types (arrow and line thickness are both "Thickness")
+    *   Prop   - shape property it sets, "" if it only affects new shapes
+    *   For    - shape types that use it (Map, shape number -> 1)
+    *   Apply  - how it is set on an existing shape: "Style" = SetStyle with
+    *            UnDo.SHAPE_STYLE; "Text" = font property (UnDo.TEXT_CHANGE);
+    *            "" = new shapes only
+    *   Scale  - a changed default scales the shape's value by new/old rather than
+    *            replacing it (thickness, blur amount: keeps Alt and Up/Down sizing)
+    *   Values - choices offered in menus
+    *   Range  - {Min, Max, Step} for a slider, 0 if it is a list
+    *   Unit   - "px", "pt", "alpha" (0-255), "x" (factor), "%", "color" (RGB, color cell),
+    *            "check" (0/1, check box cell) or ""
+    *   Labels - Map value -> text the shape bar shows for it, 0 = the value itself
+    *   Show   - how the shape bar shows a list: "" = name and drop-down menu,
+    *            "Segments" = a picture per value side by side, click one (StylePics),
+    *            "Gallery" = the current value's picture, click: a popup grid (PickPop),
+    *            "Slider" = a narrow cell, click: presets and a slider in a popup (SliderPop)
+    *   Presets - values the slider popup offers as buttons, 0 = none
+    *   NoneValue - Segments: the value shown as no segment selected (a click on the
+    *            selected one sets it), "" = every value is a segment
+    */
+   Static Build() {
+      S := Shapes
+      ; Shape types
+      outlined := [S.SHAPE_OARROW, S.SHAPE_ODARROW, S.SHAPE_TAPARROW, S.SHAPE_ARCARROW]
+      arrows   := [S.SHAPE_ARROW, outlined*]
+      lines    := [S.SHAPE_LINE, S.SHAPE_CONNECT, S.SHAPE_BRACKET]
+      body     := [S.SHAPE_RECT, S.SHAPE_RORECT, S.SHAPE_ELLIPSE]
+      pens     := [S.SHAPE_PEN, S.SHAPE_WIDEPEN]
+      fillText := [S.SHAPE_FILLTEXT, S.SHAPE_LEFTARROWTEXT, S.SHAPE_RIGHTARROWTEXT]
+      fillFont := [S.SHAPE_TEXT, fillText*]
+      tag      := [S.SHAPE_TAG]
+      olText   := [S.SHAPE_OLTEXT]
+      ; Text whose opacity can be set: not tags, their label is always opaque black or white
+      opacText := [fillFont*]
+      opacText.Push(S.SHAPE_OLTEXT)
+      lineBody := [lines*]
+      lineBody.Push(body*)
+      outBody  := [outlined*]
+      outBody.Push(body*)
+      hlPens   := [S.SHAPE_HILITER, S.SHAPE_WHITEOUT, S.SHAPE_SMUDGE]
+      ; Choices used more than once
+      opacity  := [128, 200, 250, 255]
+      opacity0 := [0, 32, 64, 96, 128, 144, 160, 176, 192, 224, 255]
+      thin     := [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12]
+      smooth   := ["Extreme", "Very High", "High", "Medium", "Low", "Minimal", "None"]
+      sizes    := [8, 10, 12, 13, 14, 15, 16, 17, 18, 20, 24, 28, 32]
+
+      ; Arguments: key, title, param, prop, shapes, values, range, unit, scale, owner
+      ; Arrow ends, the two heads first (drawn by commonShape.SetArrowCaps)
+      arrowEnds := ["Arrow", "Open Arrow", "Flat", "Round", "Pointed", "Circle", "Square", "Diamond"]
+      this._Style("ArrowStart",         "Start", "ArrowStart", "ArrowStart", [S.SHAPE_OARROW, S.SHAPE_ARCARROW], arrowEnds, 0, "")
+      this._Style("ArrowEnd",           "End",   "ArrowEnd",   "ArrowEnd",   [S.SHAPE_OARROW, S.SHAPE_ARCARROW], arrowEnds, 0, "")
+      ; Connector ends: an arrow head (as the arrow's) or a circle
+      this._Style("ConnectStart",       "Start", "ConnectStart", "ConnectStart", [S.SHAPE_CONNECT], ["Arrow", "Circle"], 0, "")
+      this._Style("ConnectEnd",         "End",   "ConnectEnd",   "ConnectEnd",   [S.SHAPE_CONNECT], ["Arrow", "Circle"], 0, "")
+      ; Bracket form: straight with a triangle tip, or a curly brace (same points)
+      this._Style("BracketForm",        "Form",  "BracketForm",  "BracketForm",  [S.SHAPE_BRACKET], ["Bracket", "Brace"], 0, "")
+      ; Line type (solid, dashed, dotted...): the shape bar shows line glyphs for the names
+      ; (Labels). Not the tapered arrow: it is a filled shape, not a line.
+      lineTypes := commonShape.LineTypeNames
+      this._Style("ArrowLineType",      "Line", "LineType", "LineType", [S.SHAPE_ARROW, S.SHAPE_OARROW, S.SHAPE_ARCARROW], lineTypes, 0, "")
+      this._Style("ShapeLineType",      "Line", "LineType", "LineType", lineBody, lineTypes, 0, "")
+      this._Style("PenLineType",        "Line", "LineType", "LineType", pens, lineTypes, 0, "")   ; Pen and Wide Pen
+      this.Defs["ArrowLineType"].Labels := commonShape.LineTypeGlyphs
+      this.Defs["ShapeLineType"].Labels := commonShape.LineTypeGlyphs
+      this.Defs["PenLineType"].Labels := commonShape.LineTypeGlyphs
+      ; Thickness
+      this._Style("rawLineThickness",   "Thickness", "Thickness", "shapeThickness", lineBody, thin, [0.5, 20, 0.5], "px", true)
+      this._Style("arrowLineThickness", "Thickness", "Thickness", "shapeThickness", arrows, [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20], [1, 30, 0.5], "px", true)
+      this._Style("penLineThickness",   "Thickness", "Thickness", "shapeThickness", [S.SHAPE_PEN], thin, [0.5, 20, 0.5], "px", true)
+      this._Style("widePenThickness",   "Thickness", "Thickness", "shapeThickness", [S.SHAPE_WIDEPEN], [2, 4, 6, 8, 10, 12, 14, 18, 24, 30], [2, 40, 1], "px", true)
+      ; highlighter, whiteout and smudge share it
+      this._Style("highLightThickness", "Thickness", "Thickness", "shapeThickness", hlPens, [10, 12, 14, 16, 18, 20, 24, 28, 32, 36], [4, 60, 1], "px", true)
+      ; Rectangle corners: radius = shorter side x 0.05 x Roundness (0 square, 10 round ends)
+      this._Style("Roundness",          "Roundness", "Roundness", "Roundness", [S.SHAPE_RORECT], [0, 0.5, 1, 2, 3, 5, 7.5, 10], [0, 10, 0.1], "")
+      ; Tapered arrow tail: a flat start this % of the shaft width at the head's base (0 = a point)
+      this._Style("TailFactor",         "Tail Factor", "TailFactor", "TailFactor", [S.SHAPE_TAPARROW], [0, 10, 20, 30, 40, 50, 60, 80, 100], [0, 100, 1], "%")
+      ; Blur and pixelate: one amount in picture pixels (normalized in ObscureShape), so the
+      ; same Param: a group of both shares the cell and the Type list keeps the value
+      amount := [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60]
+      this._Style("PixelateBlockSize",  "Block Size", "Amount", "Factor", [S.SHAPE_PIXELATE], amount, [1, 60, 1], "", true)
+      this._Style("BlurDivisor",        "Blur Amount", "Amount", "Factor", [S.SHAPE_BLUR, S.SHAPE_GAUS_BLUR, S.SHAPE_SMUDGE], amount, [1, 60, 1], "", true)
+      ; Magnifier: its form, how much it enlarges (Factor, as the wheel changes it) and its
+      ; border (Thickness and Opacity Params, shared with lines and boxes in a group)
+      magnify := [S.SHAPE_MAGNIFY]
+      this._Style("MagnifyForm",        "Shape", "MagnifyForm", "MagnifyForm", magnify, ["Rectangle", "Ellipse"], 0, "")
+      this._Style("MagnifyFactor",      "Magnify", "Magnify", "Factor", magnify, [1.5, 2, 2.5, 3, 4, 5, 6, 8], [1, 10, 0.25], "x")
+      this._Style("magnifyThickness",   "Border Width", "Thickness", "shapeThickness", magnify, [0, 1, 2, 3, 4, 5, 6, 8, 10], [0, 20, 0.5], "px")
+      this._Style("magnifyOpacity",     "Border Opacity", "Opacity", "shapeOpacity", magnify, [0, 64, 128, 192, 255], [0, 255, 1], "alpha")
+      ; Opacity (slider minimum 16: a fully transparent shape could not be found again)
+      this._Style("shapeOpacity",       "Opacity", "Opacity", "shapeOpacity", lineBody, opacity, [16, 255, 1], "alpha")
+      this._Style("arrowOpacity",       "Opacity", "Opacity", "shapeOpacity", arrows, opacity, [16, 255, 1], "alpha")
+      this._Style("penOpacity",         "Opacity", "Opacity", "shapeOpacity", pens, opacity, [16, 255, 1], "alpha")
+      this._Style("highlightOpacity",   "Opacity", "Opacity", "shapeOpacity", [S.SHAPE_HILITER, S.SHAPE_HILITE], [8, 16, 32, 48, 64, 80, 96, 128, 160, 192, 224, 255], [8, 255, 1], "alpha")
+      this._Style("fillOpacity",        "Fill Opacity", "FillOpacity", "fillOpacity", body, [0, 1, 4, 8, 16, 32, 48, 64, 96, 128], [0, 255, 1], "alpha")
+      ; Outline
+      ; Outline color: a color cell on the bar that also carries the outline opacity
+      this._Style("outlineColor",       "Outline Color", "OutlineColor", "outlineColor", outBody, [], 0, "color")
+      this._Style("outlineOpacity",     "Outline Opacity", "OutlineOpacity", "outlineOpacity", outBody, [0, 16, 32, 64, 96, 128, 144, 160, 176, 192, 224, 255], [0, 255, 1], "alpha")
+      this._Style("outlineThickFactor", "Outline Thickness Factor", "OutlineFactor", "outlineThickFactor", outBody, [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6], [0, 6, 0.25], "x")   ; 0 = no outline
+      ; Fonts
+      this._Text("FillFontName",  "Font",      "FontName",  fillFont, S.FontNames)
+      this._Text("FillFontSize",  "Font Size", "FontSize",  fillFont, sizes, [6, 72, 1], "pt")
+      this._Text("FillFontStyle", "Style",     "FontStyle", fillFont, S.FontStyles)
+      this._Text("FillAlignment", "Alignment", "Alignment", fillFont, S.Alignments)
+      this._Text("OLFontName",    "Font",      "FontName",  olText, S.FontNames)
+      this._Text("OLFontSize",    "Font Size", "FontSize",  olText, sizes, [6, 72, 1], "pt")
+      this._Text("OLFontStyle",   "Style",     "FontStyle", olText, S.FontStyles)
+      this._Text("OLAlignment",   "Alignment", "Alignment", olText, S.Alignments)
+      this._Text("TagFontName",   "Font",      "FontName",  tag, S.FontNames)
+      this._Text("TagFontSize",   "Font Size", "FontSize",  tag, sizes, [6, 72, 1], "pt")
+      this._Text("TagFontStyle",  "Style",     "FontStyle", tag, S.FontStyles)
+      ; Text style (the shape properties have the same names as the TextShape defaults)
+      this._Style("FillOutline",     "Fill Text Outline", "FillOutline", "FillOutline", [S.SHAPE_FILLTEXT], ["Rectangle", "Rounded Rectangle", "Ellipse", "None"], 0, "", false, TextShape)
+      this._Style("textOpacity",     "Text Opacity", "TextOpacity", "textOpacity", opacText, opacity, [16, 255, 1], "alpha", false, TextShape)
+      this._Style("TCOpacity",       "Tag Center Opacity", "TCOpacity", "TCOpacity", tag, opacity0, [0, 255, 1], "alpha", false, TextShape)
+      this._Style("FTOpacity",       "Fill Opacity", "FTOpacity", "FTOpacity", fillText, opacity0, [0, 255, 1], "alpha", false, TextShape)
+      this._Style("FTOLOpacity",     "Border Opacity", "FTOLOpacity", "FTOLOpacity", fillText, opacity0, [0, 255, 1], "alpha", false, TextShape)
+      ; Fill and arrow text, as % of the font size and independent of each other: the
+      ; border width, and the space from the text to the border's outer edge (fill text
+      ; with no border: none)
+      this._Style("FTOLFactor",      "Border Width", "FTOLFactor", "FTOLFactor", fillText, [0, 5, 10, 15, 20, 25, 30, 40, 50], [0, 50, 0.5], "%", false, TextShape)
+      this._Style("FTPadding",       "Padding Factor", "FTPadding", "FTPadding", fillText, [0, 15, 30, 45, 60, 75, 100, 125, 150, 200], [0, 200, 1], "%", false, TextShape)
+      ; Border color (RGB), -1 = the text color. Unit "color": the shape bar shows a color
+      ; cell for it next to Color (picked from the color popup, no value list)
+      this._Style("BDColor",         "Border Color", "BDColor", "BDColor", fillText, [], 0, "color", false, TextShape)
+      ; Fill with the border color and draw no border (1), or fill with the color under
+      ; the text (0); both at Fill Opacity. Unit
+      ; "check": the shape bar shows a check box for it, next to BD Color
+      this._Style("FillBorder",      "Fill with Border Color", "FillBorder", "FillBorder", fillText, [0, 1], 0, "check", false, TextShape)
+      this.Defs["FillBorder"].Labels := Map(0, "Off", 1, "On")
+      ; Tag border: a ring outside the circle (and tail), % of the font size, 0 = none. Same
+      ; Params as the fill text border, so the cells are shared in a group
+      this._Style("TagBDWidth",      "Border Width", "FTOLFactor", "TagBDWidth", tag, [0, 5, 10, 15, 20, 25, 30, 40, 50], [0, 50, 0.5], "%", false, TextShape)
+      this._Style("TagBDColor",      "Border Color", "BDColor", "TagBDColor", tag, [], 0, "color", false, TextShape)
+      this._Style("TagBDOpacity",    "Border Opacity", "FTOLOpacity", "TagBDOpacity", tag, opacity0, [0, 255, 1], "alpha", false, TextShape)
+      this._Style("OLOpacity",       "Outline Edge Opacity", "OLOpacity", "OLOpacity", olText, opacity0, [0, 255, 1], "alpha", false, TextShape)
+      this._Style("OLBlur",          "Outline Edge Blur", "OLBlur", "OLBlur", olText, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25], [1, 25, 1], "", false, TextShape)
+      this._Style("OLFillThickness", "Outline Width", "OLFillThickness", "OLFillThickness", olText, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30], [0, 30, 1], "%", false, TextShape)
+      ; New shapes only: smoothing works while the stroke is drawn, and a tag's scheme
+      ; is changed for all tags of a snip (Shapes.SetTagScheme)
+      this._New("ArrowSmoothFactor",     "Smoothing", "Smoothing", [S.SHAPE_ARCARROW], smooth)
+      this._New("PenSmoothFactor",       "Smoothing", "Smoothing", pens, smooth)
+      this._New("HighlightSmoothFactor", "Smoothing", "Smoothing", hlPens, smooth)
+      this._New("TagScheme",             "Tag Number Scheme", "TagScheme", tag, TextShape.TagSchemes, TextShape)
+      ; Few choices that read better as pictures: segments on the shape bar (StylePics)
+      For key in ["MagnifyForm", "BracketForm", "ConnectStart", "ConnectEnd", "FillAlignment", "OLAlignment", "FillOutline"]
+         this.Defs[key].Show := "Segments"
+      this.Defs["FillOutline"].NoneValue := "None"   ; no border: no shape selected
+      ; More choices, as pictures in a popup grid (PickPop); the Labels stay for the
+      ; right-click list
+      For key in ["ArrowStart", "ArrowEnd", "ArrowLineType", "ShapeLineType", "PenLineType", "FillFontStyle", "OLFontStyle", "TagFontStyle"
+            , "FillFontName", "OLFontName", "TagFontName"]
+         this.Defs[key].Show := "Gallery"
+      ; Thickness: a narrow cell showing the width; presets and the slider in a popup
+      ; Outline width too (a factor of the line width), font sizes (Aa per preset) and the
+      ; opacities that have no color cell to carry them (a swatch per preset, the color
+      ; fading in above the slider), fill text border width and padding (an A in a frame)
+      ; the outline text edge width and blur (an outlined A), and roundness (square to pill)
+      ; and the tapered arrow's tail (an arrow with that tail)
+      quarters := [0, 64, 128, 192, 255]
+      fontPresets := [12, 14, 18, 24, 36, 40]
+      For key, presets in Map("rawLineThickness", [1, 2, 3, 5, 8]
+            , "arrowLineThickness", [4, 6, 10, 15, 24]
+            , "penLineThickness", [2, 4, 6, 8, 16]
+            , "widePenThickness", [8, 10, 13, 16, 28]
+            , "highLightThickness", [10, 16, 24, 36, 48]
+            , "magnifyThickness", [0, 1, 2, 4, 8]
+            , "outlineThickFactor", [0, 1, 2, 3, 4, 5]
+            , "FillFontSize", fontPresets, "OLFontSize", fontPresets, "TagFontSize", fontPresets
+            , "fillOpacity", [0, 16, 32, 64, 128, 255]
+            , "FTOpacity", quarters
+            , "TCOpacity", quarters
+            , "OLOpacity", quarters
+            , "FTOLFactor", [0, 5, 10, 20, 35]
+            , "TagBDWidth", [0, 5, 10, 20, 35]
+            , "FTPadding", [0, 30, 60, 100, 200]
+            , "OLFillThickness", [0, 8, 16, 24, 30]
+            , "OLBlur", [1, 3, 6, 12, 25]
+            , "Roundness", [0, 1, 3, 6, 10]
+            , "TailFactor", [0, 20, 40, 70, 100]
+         ) {
+         this.Defs[key].Show := "Slider"
+         this.Defs[key].Presets := presets
+      }
+   }
+   ; A property set on existing shapes with SetStyle
+   Static _Style(key, title, param, prop, forShapes, values, range := 0, unit := "", scale := false, owner := Shapes) {
+      this._Add(key, title, param, prop, forShapes, values, range, unit, scale, owner, "Style")
+   }
+   ; A font property: the shape property has the same name as the param (FontSize...)
+   Static _Text(key, title, param, forShapes, values, range := 0, unit := "") {
+      this._Add(key, title, param, param, forShapes, values, range, unit, false, TextShape, "Text")
+   }
+   ; A property of new shapes only
+   Static _New(key, title, param, forShapes, values, owner := Shapes) {
+      this._Add(key, title, param, "", forShapes, values, 0, "", false, owner, "")
+   }
+   Static _Add(key, title, param, prop, forShapes, values, range, unit, scale, owner, apply) {
+      used := Map()
+      For n in forShapes
+         used[n] := 1
+      this.Order.Push(key)
+      this.Defs[key] := {
+         Key: key, Owner: owner, Title: title, Param: param, Prop: prop, For: used,
+         Apply: apply, Scale: scale, Values: values, Unit: unit, Labels: 0, Show: "", Presets: 0, NoneValue: "",
+         Range: range ? { Min: range[1], Max: range[2], Step: range[3] } : 0
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Lookup by shape type
+   ;----------------------------------------------------------------------
+   /**
+    * Definition of a key
+    * @returns {Object|Integer} definition, or 0
+    */
+   Static Def(key) => this.Defs.Get(key, 0)
+   /**
+    * Definitions of the properties a shape type has, in display order
+    * @param {Integer} Shape - shape type number
+    * @returns {Array}
+    */
+   Static DefsFor(Shape) {
+      list := []
+      For key in this.Order {
+         d := this.Defs[key]
+         If d.For.Has(Shape)
+            list.Push(d)
+      }
+      Return list
+   }
+   /**
+    * Properties that several shape types share, matched by Param: line and arrow
+    * share Thickness and Opacity; pixelate and line share nothing.
+    * @param {Array} shapeTypes - shape type numbers
+    * @returns {Array} of {Param, Keys}; Keys maps each shape type to its key
+    */
+   Static Common(shapeTypes) {
+      list := []
+      If NOT shapeTypes.Length
+         Return list
+      For d in this.DefsFor(shapeTypes[1]) {
+         keys := Map()
+         For n in shapeTypes {
+            For other in this.DefsFor(n) {
+               If (other.Param = d.Param)
+                  keys[n] := other.Key
+            }
+            If NOT keys.Has(n)
+               Continue 2
+         }
+         list.Push({ Param: d.Param, Keys: keys })
+      }
+      Return list
+   }
+
+   ;----------------------------------------------------------------------
+   ; Values
+   ;----------------------------------------------------------------------
+   ; Default used for new shapes
+   Static GetDefault(key) {
+      d := this.Defs[key]
+      Return d.Owner.%d.Key%
+   }
+   Static SetDefault(key, value) {
+      d := this.Defs[key]
+      d.Owner.%d.Key% := IsNumber(value) ? Number(value) : value
+   }
+   /**
+    * Value of a property of an existing shape, in the units of its default
+    * (a 3 px line at 150% has a shapeThickness of 4.5)
+    * @param {commonShape} ShapeObj
+    * @param {String} key - key that applies to the shape
+    */
+   Static GetValue(ShapeObj, key) {
+      prop  := this.Defs[key].Prop
+      value := ShapeObj.%prop%
+      u     := this._UnitOf(ShapeObj, key)
+      Return (u = 1 OR NOT IsNumber(value)) ? value : value / u
+   }
+   /**
+    * Shape property value for a value in the units of the default (see GetValue)
+    * @param {commonShape} ShapeObj
+    */
+   Static PropValue(ShapeObj, key, value) {
+      u := this._UnitOf(ShapeObj, key)
+      Return (u = 1 OR NOT IsNumber(value)) ? value : value * u
+   }
+   /**
+    * Shape classes multiply the thickness defaults when they copy them (Init)
+    * @param {commonShape} ShapeObj
+    */
+   Static _UnitOf(ShapeObj, key) {
+      If (this.Defs[key].Prop != "shapeThickness")
+         Return 1
+      Return ShapeObj.DPIFactor * (ShapeObj.Shape = Shapes.SHAPE_TAPARROW ? 2 : 1)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Copy and paste a shape's style (shape right-click menu, group box menu)
+   ;----------------------------------------------------------------------
+   ; The copied style: {Name, Color (RGB, -1 = none), Values: Map(Param -> value in the
+   ; units of the default)}, 0 = nothing copied
+   Static Copied := 0
+   ; The properties of a shape type a style is made of (not "new shapes only" or text type)
+   Static _StyleDefs(Shape) {
+      list := []
+      For d in this.DefsFor(Shape)
+         If (d.Prop != "" AND (d.Apply = "Style" OR d.Apply = "Text"))
+            list.Push(d)
+      Return list
+   }
+   /**
+    * True if a shape has a style to copy (pictures have none)
+    * @param {commonShape} ShapeObj
+    */
+   Static CanCopy(ShapeObj) => this._StyleDefs(ShapeObj.Shape).Length > 0 OR ShapeGroup._HasColor(ShapeObj)
+   /**
+    * Remember a shape's style: its color and every style property, in the units of the
+    * defaults (so a paste onto another shape type converts, as the group bar does)
+    * @param {commonShape} ShapeObj
+    */
+   Static CopyStyle(ShapeObj) {
+      vals := Map()
+      For d in this._StyleDefs(ShapeObj.Shape)
+         Try vals[d.Param] := this.GetValue(ShapeObj, d.Key)
+      this.Copied := {
+         Name:   RegExReplace(ShapeObj.ShapeName, "\s*-.*$"),
+         Color:  ShapeGroup._HasColor(ShapeObj) ? RGBval(ShapeObj.Color) : -1,
+         Values: vals
+      }
+   }
+   /**
+    * Make a shape's style the defaults for new shapes of its type (shape right-click menu,
+    * Set Shape Defaults): every style property it has (the same ones Copy Style takes, in
+    * the units of the defaults) and its color, as the default of its color category. The
+    * defaults are saved with the settings.
+    * @param {commonShape} ShapeObj
+    * @returns {Integer} number of defaults set (color included)
+    */
+   Static SetDefaultsFrom(ShapeObj) {
+      n := 0
+      For d in this._StyleDefs(ShapeObj.Shape)
+         Try {
+            this.SetDefault(d.Key, this.GetValue(ShapeObj, d.Key))
+            n++
+         }
+      If (ShapeGroup._HasColor(ShapeObj) AND Shapes.SetDefaultColor(ShapeObj.Shape, RGBval(ShapeObj.Color)))
+         n++
+      Return n
+   }
+   /**
+    * True if pasting the copied style would change something on a shape
+    * @param {commonShape} ShapeObj
+    */
+   Static CanPaste(ShapeObj) {
+      If NOT this.Copied
+         Return false
+      Return this._PastePlan(ShapeObj, &color).Length > 0 OR color
+   }
+   /**
+    * The current defaults for new shapes of a shape's type, as a style like Copied (shape
+    * right-click menu, Reset to Shape Defaults: paste it with PasteStyle)
+    * @param {commonShape} ShapeObj
+    * @returns {Object} {Name, Color, Values}
+    */
+   Static DefaultStyle(ShapeObj) {
+      vals := Map()
+      For d in this._StyleDefs(ShapeObj.Shape)
+         Try vals[d.Param] := this.GetDefault(d.Key)
+      Return {
+         Name:   RegExReplace(ShapeObj.ShapeName, "\s*-.*$") " defaults",
+         Color:  ShapeGroup._HasColor(ShapeObj) ? RGBval(Shapes.DefaultColor(ShapeObj.Shape)) : -1,
+         Values: vals
+      }
+   }
+   /**
+    * True if resetting a shape to the defaults of its type would change something
+    * @param {commonShape} ShapeObj
+    */
+   Static CanReset(ShapeObj) => this._PastePlan(ShapeObj, &color, this.DefaultStyle(ShapeObj)).Length > 0 OR color
+   /**
+    * What a paste changes on a shape: [{Prop, Value, Apply}]; color: paste the color too
+    * @param {commonShape} ShapeObj
+    * @param {Object} [style] - style to paste (as Copied); omit for the copied one
+    */
+   Static _PastePlan(ShapeObj, &color, style := 0) {
+      c := style || this.Copied, plan := [], color := false
+      If NOT c
+         Return plan
+      For d in this._StyleDefs(ShapeObj.Shape) {
+         If NOT c.Values.Has(d.Param)
+            Continue
+         v := c.Values[d.Param]
+         ; A value outside this shape's slider range (a thick arrow onto a line): its limit
+         If (IsNumber(v) AND IsObject(d.Range))
+            v := Min(Max(v, d.Range.Min), d.Range.Max)
+         newVal := this.PropValue(ShapeObj, d.Key, v)
+         prop   := d.Prop
+         cur    := ShapeObj.HasProp(prop) ? ShapeObj.%prop% : ""
+         If (cur != newVal)
+            plan.Push({ Prop: prop, Value: newVal, Apply: d.Apply })
+      }
+      color := (c.Color >= 0 AND ShapeGroup._HasColor(ShapeObj) AND RGBval(ShapeObj.Color) != c.Color)
+      Return plan
+   }
+   /**
+    * Give shapes the copied style: every property they share with it (matched by Param, as
+    * the group bar matches them: arrow and line thickness...) and its color. One undo step.
+    * @param {Array} list - shapes (one snip)
+    * @param {Object} [source] - style to paste (as Copied, DefaultStyle); omit for the copied one
+    * @returns {Integer} number of shapes changed
+    */
+   Static PasteStyle(list, source := 0) {
+      If NOT (source := source || this.Copied)
+         Return 0
+      tag := UnDo.NewTag("PasteStyle"), changed := 0
+      For ShapeObj in list {
+         plan := this._PastePlan(ShapeObj, &color, source)
+         If NOT (plan.Length OR color)
+            Continue
+         style := false, text := false
+         For p in plan {
+            If (p.Apply = "Text")
+               text := true
+            Else
+               style := true
+         }
+         ; Undo: one entry per kind of change, all with one tag
+         If (style)
+            ShapeObj.PostAction(UnDo.SHAPE_STYLE, tag)
+         If (text)
+            ShapeObj.PostAction(UnDo.TEXT_CHANGE, tag)
+         If (color)
+            ShapeObj.PostAction(UnDo.SHAPE_COLOR, tag)
+         For p in plan
+            ShapeObj.SetStyle(p.Prop, p.Value)
+         If (color)
+            ShapeObj.Color := source.Color
+         ShapeObj.Refresh()
+         changed++
+      }
+      Return changed
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

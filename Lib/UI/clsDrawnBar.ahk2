@@ -1,0 +1,728 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description DrawnBar: base class of the bars and popups that are drawn with GDI+ on one
+ * layered window, with no controls: the shape bar, the toolbar and the color popup.
+ *
+ * A subclass (static, one window each) calls _InitBar in its static __New, lays its cells
+ * out in Items ({X, Y, W, H, ...} in window pixels; BarW/BarH is the window size) and
+ * returns its picture from Draw() (a DIBSurface). The base gives it:
+ *   - the window: layered and topmost; by default it never takes the focus (a click on it
+ *     doesn't deactivate the snip, which would end its draw mode)
+ *   - hit-testing: ItemAt, _MouseItem, MouseOver
+ *   - hover: Cursor.WM_SETCURSOR calls Hover(), which redraws when the cell under the mouse
+ *     changes and shows the cell's Tip; a timer clears it when the mouse leaves (no message
+ *     arrives for that)
+ *   - clicks: Snips.WM_LBUTTONDOWN calls Click() (default: drag the window), the Gui's
+ *     ContextMenu event calls RightClick()
+ *   - Redraw, _Render, _DragBar, icons cached per file and size (ReleaseIcons frees them)
+ *   - _GuardedMenu: a menu shown from a bar while its snip ignores being deactivated
+ *   - _WatchRelease: a popup gets ButtonUp() when the left button is released anywhere
+ *     (press on a bar cell, drag onto the popup, release on a choice: as in a menu)
+ *   - popups: _InitPopup, _ShowPopup, _HidePopup, _ClosePopup (focus loss closes), and a
+ *     slider track for them (_TrackDrag, _TrackSet, Wheel, CancelDrag on _TrackArg)
+ * Cursor and Snips find the bar by window (FromHwnd), so a new bar needs no routing code.
+ ***********************************************************************/
+#include ..\Core\libMisc.ahk2
+#include ..\Graphics\clsGDIp.ahk2
+#include ..\Graphics\clsBitmap.ahk2
+Class DrawnBar {
+   ; Snip whose bar menu or color popup is open: it ignores being deactivated meanwhile
+   ; (GuiSnip.WM_ACTIVATE_GUI). Shared by all bars: always write DrawnBar.MenuSnip.
+   Static MenuSnip := 0
+   Static _bars    := Map()   ; hWnd -> bar class
+
+   /**
+    * The bar that owns a window
+    * @param {Integer} hWnd
+    * @returns {Class|Integer} the bar class, or 0
+    */
+   Static FromHwnd(hWnd) => DrawnBar._bars.Get(hWnd, 0)
+
+   /**
+    * Make the bar's window and its state. Call from the subclass's static __New (or when it
+    * is first needed).
+    * @param {Integer} [noActivate=true] - the window never takes the focus
+    * @param {String} [guiOpts] - more Gui options
+    */
+   Static _InitBar(noActivate := true, guiOpts := "") {
+      this.gui      := Gui("-Caption +E0x80000 +ToolWindow +AlwaysOnTop -DPIScale " (noActivate ? "+E0x08000000 " : "") guiOpts)
+      this.hWnd     := this.gui.hWnd
+      this.Items    := []
+      this.BarW     := 0
+      this.BarH     := 0
+      this.Dragging := false
+      this._hover   := 0
+      this._hoverPart := 0   ; part of the cell under the mouse (from _HoverKey)
+      this._icons   := Map()
+      this._images  := Map()
+      this._fonts   := Map()
+      If NOT this.HasOwnProp("Scale")
+         this.Scale := 1
+      this._hoverTimer := this._CheckHover.Bind(this)
+      ; WS_EX_NOACTIVATE alone doesn't stop a click activating it: MA_NOACTIVATE
+      If (noActivate)
+         this.gui.OnMessage(0x21, (*) => 3)   ; WM_MOUSEACTIVATE
+      this.gui.OnEvent("ContextMenu", (*) => this.RightClick())
+      DrawnBar._bars[this.hWnd] := this
+      ; Same light/dark colors as the menus
+      dark := GetWindowsTheme()
+      this.Colors := {
+         Back:   0xFF000000 | MenuBackColor(),
+         Edge:   dark ? 0xFF606060 : 0xFFB0B0B0,
+         Hover:  0xFF000000 | MenuHoverColor(),
+         Title:  dark ? 0xFFB8B8B8 : 0xFF5A5A5A,
+         Value:  dark ? 0xFFFFFFFF : 0xFF000000,
+         Track:  dark ? 0xFF6A6A6A : 0xFFC4C4C4,
+         Accent: dark ? 0xFF00A2FF : 0xFF0067C0
+      }
+   }
+   /**
+    * Destroy the window (a bar made on demand). _InitBar makes it again.
+    */
+   Static _DestroyBar() {
+      If NOT (this.HasOwnProp("gui") AND this.gui)
+         Return
+      SetTimer(this._hoverTimer, 0)
+      DrawnBar._bars.Delete(this.hWnd)
+      this.ReleaseIcons()
+      this.gui.Destroy()
+      this.gui   := 0
+      this.hWnd  := 0
+      this.Items := []
+      this._hover := 0
+   }
+
+   ;----------------------------------------------------------------------
+   ; Left button release: one global hotkey for the popups (color, picture, slider), so
+   ; they don't replace each other's callback; only one is shown at a time
+   ;----------------------------------------------------------------------
+   Static _upBar := 0   ; popup that gets ButtonUp, 0 = none (hotkey off)
+   /**
+    * Start or stop calling this bar's ButtonUp() when the left button is released
+    * anywhere (call with true when the popup shows, false when it hides)
+    * @param {Integer} [on=true]
+    */
+   Static _WatchRelease(on := true) {
+      Static fn := (*) => DrawnBar._Released()
+      If (on) {
+         DrawnBar._upBar := this
+         Hotkey("~LButton Up", fn, "On")
+      } Else If (DrawnBar._upBar = this) {
+         DrawnBar._upBar := 0
+         Try Hotkey("~LButton Up", fn, "Off")
+      }
+   }
+   ; The hotkey: pass the release to the popup watching it
+   Static _Released() {
+      If (bar := DrawnBar._upBar)
+         bar.ButtonUp()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Popups (color, picture, slider): shown under a bar cell, they take the focus and close
+   ; when they lose it. PickPop and SliderPop are made on each show and destroyed after they
+   ; close; the color popup is kept (Build/Release) and only hides.
+   ;----------------------------------------------------------------------
+   /**
+    * True if the window exists and is showing
+    * @type {Integer}
+    */
+   Static IsShown => (this.gui ?? 0) AND IsWindowVisible(this.hWnd)
+   /**
+    * A new popup window that takes the focus and closes when it loses it (_WM_ACTIVATE).
+    * Any window from an earlier showing is destroyed first.
+    */
+   Static _InitPopup() {
+      this._DestroyBar()
+      this._InitBar(false)   ; takes the focus: losing it closes the popup
+      this.gui.OnMessage(0x0006, this._WM_ACTIVATE.Bind(this))   ; WM_ACTIVATE
+   }
+   /**
+    * Show a laid-out popup with its top left at X, Y (kept on the monitor), above
+    * everything, owned by a window, and watch for the left button release (ButtonUp)
+    * @param {Integer} X - screen position
+    * @param {Integer} Y
+    * @param {Integer} [parent=0] - owner window, gets the focus back when it closes
+    */
+   Static _ShowPopup(X, Y, parent := 0) {
+      this._parent := parent
+      If (parent AND WinExist(parent))
+         this.gui.Opt("+Owner" parent)
+      KeepOnMonitor(X, Y, this.BarW, this.BarH, &pX, &pY)
+      ; CalculatePopupWindowPosition flips above the point when there is no room below
+      this._Render(pX, pY, true, true)
+      SetWindowTop(this.hWnd)
+      this._WatchRelease(true)
+   }
+   /**
+    * Hide a popup: hover, its tooltip and the release watch stop
+    */
+   Static _HidePopup() {
+      SetTimer(this._hoverTimer, 0)
+      If (this._hover)
+         ToolTip
+      this._hover := 0
+      this._WatchRelease(false)
+      this.gui.Hide()
+   }
+   /**
+    * Close a popup made on each show: hide it now, destroy the window once its messages
+    * are done
+    * @param {Integer} [activate=false] - give the focus back to the parent (pick, Esc)
+    */
+   Static _ClosePopup(activate := false) {
+      If NOT this.gui
+         Return
+      this._HidePopup()
+      If (activate)
+         this._ActivateParent()
+      SetTimer(ObjBindMethod(this, "_DestroyHidden"), -50)
+   }
+   ; Give the focus back to the window the popup was shown for
+   Static _ActivateParent() {
+      If (this._parent AND WinExist(this._parent))
+         WinActivate(this._parent)
+   }
+   ; Destroy the window if it wasn't shown again meanwhile
+   Static _DestroyHidden() {
+      If (this.gui AND NOT this.IsShown)
+         this._DestroyBar()
+   }
+   ; Losing the focus closes the popup (not while its slider is dragged)
+   Static _WM_ACTIVATE(GuiObj, wParam, *) {
+      If ((wParam & 0xFFFF) = 0 AND NOT this.Dragging)
+         this._ClosePopup()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Popup slider track (the slider popup, the color popup's opacity strip). The subclass
+   ; gives _TrackArg, the caller's live value object (ShapeBar._LiveArg): {Value, Mixed,
+   ; Min, Max, Change, Cancel, Nudge, Text}. Values, undo and cancel are the caller's.
+   ;----------------------------------------------------------------------
+   Static _cancel := false   ; Esc pressed while dragging (CancelDrag)
+   /**
+    * The live value object of the popup's track (subclass), 0 = none
+    * @type {Object|Integer}
+    */
+   Static _TrackArg => 0
+   /**
+    * The popup shown with a track, when the mouse is over it (wheel hotkeys)
+    * @type {Class|Integer}
+    */
+   Static WheelPopup => ((bar := DrawnBar._upBar) AND bar._TrackArg AND bar.MouseOver) ? bar : 0
+   /**
+    * The popup whose track is being dragged (Esc hotkey)
+    * @type {Class|Integer}
+    */
+   Static DragPopup => ((bar := DrawnBar._upBar) AND bar.Dragging) ? bar : 0
+   /**
+    * Set the track's value (the callback applies it and gives the value it took) and redraw
+    * @param {Number} value
+    */
+   Static _TrackSet(value) {
+      live := this._TrackArg
+      live.Value := live.Change.Call(value) ?? value
+      live.Mixed := false
+      this.Redraw()
+   }
+   /**
+    * Drag the track: the value follows the mouse (a press jumps there) until the button is
+    * released. Esc (CancelDrag) puts the old value back. The caller closes the popup after.
+    * @param {Number} x - where it was pressed, in window coordinates
+    * @param {Func} toValue - Func(mouseX) -> the value at that x
+    */
+   Static _TrackDrag(x, toValue) {
+      live := this._TrackArg
+      this.Dragging := true
+      this._cancel  := false
+      lastX := ""
+      Try {
+         Loop {
+            this._MouseItem(&mX, &mY)
+            If (A_Index = 1)
+               mX := x
+            If (mX != lastX) {
+               lastX := mX
+               this._TrackSet(toValue(mX))
+            }
+            If NOT GetKeyState("LButton", "P")
+               Break
+            Sleep(10)
+            If (this._cancel) {
+               live.Cancel.Call()
+               Break
+            }
+         }
+      } Finally {
+         this.Dragging := false
+      }
+   }
+   ; Esc while dragging the track (hotkey: the popup gets no key messages during the drag)
+   Static CancelDrag() {
+      this._cancel := true
+   }
+   /**
+    * Wheel over the popup: step the track's value one notch
+    * @param {Integer} dir - +1 up, -1 down
+    */
+   Static Wheel(dir) {
+      If (live := this._TrackArg)
+         this._TrackSet(live.Nudge.Call(live.Value, dir))
+   }
+   ; Put the track's value back as it was when the popup opened (Esc)
+   Static _TrackCancel() {
+      If (live := this._TrackArg)
+         live.Cancel.Call()
+   }
+
+   ;----------------------------------------------------------------------
+   ; Subclass hooks (defaults)
+   ;----------------------------------------------------------------------
+   ; Left button released anywhere while _WatchRelease is on (subclass)
+   Static ButtonUp() {
+   }
+   ; The bar's picture, BarW x BarH (subclass)
+   Static Draw() {
+      Throw Error(this.Prototype.__Class " must define Draw()")
+   }
+   ; Left button pressed on the window (Snips.WM_LBUTTONDOWN): drag it by default
+   Static Click() {
+      this._DragBar()
+   }
+   ; Right button released on the window (ContextMenu event)
+   Static RightClick() {
+   }
+   /**
+    * Which part of a cell the mouse is over, for cells whose parts highlight on their own
+    * (subclass hook). Hover redraws when the cell or this key changes. Default: the cell.
+    * @param {Integer} idx - cell under the mouse, 0 for none
+    * @param {Number} x - mouse position in window coordinates
+    * @param {Number} y
+    * @returns {Any}
+    */
+   Static _HoverKey(idx, x, y) => idx
+   /**
+    * Tooltip for the cell under the mouse (subclass hook: a tip per part). Default: its Tip.
+    * @param {Object} item - the cell
+    * @param {Number} x - mouse position in window coordinates
+    * @param {Number} y
+    * @returns {String} "" for none
+    */
+   Static _HoverTip(item, x, y) => item.HasOwnProp("Tip") ? item.Tip : ""
+   /**
+    * A cell's tooltip is shown (subclass hook: move it once its size is known). Nothing by default.
+    * @param {Integer} hTip - the tooltip's window
+    */
+   Static _TipShown(hTip) {
+   }
+   ; Where a cell's tooltip goes (screen): under the cell
+   Static _TipPos(item) {
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      Return { X: wX + item.X, Y: wY + item.Y + item.H + this._Px(6) }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Geometry and hit-testing
+   ;----------------------------------------------------------------------
+   ; Size in pixels of a size at 96 DPI
+   Static _Px(n) => Round(n * this.Scale)
+   /**
+    * Cell at a point in window coordinates
+    * @returns {Integer} index in Items, 0 if none
+    */
+   Static ItemAt(x, y) {
+      For idx, item in this.Items
+         If (x >= item.X AND x < item.X + item.W AND y >= item.Y AND y < item.Y + item.H)
+            Return idx
+      Return 0
+   }
+   ; Mouse position in window coordinates and the cell under it (0 = none or not over the bar)
+   Static _MouseItem(&x, &y) {
+      x := 0, y := 0
+      If NOT this.hWnd
+         Return 0
+      MouseGetWindowPos(this.hWnd, &x, &y)
+      MouseGetPos(,, &over)   ; only the window under the mouse: no CoordMode needed
+      Return (over = this.hWnd) ? this.ItemAt(x, y) : 0
+   }
+   /**
+    * True if the window is shown and the mouse is over it
+    * @type {Integer}
+    */
+   Static MouseOver {
+      get {
+         If NOT (this.hWnd AND IsWindowVisible(this.hWnd))
+            Return false
+         MouseGetPos(,, &over)
+         Return over = this.hWnd
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Hover
+   ;----------------------------------------------------------------------
+   /**
+    * Mouse over the window (Cursor.WM_SETCURSOR): highlight the cell under it, its tooltip
+    */
+   Static Hover() {
+      idx := this._MouseItem(&x, &y)
+      key := this._HoverKey(idx, x, y)
+      If (idx = this._hover AND key = this._hoverPart)
+         Return
+      this._hover := idx, this._hoverPart := key
+      this.Redraw()
+      SetTimer(this._hoverTimer, 100)
+      item := idx ? this.Items[idx] : 0
+      tip  := item ? this._HoverTip(item, x, y) : ""
+      ; No tip while a menu is open (class #32768). Not DrawnBar.MenuSnip: that is also set
+      ; while the color popup is open, which has a tip of its own (Color Picker)
+      If (tip != "" AND NOT WinExist("ahk_class #32768")) {
+         pos := this._TipPos(item)
+         If (hTip := qToolTip(" " tip " ", 2500, pos.X, pos.Y))
+            this._TipShown(hTip)
+      } Else
+         ToolTip
+   }
+   ; The mouse left the window: no message arrives for that, so poll while highlighted
+   Static _CheckHover() {
+      If (this.MouseOver OR this.Dragging)
+         Return
+      SetTimer(this._hoverTimer, 0)
+      If (this._hover) {
+         this._hover := 0
+         ToolTip
+         this.Redraw()
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Drawing
+   ;----------------------------------------------------------------------
+   ; Redraw where it is (nothing if it isn't shown)
+   Static Redraw() {
+      If NOT (this.hWnd AND IsWindowVisible(this.hWnd))
+         Return
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      this._Render(wX, wY)
+   }
+   /**
+    * Draw the bar and show it at a screen position
+    * @param {Integer} raise - bring it to the top too: only when it is shown or placed. A
+    *   redraw (hover, values) must not, it would cover an open menu
+    * @param {Integer} activate - show it activated (a bar that may take the focus)
+    */
+   Static _Render(sX, sY, raise := false, activate := false) {
+      Surf := this.Draw()
+      ; The first Show sizes and centres the window itself, so give it the box first
+      If NOT IsWindowVisible(this.hWnd)
+         this.gui.Show(Format("{} x{} y{} w{} h{}", activate ? "" : "NA", sX, sY, this.BarW, this.BarH))
+      Surf.UpdateLayer(sX, sY)
+      ; above the (topmost) snip, which is raised when it is activated:
+      ; HWND_TOPMOST, SWP_NOMOVE|NOSIZE|NOACTIVATE
+      If (raise AND NOT DrawnBar.MenuSnip)
+         SetWindowTop(this.hWnd)
+      Surf := ""
+   }
+   /**
+    * The rounded background and edge every bar has
+    * @param {Integer} radius - corner radius (px)
+    */
+   Static _DrawBack(G, radius) {
+      brush := GDIp.BrushCreateSolid(this.Colors.Back)
+      GDIp.FillRoundedRectangle(G, brush, 0, 0, this.BarW, this.BarH, radius)
+      GDIp.DeleteBrush(brush)
+      pen := GDIp.CreatePen(this.Colors.Edge, 1)
+      GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW, this.BarH, radius)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * A popup's background: the rounded back with a crisp edge just inside it
+    * @param {Ptr} G - Graphics
+    */
+   Static _DrawPopupBack(G) {
+      this._DrawBack(G, this._Px(6))
+      pen := GDIp.CreatePen(this.Colors.Edge, 1)
+      GDIp.DrawRoundedRectangle(G, pen, 0, 0, this.BarW - 1, this.BarH - 1, this._Px(6))
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * A color at an opacity, or fading from one opacity to another left to right, over a
+    * checkerboard so clear reads as clear (opacity strips and swatches), with an edge
+    * @param {Ptr} G - Graphics
+    * @param {Number} X - rectangle
+    * @param {Number} Y
+    * @param {Number} W
+    * @param {Number} H
+    * @param {Integer} rgb - the color (RGB)
+    * @param {Integer} [a1=0] - opacity at the left (0-255)
+    * @param {Integer} [a2=a1] - opacity at the right; the same as a1 = one solid fill
+    */
+   Static _DrawAlphaRamp(G, X, Y, W, H, rgb, a1 := 0, a2?) {
+      a2  := a2 ?? a1
+      rgb &= 0xFFFFFF
+      sq  := H / 2
+      bLight := GDIp.BrushCreateSolid(0xFFFFFFFF), bDark := GDIp.BrushCreateSolid(0xFFC8C8C8)
+      GDIp.FillRectangle(G, bLight, X, Y, W, H)
+      Loop Ceil(W / sq) {
+         c := A_Index - 1, cw := Min(sq, W - c * sq)
+         GDIp.FillRectangle(G, bDark, X + c * sq, Y + (Mod(c, 2) ? sq : 0), cw, sq)
+      }
+      GDIp.DeleteBrush(bLight), GDIp.DeleteBrush(bDark)
+      If (a1 = a2) {
+         brush := GDIp.BrushCreateSolid((a1 << 24) | rgb)
+         GDIp.FillRectangle(G, brush, X, Y, W, H)
+         GDIp.DeleteBrush(brush)
+      } Else If (brush := GDIp.CreateLineBrushFromRect(X - 1, Y, W + 2, H, (a1 << 24) | rgb, (a2 << 24) | rgb)) {
+         GDIp.FillRectangle(G, brush, X, Y, W, H)
+         GDIp.DeleteBrush(brush)
+      }
+      pen := GDIp.CreatePen(this.Colors.Edge, 1)
+      GDIp.DrawRectangle(G, pen, X, Y, W, H)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Icon from a file in the asset folders (Settings.Asset) at a size, loaded once (ReleaseIcons frees them)
+    * @returns {Ptr} HICON, 0 if it can't be loaded
+    */
+   Static _Icon(file, size) {
+      key := file "|" size
+      If NOT this._icons.Has(key) {
+         this._icons[key] := LoadPicture(Settings.Asset(file), "Icon1 w" size " h" size, &imgType)
+         If NOT this._icons[key]
+            LogMissingAsset(Settings.Asset(file), "button picture")   ; the button is drawn without it
+      }
+      Return this._icons[key]
+   }
+   /**
+    * Draw an icon on a surface. GDI+ loses an icon's alpha (black box), so GDI draws it on
+    * the same bits: flush GDI+ first.
+    * @param {Integer} [alpha=255] - less than 255 fades it (disabled look)
+    */
+   Static _DrawIcon(Surf, icon, X, Y, size, alpha := 255) {
+      If NOT icon
+         Return
+      GDIp.Flush(Surf.G)
+      If (alpha >= 255) {
+         GDI.DrawIconEx(Surf.ihdc, X, Y, icon, size, size)
+         Return
+      }
+      fade := DIBSurface(size, size)
+      fade.GraphicsClear(0)
+      GDIp.Flush(fade.G)
+      GDI.DrawIconEx(fade.ihdc, 0, 0, icon, size, size)
+      GDI.AlphaBlend(Surf.ihdc, X, Y, size, size, fade.ihdc, 0, 0, alpha)
+      fade := ""
+   }
+   /**
+    * Draw a program picture at a size. A .png of the same name in assets\buttons is used when
+    * there is one (GDI+: alpha kept, scales down cleanly from 128 px), else the file itself
+    * (an icon or cursor, _DrawIcon). So a bar button gets a sharper picture by adding
+    * buttons\Name.png for icons\Name.ico; menus keep the .ico (Menu.SetIcon shows a png's
+    * transparent pixels black). A png must not share a name with an icon or cursor it isn't
+    * a twin of (so the category pictures are "<cat> Menu.png").
+    * @param {String} file - bare name (Close.ico, Pen.cur, rotateLeft.png...), see Settings.Asset
+    * @param {Integer} [alpha=255] - less than 255 fades it (disabled look)
+    */
+   Static _DrawPicture(Surf, file, X, Y, size, alpha := 255) {
+      If (pB := this._Image(Settings.Asset(RegExReplace(file, "i)\.\w+$", ".png")))) {
+         If (alpha >= 255) {
+            GDIp.DrawImageRect(Surf.G, pB, X, Y, size, size)
+            Return
+         }
+         ; Faded as _DrawIcon fades: full strength on its own surface, then blended at alpha.
+         ; (A color matrix fades too little: shrinking thin lines overshoots, and that only
+         ; shows once it is below 255.)
+         GDIp.Flush(Surf.G)
+         fade := DIBSurface(size, size)
+         fade.GraphicsClear(0)
+         GDIp.DrawImageRect(fade.G, pB, 0, 0, size, size)
+         GDIp.Flush(fade.G)
+         GDI.AlphaBlend(Surf.ihdc, X, Y, size, size, fade.ihdc, 0, 0, alpha)
+         fade := ""
+         Return
+      }
+      this._DrawIcon(Surf, this._Icon(file, size), X, Y, size, alpha)
+   }
+   /**
+    * GDI+ bitmap of a picture file (png...: alpha kept, unlike an icon drawn with GDI+),
+    * loaded once (ReleaseIcons frees them). Loaded as a copy so the file isn't kept locked.
+    * @param {String} file - full path
+    * @returns {Ptr} pBitmap, 0 if the file isn't there
+    */
+   Static _Image(file) {
+      If NOT this._images.Has(file)
+         this._images[file] := FileExist(file) ? GDIp.CreateBitmapFromFileNoLock(file) : 0
+      Return this._images[file]
+   }
+   /**
+    * Segoe UI font (pixel units) from the bar's cache: made once per size and style, not
+    * per redraw (hover redraws often). Freed with the icons (ReleaseIcons).
+    * @param {Integer} px - em size in pixels
+    * @param {Integer} [style=0] - GdipCreateFont style: 0 regular, 1 bold, 2 italic
+    * @returns {Ptr} GDI+ font (owned by the cache: don't delete it)
+    */
+   Static _Font(px, style := 0) {
+      key := "f" px "|" style
+      If NOT this._fonts.Has(key) {
+         If NOT this._fonts.Has("family")
+            this._fonts["family"] := GDIpText.FontFamilyCreate("Segoe UI")
+         this._fonts[key] := GDIpText.FontCreate(this._fonts["family"], px, style, 2)   ; UnitPixel
+      }
+      Return this._fonts[key]
+   }
+   /**
+    * No-wrap string format from the bar's cache (see _Font)
+    * @param {Integer} [align=0] - 0 near (left), 1 center, 2 far (right)
+    * @param {Integer} [lineAlign=0] - the same, vertically
+    * @param {Integer} [trim=0] - trimming, e.g. 3 = ellipsis; 0 = the GDI+ default
+    * @returns {Ptr} GDI+ string format (owned by the cache: don't delete it)
+    */
+   Static _Format(align := 0, lineAlign := 0, trim := 0) {
+      key := "s" align "|" lineAlign "|" trim
+      If NOT this._fonts.Has(key) {
+         fmt := GDIpText.StringFormatCreate(0x1000)   ; no wrap
+         If (align)
+            GDIpText.SetStringFormatAlign(fmt, align)
+         If (lineAlign)
+            GDIpText.GdipSetStringFormatLineAlign(fmt, lineAlign)
+         If (trim)
+            GDIpText.SetStringFormatTrimming(fmt, trim)
+         this._fonts[key] := fmt
+      }
+      Return this._fonts[key]
+   }
+   /**
+    * Free the cached icons, images, fonts and string formats (the last snip closed, or the
+    * bar is destroyed); they are made again when next drawn
+    */
+   Static ReleaseIcons() {
+      If NOT this.HasOwnProp("_icons")
+         Return
+      For key, icon in this._icons
+         If (icon)
+            GDI.DestroyIcon(icon)
+      this._icons := Map()
+      For fileName, pB in this._images
+         If (pB)
+            GDIp.DisposeImage(pB)
+      this._images := Map()
+      If this.HasOwnProp("_fonts") {
+         For key, h in this._fonts {   ; fonts and formats first, the family last
+            If (SubStr(key, 1, 1) = "f" AND key != "family")
+               GDIpText.DeleteFont(h)
+            Else If (SubStr(key, 1, 1) = "s")
+               GDIpText.DeleteStringFormat(h)
+         }
+         If this._fonts.Has("family")
+            GDIpText.DeleteFontFamily(this._fonts["family"])
+         this._fonts := Map()
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Moving, menus
+   ;----------------------------------------------------------------------
+   ; Move the window with the mouse while the left button is down
+   Static _DragBar() {
+      MouseGetScreenPos(&sX, &sY)
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      this.Dragging := true
+      lastX := sX, lastY := sY
+      Try {
+         ; One step per composed frame, moved only when the mouse has
+         While GetKeyState("LButton", "P") {
+            GDI.WaitFrame()
+            MouseGetScreenPos(&mX, &mY)
+            If (mX != lastX OR mY != lastY) {
+               WinMove(wX + mX - sX, wY + mY - sY,,, this.hWnd)
+               lastX := mX, lastY := mY
+            }
+         }
+      } Finally {
+         this.Dragging := false
+      }
+   }
+   /**
+    * Run fn (which shows a menu and blocks until it closes) while the snip ignores being
+    * deactivated: Menu.Show activates the script's main window, which would end the snip's
+    * draw mode and hide the bars. Afterwards the snip is activated again, or, if another
+    * window was clicked meanwhile, handles the deactivation it ignored.
+    * Don't use TrackPopupMenuEx with the snip as owner: when the snip isn't the foreground
+    * window the menu hangs open (it did, in tests).
+    * Menus can overlap: a click on another toolbar category while a menu is open closes it
+    * and opens the next one while the first is still finishing. So the guard is counted
+    * (it stays on until the last menu closes), only the last one to finish activates the
+    * snip, and while a menu is open a timer keeps it above the snip: activating the
+    * (topmost) snip after the menu appeared used to put the menu behind it.
+    * @param {GuiSnip} snip - the snip the bar belongs to (0: just run fn)
+    * @param {Func} fn
+    */
+   Static _GuardedMenu(snip, fn) {
+      hwnd := 0
+      Try hwnd := snip ? snip.hWnd : 0   ; a destroyed snip's hWnd throws
+      DrawnBar._menuDepth++
+      DrawnBar.MenuSnip := hwnd
+      keep := DrawnBar._KeepMenuOnTop.Bind(DrawnBar, hwnd)
+      If (hwnd)
+         SetTimer(keep, 100)
+      Try
+         fn()
+      Finally {
+         SetTimer(keep, 0)
+         If (--DrawnBar._menuDepth <= 0) {
+            DrawnBar._menuDepth := 0
+            DrawnBar.MenuSnip := 0
+         }
+      }
+      ; Another bar menu still open (opened while this one was closing): it activates the
+      ; snip when it closes
+      If (hwnd AND DrawnBar._menuDepth = 0)
+         DrawnBar._AfterMenu(snip, hwnd)
+   }
+   Static _menuDepth := 0   ; bar menus open (see _GuardedMenu)
+   ; The left mouse button is down now (physical state; tests replace it)
+   Static _LeftDown() => DllCall("GetAsyncKeyState", "Int", 0x01, "Short") & 0x8000   ; VK_LBUTTON
+   /**
+    * While a bar menu is open (timer): if the snip or a bar is above the menu, put the menu
+    * on top.
+    * Seen in the real app (logged 2026-11-26): opening a second toolbar category menu right
+    * after the first, the new menu came up below the snip (and the toolbar/shape bar), at
+    * once, not covered later; the first check puts it on top.
+    * With an always-on-top snip (topmost, as the bars) a menu could also come up above the
+    * snip but below the shape bar (2026-12-08), so the bars are checked too.
+    * @param {Integer} snipHwnd
+    */
+   Static _KeepMenuOnTop(snipHwnd) {
+      If NOT (m := WinExist("ahk_class #32768 ahk_pid " DllCall("GetCurrentProcessId")))
+         Return
+      h := m
+      While (h := DllCall("GetWindow", "Ptr", h, "UInt", 3, "Ptr")) {   ; GW_HWNDPREV: above the menu
+         If (h = snipHwnd OR DrawnBar._bars.Has(h)) {
+            SetWindowTop(m)   ; HWND_TOPMOST, no move/size/activate
+            Return
+         }
+      }
+   }
+   /**
+    * A bar's menu or popup closed: activate the snip again, or if another window was
+    * clicked meanwhile, let the snip handle the deactivation it ignored
+    */
+   Static _AfterMenu(snip, hwnd) {
+      If NOT IsWindow(hwnd)
+         Return
+      ; a menu is open again (opened meanwhile): activating the snip now would cover it
+      If WinExist("ahk_class #32768 ahk_pid " DllCall("GetCurrentProcessId"))
+         Return
+      fg := DllCall("GetForegroundWindow", "Ptr")
+      If (fg = hwnd)
+         Return
+      own := 0
+      Try
+         own := (WinGetPID(fg) = DllCall("GetCurrentProcessId"))
+      If (fg = 0 OR (own AND NOT Snips.IsValid(fg)))
+         WinActivate(hwnd)
+      Else
+         snip.WM_ACTIVATE_GUI(snip, 0, own ? fg : 0, 0x6)
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

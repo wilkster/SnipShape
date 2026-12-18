@@ -1,0 +1,293 @@
+/************************************************************************
+ * @description StylePics: small pictures of style values (arrow and connector ends,
+ * line types, magnify form, text alignment, font style, font name), drawn live with GDI+ in the shape bar's cells instead
+ * of their names. No bitmap files: the ends use the shapes' own cap code
+ * (commonShape.SetArrowCap), so a picture always matches what the shape draws.
+ * @file clsStylePics.ahk2
+ * @date 2026/12/16
+ *
+ * Drawers are chosen by the definition's Param (ShapeStyles). StylePics.Has(d) says if a
+ * property has one; Draw paints one value into a rectangle in one color. Gallery has the
+ * grid and cell sizes of the properties that pick from a picture popup (PickPop).
+ ***********************************************************************/
+#Requires AutoHotkey v2.1-
+#include ..\Graphics\clsGDIp.ahk2
+Class StylePics {
+   /**
+    * True if values of a property can be drawn as pictures
+    * @param {Object} d - style definition (ShapeStyles.Defs, or a shape bar group def)
+    * @returns {Integer}
+    */
+   Static Has(d) => this._Drawers.Has(d.Param)
+   ; Param -> drawer method name
+   Static _Drawers := Map("ConnectStart", "_End", "ConnectEnd", "_End", "ArrowStart", "_End", "ArrowEnd", "_End",
+      "MagnifyForm", "_Form", "Alignment", "_Align", "LineType", "_Line", "FontStyle", "_FontStyle", "FontName", "_FontName", "FillOutline", "_Form",
+      "BracketForm", "_Bracket")
+   ; Picture popups (ShapeStyles Show "Gallery"), by Param: columns, cell size in the popup
+   ; and the bar cell's width (96 DPI). Line width in the popup: Pen (x scale).
+   Static Gallery := Map(
+      "ArrowStart", { Cols: 4, W: 48, H: 30, BarW: 58, Pen: 3.5 },
+      "ArrowEnd",   { Cols: 4, W: 48, H: 30, BarW: 58, Pen: 3.5 },
+      "LineType",   { Cols: 1, W: 100, H: 24, BarW: 78, Pen: 2.5 },
+      "FontStyle",  { Cols: 1, W: 130, H: 30, BarW: 56, Pen: 0 },
+      "FontName",   { Cols: 2, W: 186, H: 28, BarW: 124, Pen: 0 })
+   ; Font style flags (GdipCreateFont) by FontStyle value, as TextShape uses them
+   Static FontFlags := Map("Normal", 0, "Bold", 1, "Italic", 2, "BoldItalic", 3, "Underline", 4, "Strikeout", 8)
+   Static _extra := 0   ; Draw's extra argument, for the drawer it calls
+   Static _families := 0   ; font name -> font family while CacheFonts is on, else 0
+   /**
+    * Keep the font families the font pictures make (on), or free them (off). The picture
+    * popup turns it on while it is open: each redraw (hover) draws every font name in its
+    * own font, and a family is slow to make.
+    * @param {Integer} on
+    */
+   Static CacheFonts(on) {
+      If (this._families) {
+         For name, family in this._families
+            GDIpText.DeleteFontFamily(family)
+      }
+      this._families := on ? Map() : 0
+   }
+   /**
+    * Font family of a font (Segoe UI if it isn't installed), from the cache when it is on
+    * @param {String} name - font name
+    * @param {VarRef} owned - set true when the caller must delete the family
+    * @returns {Ptr} font family
+    */
+   Static _Family(name, &owned) {
+      owned := false
+      If (this._families AND this._families.Has(name))
+         Return this._families[name]
+      If NOT (family := GDIpText.FontFamilyCreate(name))
+         family := GDIpText.FontFamilyCreate("Segoe UI")
+      If (this._families)
+         this._families[name] := family
+      Else
+         owned := true
+      Return family
+   }
+   /**
+    * Draw one value of a property
+    * @param {Ptr} G - Graphics (anti-aliased)
+    * @param {Object} d - style definition
+    * @param {Any} value - one of d.Values
+    * @param {Object} rc - {X, Y, W, H} to draw in
+    * @param {Integer} argb - color
+    * @param {Number} [scale=1] - DPI scale (line widths)
+    * @param {Number} [pw=0] - width of lines (ends, line types), 0 = 2 x scale
+    * @param {Object|Integer} [extra=0] - more for some drawers: {Font} = font name for
+    *   the font style
+    */
+   Static Draw(G, d, value, rc, argb, scale := 1, pw := 0, extra := 0) {
+      If NOT (fn := this._Drawers.Get(d.Param, ""))
+         Return
+      mode := GDIp.GetSmoothingMode(G)
+      GDIp.SetSmoothingMode(G, 4)
+      this._extra := extra
+      this.%fn%(G, d, value, rc, argb, scale, pw ? pw : 2 * scale)
+      this._extra := 0
+      GDIp.SetSmoothingMode(G, mode)
+   }
+   /**
+    * An end of a line: a short horizontal line with that end's cap, on the left for a
+    * start, on the right for an end
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - the value to draw
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width
+    */
+   Static _End(G, d, value, rc, argb, scale, pw) {
+      atStart := InStr(d.Param, "Start")
+      ; room for the cap (an arrow head reaches 5 pen widths, an anchor about 2)
+      inset := pw * 2.5
+      ; Plain line ends (flat, round, pointed) are only as wide as the line: a thicker
+      ; line shows them apart. Heads and anchors grow with the line, so they keep it.
+      If (value = "Flat" OR value = "Round" OR value = "Pointed")
+         pw *= 2
+      pen := GDIp.CreatePen(argb, pw)
+      ; The connector's line has round anchors at both ends unless one is an arrow; the
+      ; picture shows only the end the cell is for
+      commonShape.SetArrowCap(pen, value, atStart)
+      cy := rc.Y + rc.H / 2
+      x1 := rc.X + inset, x2 := rc.X + rc.W - inset
+      GDIp.DrawLine(G, pen, x1, cy, x2, cy)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Bracket form: a straight bracket with a triangle tip, or a curly brace, lying flat
+    * with its tip up (the same geometry LineShape draws)
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - "Bracket" or "Brace"
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width
+    */
+   Static _Bracket(G, d, value, rc, argb, scale, pw) {
+      w := rc.W * 0.8, h := rc.H * 0.6
+      ; LineShape.BracketGeom's fields, for a bracket w long: ticks down, tip up
+      s2 := w * 0.2
+      B := { dX: w, notch: h * 0.4, c: w / 2, depth: h * 0.6, s2: s2, s1: (w - s2) / 2 }
+      x0 := rc.X + (rc.W - w) / 2, y0 := rc.Y + (rc.H - h) / 2 + B.depth
+      pen := GDIp.CreatePen(argb, 1.5 * scale)
+      GDIp.SetPenLineJoin(pen, 2)
+      oPath := GDIp.Path(G)
+      If (value = "Brace") {
+         For bz in LineShape.Prototype._BraceSegs(B) {
+            If (A_Index = 3)   ; right half: its own figure, as LineShape draws it
+               GDIp.StartPathFigure(oPath.pPath)
+            pts := []
+            For p in bz
+               pts.Push([x0 + p[1], y0 + p[2]])
+            oPath.AddPathBezier(pts)
+         }
+      } Else {
+         pts := []
+         For p in [[0, B.notch], [0, 0], [B.s1, 0], [B.c, -B.depth], [B.s1 + s2, 0], [w, 0], [w, B.notch]]
+            pts.Push([x0 + p[1], y0 + p[2]])
+         oPath.AddPathArray(pts, 0)
+      }
+      oPath.DrawPath(pen)
+      oPath := ""
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Magnify form and fill text border: the outline of a rectangle, a rounded rectangle
+    * or an ellipse
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - the value to draw
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width
+    */
+   Static _Form(G, d, value, rc, argb, scale, pw) {
+      pen := GDIp.CreatePen(argb, 1.5 * scale)
+      w := rc.W * 0.7, h := rc.H * 0.7
+      x := rc.X + (rc.W - w) / 2, y := rc.Y + (rc.H - h) / 2
+      If (value = "Ellipse")
+         GDIp.DrawEllipse(G, pen, x, y, w, h)
+      Else If (value = "Rounded Rectangle")
+         GDIp.DrawRoundedRectangle(G, pen, x, y, w, h, Min(w, h) * 0.3)
+      Else
+         GDIp.DrawRectangle(G, pen, x, y, w, h)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Text alignment: four lines of text, long and short, lined up left, centered or right
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - the value to draw
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width
+    */
+   Static _Align(G, d, value, rc, argb, scale, pw) {
+      pen  := GDIp.CreatePen(argb, 1.5 * scale)
+      full := rc.W * 0.7, x0 := rc.X + (rc.W - full) / 2
+      stp  := rc.H * 0.18, y := rc.Y + (rc.H - 3 * stp) / 2
+      For f in [1, 0.6, 0.85, 0.5] {
+         w := full * f
+         x := (value = "Left") ? x0 : (value = "Right") ? x0 + full - w : x0 + (full - w) / 2
+         GDIp.DrawLine(G, pen, x, y, x + w, y)
+         y += stp
+      }
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Line type: a line dashed as the shapes dash it (commonShape.LineTypes, round dash caps)
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - the value to draw
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width
+    */
+   Static _Line(G, d, value, rc, argb, scale, pw) {
+      pen := GDIp.CreatePen(argb, pw)
+      If (pattern := commonShape.LineTypes.Get(value, 0)) {
+         GDIp.SetPenDashArray(pen, pattern)
+         GDIp.SetPenDashCap(pen, 2)
+      }
+      cy := rc.Y + rc.H / 2, ins := Max(pw, rc.W * 0.08)
+      GDIp.DrawLine(G, pen, rc.X + ins, cy, rc.X + rc.W - ins, cy)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Font style: "Aa" in that style of the current font (extra.Font); in a wide cell (the
+    * popup) the style's name after it, in the same style
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - the value to draw
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width (not used)
+    */
+   Static _FontStyle(G, d, value, rc, argb, scale, pw) {
+      name   := (this._extra AND (this._extra.Font ?? "") != "") ? this._extra.Font : "Segoe UI"
+      family := this._Family(name, &owned)
+      flags := this.FontFlags.Get(value, 0)
+      big   := GDIpText.FontCreate(family, rc.H * 0.62, flags, 2)   ; pixels
+      fmt   := GDIpText.StringFormatCreate(0x1000)
+      GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
+      brush := GDIp.BrushCreateSolid(argb)
+      wide  := (rc.W > rc.H * 2.5)
+      If NOT wide
+         GDIpText.SetStringFormatAlign(fmt, 1)
+      aaW := wide ? rc.H * 1.4 : rc.W
+      GDIp.CreateRectF(&rcF, rc.X + (wide ? rc.H * 0.25 : 0), rc.Y, aaW, rc.H)
+      GDIpText.DrawString(G, "Aa", big, fmt, brush, &rcF)
+      If (wide) {
+         small := GDIpText.FontCreate(family, rc.H * 0.42, flags, 2)
+         x0 := rc.X + rc.H * 0.25 + aaW
+         GDIp.CreateRectF(&rcF, x0, rc.Y, rc.X + rc.W - x0, rc.H)
+         GDIpText.DrawString(G, value = "BoldItalic" ? "Bold Italic" : value, small, fmt, brush, &rcF)
+         GDIpText.DeleteFont(small)
+      }
+      GDIp.DeleteBrush(brush)
+      GDIpText.DeleteStringFormat(fmt), GDIpText.DeleteFont(big)
+      If (owned)
+         GDIpText.DeleteFontFamily(family)
+   }
+   /**
+    * Font name: the name written in that font (Segoe UI if it isn't installed), cut short
+    * with an ellipsis when it doesn't fit
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - the value to draw
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width (not used)
+    */
+   Static _FontName(G, d, value, rc, argb, scale, pw) {
+      family := this._Family(value, &owned)
+      font  := GDIpText.FontCreate(family, Min(rc.H * 0.7, 16 * scale), 0, 2)   ; pixels
+      fmt   := GDIpText.StringFormatCreate(0x1000)
+      GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
+      GDIpText.SetStringFormatTrimming(fmt, 3)   ; ellipsis
+      brush := GDIp.BrushCreateSolid(argb)
+      ins   := Min(rc.H * 0.3, 6 * scale)
+      GDIp.CreateRectF(&rcF, rc.X + ins, rc.Y, rc.W - 2 * ins, rc.H)
+      GDIpText.DrawString(G, value, font, fmt, brush, &rcF)
+      GDIp.DeleteBrush(brush)
+      GDIpText.DeleteStringFormat(fmt), GDIpText.DeleteFont(font)
+      If (owned)
+         GDIpText.DeleteFontFamily(family)
+   }
+   /**
+    * True if a property picks from a picture popup (Show "Gallery" and a gallery layout)
+    * @param {Object} d - style definition
+    * @returns {Integer}
+    */
+   Static HasGallery(d) => (d.Show ?? "") = "Gallery" AND this.Gallery.Has(d.Param) AND this.Has(d)
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

@@ -1,0 +1,1860 @@
+/************************************************************************
+ * @description Class to create a screen clip
+ * @file clsGuiSnip.ahk2
+ * @author Tom Wilkason
+ * @date 2026/07/18
+ * @version 1.0.0
+ ***********************************************************************/
+#Requires AutoHotkey v2
+#include ..\Core\Settings.ahk2
+#include ..\Core\libMisc.ahk2
+#include ..\Graphics\clsGDIp.ahk2
+#include ..\Graphics\clsBitmap.ahk2 
+#include ..\Shapes\clsShapes.ahk2
+#include ..\UI\clsMenus.ahk2
+#include ..\Shapes\clsShapeGroup.ahk2
+#include ..\UI\clsShapeBar.ahk2
+#include ..\Shapes\clsShapeSelect.ahk2
+#include ..\Color\ColorPopDown.ahk2
+/**
+ * Extended GUI class that stores snip-specific metadata, brush caches, and bitmap state
+ */
+Class GuiSnip extends Gui {
+   /**
+    * Create a new snip GUI window and register it in the global snip map
+    * @param {Object} [objArea] - Area object with X, Y, W, H describing the captured region
+    */
+   __New(objArea := "") {
+      ; +E0x80000 Layered WS_EX_LAYERED
+      ; +0x1010000 WS_CLIPCHILDREN + WS_VISIBLE , 
+      Static Opt := '+E0x80000 -0x1010000 -AlwaysOnTop -Caption -ToolWindow +OwnDialogs -DPIScale'
+      super.__New(Opt, "", this)
+
+      if Snips.topMost
+         this.Opt("+AlwaysOnTop")
+      this.Time                 := Snips.timeTag ; time at creation
+      this._Area                := objArea
+      this._DrawMode            := 0
+      this.lastDrawn            := 0   ; shape drawn last in this draw mode (shape bar)
+      this.Counter              := 0
+      this.Edited               := 0   ; changed since opened or last written to history (Dirty setter)
+      this.HistoryFile          := ""  ; this snip's file in the history folder (clsHistory)
+      this.FromHistory          := 0   ; opened from that file (History.Opened)
+      this.Dirty                := 0
+      this.Title               := "SnipShapeWindow - " this.Time . ' (' this._Area.W 'x' this._Area.H ')'
+      this._FileName            := ""
+      this.Uploads              := []   ; upload records (clsUpload), kept in a saved PNG
+      this.BrushMap             := Map()
+      this.BrushCount           := Map()
+      this.priorDrawMode        := 0
+      this.myHandle             := 0
+      this.BW                   := Settings.BorderWidth
+      Snips.guiSnips[this.hWnd] := this
+      this.UnDo                 := UnDo()
+      ; Picture model: _base is the master picture at 100%; every edit is made to it.
+      ; myHandle is only the display picture, always rebuilt from _base at _zoom.
+      this._base                := 0
+      this._zoom                := 1.0
+      this._alpha               := 0xFF
+      this.ogRadius             := 0
+      this._exportEdge          := ""   ; this snip's own export edge, "" = Snips.ExportEdge
+      super.MarginX := super.MarginY := this.BW
+      ; logGDI("+Create Snip:" this.Title)
+      ; RMB menu is on the screenshot picture control
+      super.OnEvent("Close", this.Destroy.Bind(this))
+      super.OnEvent("Escape", Snips.Close.Bind(Snips, this))
+      ; Image files dropped on the snip (or any of its shapes) open as new snips
+      super.OnEvent("DropFiles", Snips.DropFiles.Bind(Snips))
+      ; Minimized by any route (button, Minimize All, taskbar): a thumbnail in the snip dock;
+      ; restored by any route: out of it
+      super.OnEvent("Size", this._SizeEvent.Bind(this))
+      super.OnMessage(0x0216, this.WM_SIZEEMOVE_GUI.Bind(this))
+      super.OnMessage(0x0231, this.WM_SIZEEMOVE_GUI.Bind(this))
+      super.OnMessage(0x0232, this.WM_SIZEEMOVE_GUI.Bind(this))
+      ; Caption drag above the monitor top: put back what Windows corrects (see WM_SIZEEMOVE_GUI)
+      this._dragging := false
+      this._wantPos  := 0
+      this._dragMon  := 0
+      super.OnMessage(0x0046, this.WM_WINDOWPOSCHANGING_GUI.Bind(this))
+      super.OnMessage(0x006, this.WM_ACTIVATE_GUI.Bind(this))
+   }
+   /**
+    * Destructor — releases all cached GDI+ texture brushes when the GUI object is garbage-collected
+    */
+   __Delete(*) {
+      For key, brush in this.BrushMap {
+         GDIp.DeleteBrush(brush)
+         debug("Deleted brush " key)
+      }
+      this.BrushMap := Map()
+      this.BrushCount := Map()
+   }
+   /**
+    * Post an undo action to the Snip UnDo/ReDo class
+    * @param what Action
+    */
+   PostAction(what, tag:="") {
+      this.UnDo.PostAction(this, what, tag)
+   }
+   /**
+    * Undo the last undo action off the stack
+    */
+   PopAction() {
+      this.UnDo.PopAction()
+   }      
+   /**
+    * Initiate orderly destruction of the snip: clear shapes, release the save bitmap,
+    * remove from the global snip map, and hide the button bar if no snips remain
+    * Called by Snips.Close()
+    */
+   Destroy(*) {
+      ; A shape group on this snip goes with it (its box is owned by this window)
+      If (ShapeGroup.SnipObj = this)
+         ShapeGroup.Clear()
+      If (ShapeSelect.SnipObj = this)
+         ShapeSelect.Clear()
+      ; So is the focus rectangle while it shows here: let go of it before the window goes
+      focusBorder.Release(this.hWnd)
+      ; Closed while minimized: its thumbnail leaves the snip dock. Either way the dock
+      ; stays in front if it was (closing activates, and raises, another window)
+      SnipDock.SnipClosing(this.hWnd)
+      ; Keep it in the history folder (and remember it for Reopen Last Closed) while its
+      ; picture and shapes are still here
+      History.Closing(this)
+      ; Written today: back in the snip dock as a history entry (once this snip is gone)
+      SnipDock.HistoryClosed(this.HistoryFile, this)
+      ; The shape just drawn points back at this snip (its Gui): a cycle that would keep
+      ; the snip, its pictures and shapes alive when it closes still in a draw mode
+      this.lastDrawn := 0
+      Try {
+         ; title := this.Title
+         this.ClearAllShapes(true)  ; in case we have built in GC
+         ; Free the undo/redo history (bitmap copies). Emptying the stacks also breaks
+         ; the snip <-> undo reference cycle (entries are what point back at the snip).
+         ; Snips.Close unsets UnDo before calling this (which also frees it); other
+         ; paths (the window's Close event) arrive with it still set.
+         If (this.HasOwnProp("UnDo") AND IsObject(this.UnDo))
+            this.UnDo.Clear()
+         hwnd := this.hWnd
+         If (ShapeBar.snipHwnd = hwnd)
+            ShapeBar.Hide()
+         super.Destroy()
+         GDI.DeleteObject(this.myHandle)
+         if (this._base AND this._base != this.myHandle)   ; one bitmap at 100% zoom
+            GDI.DeleteObject(this._base)
+            
+         Snips.guiSnips.Delete(hwnd) ; remove from known snips
+         ; logGDI("-Close  Snip:" Title ", " GetProcessMemoryInfo("K") ",")
+      } Catch as E {
+         elog(E,"During Object Destroy")
+      } Finally {
+         focusBorder.HideFocus()
+         if (Snips.VisibleSnips() = 0)
+            ButtonBar.Hide()
+         if (Snips.guiSnips.Count == 0) {
+            ; The last snip is gone: free the color popup until a drawing tool is used again,
+            ; and the bars' images and icons (loaded again when next drawn)
+            ColorPopDown.Release()
+            ColorWheel.Release()
+            ButtonBar.Release()
+            StickyBar.Release()
+            ShapeBar.ReleaseIcons()
+            ; Force windows to reclaim (used for checkking for memory leaks)
+            DllCall("psapi\EmptyWorkingSet", "ptr", -1)
+         }
+      }
+      Return 1
+   }
+   /*
+   * Return the current scale factor for this snip
+   */
+   ScaleFactor => this._zoom
+   Radius {
+      get {
+         Return round(this.ogRadius * this.ScaleFactor)
+      }
+   }
+   /**
+    * Edge added to this snip's exported pictures (RenderExport): "None", "Border" or
+    * "Shadow". Its own choice if it has one, else the tray default (Snips.ExportEdge).
+    * Never shown on the snip itself. Set "" (or "Default") to follow the default again.
+    */
+   ExportEdge {
+      get => this._exportEdge || Snips.ExportEdge
+      set => this._exportEdge := Snips.ValidEdge(Value)
+   }
+   /**
+    * This snip has its own export edge (not following the tray default)
+    */
+   HasOwnEdge => (this._exportEdge != "")
+   /**
+    * Put a snip and border for the background of the GUI
+    * @param hBitmap Handle to bitmap to use as the snip background
+    * @param x/y Optional location to place the snip on the screen
+    * @returns {Integer} hBitmap
+    */
+   AddSnipPic(hBitmap, x?, y?) {
+      this.OnEvent("ContextMenu", SnipMenus.Post.bind(SnipMenus))
+      this._renderSnip(hBitmap, x?, y?)
+      oldBase := this._base, oldDisp := this.MyHandle
+      ; At 100% the master picture is also the display picture: one bitmap
+      this.MyHandle := this._base := hBitmap
+      this._zoom := 1.0
+      this._FreePictures(oldBase, oldDisp)
+      Return hBitmap
+   }
+   /**
+    * Return the postion of the snip
+    * @param x,y,w,h GUI Coordinates
+    */
+   getPicPos(&x?, &y?, &w?, &h?) {
+      GDI.GetHBitmapDimensions(this.Handle, &hW, &hH)
+      bw := Settings.BorderWidth
+      x := bw
+      y := bw
+      w := hW
+      h := hH
+   }
+   /**
+    * Return the dimensions of the Snip bitmap.
+    * @type {Object} W/H
+    */
+   Dimensions {
+      get {
+         GDI.GetHBitmapDimensions(this.Handle, &W, &H)
+         return {W:W, H:H}
+      }
+   }
+
+   /**
+    * Replace the snip bitmap with a new modified version, 
+    * also optionally place it on the screen
+    * @param hBitmap Snip Bitmap to replace
+    * @param x optional X screen position
+    * @param y option Y screen position
+    */
+   ReplaceSnip(hBitmap, x?, y?) {
+      ; Drawn even when it is the same bitmap: at 100% it is the master, which edits
+      ; such as RoundSnipCorners change in place
+      oldDisp := this.MyHandle
+      this._renderSnip(hBitmap, x?, y?)
+      this.MyHandle := hBitmap
+      this._FreePictures(oldDisp)
+   }
+   /**
+    * Delete pictures the snip no longer uses: each handle once, and never the current
+    * master or display picture (at 100% zoom they are one bitmap, see _ScaledBase)
+    * @param {Integer*} handles - previous master and/or display pictures (0 is skipped)
+    */
+   _FreePictures(handles*) {
+      done := Map()
+      For h in handles {
+         If (h AND h != this._base AND h != this.MyHandle AND NOT done.Has(h)) {
+            done[h] := true
+            GDI.DeleteObject(h)
+         }
+      }
+   }
+   /**
+    * Make the corners of some snips transparent if it has a radius
+    * Generally called when first capturing the window
+    * @param radius Radius to use, based on original snip
+    */
+   RoundSnipCorners(radius?) {
+      If (IsSet(radius)) {
+         this.ogRadius := radius
+      } Else {
+         radius := this.ogRadius
+      }
+      ; Round the master picture; the display picture is rebuilt from it (scaling
+      ; keeps the transparent corners)
+      If (radius AND this._base) {
+         BitMap.RoundWindowCorners(this._base, radius)
+         this.SetZoom(this._zoom)
+      }
+   }
+  /**
+   * Update the border color of the snip to the back color of the GUI
+   */
+   BackColor {
+      get {
+         Try {
+            bc := super.BackColor ;  STM_GETIMAGE, STM_SETIMAGE := 0x172 to set
+            return bc
+         } Catch as E {
+            return 0x808080
+         }
+      }
+      ; Resize control to actual bitmap size
+      set {
+         super.Backcolor := value
+         if (this.myHandle)
+            this._renderSnip(this.myHandle)
+      }
+   }
+   /**
+    * Get or set the underlying HBITMAP handle for the GUI.
+    * It will resize the window to match the new bitmap dimensions.
+    * @type {Integer}
+    */
+   Handle => this.myHandle   ; display picture (read only: edit the picture with SetBase)
+   Alpha {
+      get => this._alpha
+      set {
+         ; Don't allow fully transparent otherwise it disappears
+         newAlpha := Constrain(0xF, 0xFF, Value)
+         If (newAlpha != this._alpha) {
+            ; Store first: _renderSnip draws with this._alpha
+            this._alpha := newAlpha
+            this._renderSnip(this.myHandle)
+         }
+      }
+   }
+   /**   
+    * Return a list of visible (active) shapes on the snip in Z-Order
+    * Order is Useful when restoring shapes from sidecar file
+    */
+   VisibleShapes {
+      get {
+         myShapes := Array()
+         hwndShape := DllCall("GetWindow", "Ptr", this.Hwnd, "UInt", 5, "Ptr")  ; GW_CHILD = 5
+         If (Obj := (GuiCtrlFromHwnd(hwndShape) ?? false)) {
+            If (Obj.Visible ?? 0)
+               myShapes.Push(Obj)
+            ; Loop through all child windows
+            While (hwndShape != 0) {
+               ; Get the next child window in Z-order (below the current one)
+               hwndShape := DllCall("GetWindow", "Ptr", hwndShape, "UInt", 2, "Ptr")  ; GW_HWNDNEXT = 2
+               Obj := GuiCtrlFromHwnd(hwndShape) ?? false
+               If (Obj AND (Obj.Visible ?? 0))
+                  myShapes.Push(Obj) ; First In First Out
+            }
+         }
+         Return myShapes
+      }
+   }
+   /**
+    * Get or set the underlying HBITMAP handle for the GUI.
+    * It will resize the window to match the new bitmap dimensions.
+    * @type {Integer}
+    */
+   ;----------------------------------------------------------------------
+   ; Picture model
+   ;  _base    master picture at 100%; all picture edits are made to it
+   ;  _zoom    display zoom (ScaleFactor)
+   ;  myHandle display picture (Handle), always _base scaled by _zoom
+   ; Shapes and the window are in display coordinates; RectToBase/_Ratios map a
+   ; window rectangle to master pixels.
+   ;----------------------------------------------------------------------
+   /**
+    * Master picture at 100% (owned by the snip; copy it before changing it)
+    * @type {Integer}
+    */
+   BaseBitmap => this._base
+   /**
+    * Scale a master picture to the display zoom
+    * @param {Integer} [hBase] - master picture (default: the snip's)
+    * @param {Float} [zoom] - zoom (default: the snip's)
+    * @returns {Integer} display hBitmap: at 100% hBase itself (the master is shown, no
+    *   copy), else a new scaled bitmap (caller owns)
+    */
+   _ScaledBase(hBase?, zoom?) {
+      hBase ??= this._base
+      zoom  ??= this._zoom
+      If (zoom = 1.0)
+         Return hBase
+      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(hBase)
+      pScaled := BitMap.BitmapScale(pBitmap, zoom)   ; disposes pBitmap when it scales
+      hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pScaled)
+      GDIp.DisposeImage(pScaled)
+      Return hBitmap
+   }
+   /**
+    * Install a new master picture and its display picture (both now owned by the snip)
+    * @param {Integer} hBase - new master picture
+    * @param {Integer} hDisp - display picture made from it (_ScaledBase)
+    * @param {Integer} [x] - new window X (screen)
+    * @param {Integer} [y] - new window Y (screen)
+    */
+   _SetPicture(hBase, hDisp, x?, y?) {
+      ; Both old pictures are freed in one call: at 100% they are one bitmap, and freeing
+      ; them in two calls (ReplaceSnip, then the old master) deleted it twice
+      oldBase := this._base, oldDisp := this.MyHandle
+      this._base := hBase
+      this._renderSnip(hDisp, x?, y?)
+      this.MyHandle := hDisp
+      this._FreePictures(oldBase, oldDisp)
+   }
+   /**
+    * Replace the master picture (an edited copy) and redraw it at the current zoom
+    * @param {Integer} hBase - new master picture, now owned by the snip
+    */
+   SetBase(hBase, x?, y?) => this._SetPicture(hBase, this._ScaledBase(hBase), x?, y?)
+   /**
+    * Show the master picture at a zoom (no undo, shapes untouched)
+    * @param {Float} zoom - zoom factor (1.0 = 100%)
+    */
+   SetZoom(zoom, x?, y?) {
+      this._zoom := zoom
+      this.ReplaceSnip(this._ScaledBase(), x?, y?)
+   }
+   /**
+    * Exact display/master size ratios (the display is Ceil(base * zoom))
+    */
+   _Ratios(&rX, &rY) {
+      GDI.GetHBitmapDimensions(this._base, &baseW, &baseH)
+      GDI.GetHBitmapDimensions(this.myHandle, &dW, &dH)
+      rX := dW / baseW, rY := dH / baseH
+   }
+   /**
+    * Map a rectangle in snip window coordinates to master picture pixels
+    * (edges rounded to the nearest master pixel, clamped to the picture)
+    * @returns {Object} {X, Y, W, H} in master pixels
+    */
+   RectToBase(l, t, r, b) {
+      BW := Settings.BorderWidth
+      this._Ratios(&rX, &rY)
+      ; (not bW/bH: AHK names are case-insensitive, bW would be BW)
+      GDI.GetHBitmapDimensions(this._base, &baseW, &baseH)
+      x1 := Constrain(0, baseW, Round((l - BW) / rX)), x2 := Constrain(0, baseW, Round((r - BW) / rX))
+      y1 := Constrain(0, baseH, Round((t - BW) / rY)), y2 := Constrain(0, baseH, Round((b - BW) / rY))
+      Return { X: x1, Y: y1, W: x2 - x1, H: y2 - y1 }
+   }
+   /**
+    * Map a screen point to a master picture pixel
+    * @param {Integer} sX - screen X
+    * @param {Integer} sY - screen Y
+    * @param {VarRef} bX - master pixel X (set only when on the picture)
+    * @param {VarRef} bY - master pixel Y
+    * @returns {Integer} true if the point is on the picture
+    */
+   ScreenToBase(sX, sY, &bX, &bY) {
+      BW := Settings.BorderWidth
+      this.GetPos(&winX, &winY)
+      this._Ratios(&rX, &rY)
+      GDI.GetHBitmapDimensions(this._base, &baseW, &baseH)
+      x := Floor((sX - winX - BW) / rX), y := Floor((sY - winY - BW) / rY)
+      If (x < 0 OR y < 0 OR x >= baseW OR y >= baseH)
+         Return false
+      bX := x, bY := y
+      Return true
+   }
+   /**
+    * Where the last ColorPicker pick lands on this snip's picture, as the seed of a
+    * contiguous background change, when Shift was held at the pick. No seed (global,
+    * every pixel of the color) for a plain pick or a color from elsewhere on the screen.
+    * @param {VarRef} seedX - master pixel X, or -1
+    * @param {VarRef} seedY - master pixel Y, or -1
+    * @returns {Integer} true if there is a seed
+    */
+   _PickSeed(&seedX, &seedY) {
+      seedX := seedY := -1
+      If ColorPicker.dontSeed
+         Return false
+      Return this.ScreenToBase(ColorPicker.lastX, ColorPicker.lastY, &seedX, &seedY)
+   }
+   /**
+    * Iterate all visible non-screen shapes and call their Refresh method
+    * to redraw texture brushes after a bitmap change
+    */
+   RefreshTextures() {
+      this.ReleaseAllBrushes()
+      For ShapeObj in this.VisibleShapes {
+         ; Fill and arrow text: their fill is the picture's color under them (invert...)
+         If ShapeObj.HasMethod("UpdateBackground")
+            ShapeObj.UpdateBackground()
+         ShapeObj.Refresh()
+      }
+   }
+   /**
+    * Take a hBitmap and paint it into a layered window.
+    * @param {Object} Bitmap Handle Object with X, Y, W, H properties defining the region
+    * @param {Integer} X/Y, optional location to place the gui
+    */
+   _renderSnip(hBitmap, x?, y?) {
+      ; keep this.hWnd's current top-left; only the size grows (per spec)
+      this.GetPos(&winX, &winY)
+      x ??= winX
+      y ??= winY
+      ; NOTE If we want to adjust transparency do it here so border is always correct
+      hDIB := this._ComposeSnip(hBitmap, this._alpha, &newW, &newH)
+
+      hdcScreen := GDI.GetDC(0)
+      hdcMem    := GDI.CreateCompatibleDC(hdcScreen)
+      obm       := GDI.SelectObject(hdcMem, hDIB)
+      ; Update the GUI with the snip and border
+      GDI.UpdateLayeredWindow(this.hWnd, hdcMem, x, y, newW, newH)
+
+      ; clean up
+      GDI.SelectObject(hdcMem, obm)
+      GDI.DeleteObject(hDIB)
+      GDI.DeleteDC(hdcMem)
+      GDI.ReleaseDC(hdcScreen)
+      Return
+   }
+
+   /**
+    * Build the snip image with its border (what _renderSnip shows), as a new 32bpp DIB.
+    * @param {Integer} hBitmap - Snip picture
+    * @param {Integer} alpha - Snip transparency (255 = opaque)
+    * @param {VarRef} newW - Returns the width (picture + 2 borders)
+    * @param {VarRef} newH - Returns the height
+    * @param {Integer} drawBorder - false: leave the border area transparent (same size)
+    * @returns {Integer} hDIB, caller owns it
+    */
+   _ComposeSnip(hBitmap, alpha, &newW?, &newH?, drawBorder := true) {
+      GDI.GetHBitmapDimensions(hBitmap, &W, &H)
+      BW   := Settings.BorderWidth
+      newW := W + BW * 2
+      newH := H + BW * 2
+
+      hdcScreen := GDI.GetDC(0)
+      hdcMem    := GDI.CreateCompatibleDC(hdcScreen)
+      hDIB      := GDI.CreateDIBSection(newW, newH, hdcMem)   ; zero filled = transparent
+      obm       := GDI.SelectObject(hdcMem, hDIB)
+
+      If (BW > 0 AND drawBorder) {
+         ; Opaque border: outer edge rounded at the picture's rounded corners (concentric,
+         ; radius + BW), inner edge the picture rectangle. It goes in first so the picture,
+         ; blended over it, shows it in its transparent corners with its own anti-aliased curve
+         maxR := Min(newW, newH) / 2
+         R := []   ; outer radii (NB: AHK names are case-insensitive, so no 'r' here)
+         picR := this._CornerRadii(hBitmap)
+         For pr in picR
+            R.Push(pr ? Min(pr + BW, maxR) : 0)
+         iG := GDIp.GraphicsFromHDC(hdcMem)
+         GDIp.SetSmoothingMode(iG, 4)
+         GDIp.SetPixelOffsetMode(iG, 2)   ; pixel i covers i..i+1: straight edges stay crisp
+         path := GDIp.CreatePath(0)       ; alternate fill: outer outline minus the picture
+         If (R[1])
+            GDIp.AddPathArc(path, 0, 0, R[1] * 2, R[1] * 2, 180, 90)
+         Else
+            GDIp.AddPathLine(path, 0, 0, 0, 0)
+         If (R[2])
+            GDIp.AddPathArc(path, newW - R[2] * 2, 0, R[2] * 2, R[2] * 2, 270, 90)
+         Else
+            GDIp.AddPathLine(path, newW, 0, newW, 0)
+         If (R[3])
+            GDIp.AddPathArc(path, newW - R[3] * 2, newH - R[3] * 2, R[3] * 2, R[3] * 2, 0, 90)
+         Else
+            GDIp.AddPathLine(path, newW, newH, newW, newH)
+         If (R[4])
+            GDIp.AddPathArc(path, 0, newH - R[4] * 2, R[4] * 2, R[4] * 2, 90, 90)
+         Else
+            GDIp.AddPathLine(path, 0, newH, 0, newH)
+         GDIp.ClosePathFigure(path)
+         ; Inner edge: the picture rectangle, except at a rounded corner, where it follows a
+         ; quarter circle a little inside the picture's curve (the transparent corner notch
+         ; is then filled, opaque under the picture's anti-aliased edge). Being one path with
+         ; the outer edge, nothing can stick out past the outer curve (a separate notch fill
+         ; did, when the picture's square corner reached past it: radius * 0.41 > BW)
+         GDIp.StartPathFigure(path)
+         ; [corner x, y, direction to the circle centre x, y, arc start angle]
+         geo := [[BW, BW, 1, 1, 180], [BW + W, BW, -1, 1, 270]
+               , [BW + W, BW + H, -1, -1, 0], [BW, BW + H, 1, -1, 90]]
+         For i, g in geo {
+            px := g[1], py := g[2]
+            pr := Min(picR[i], Min(W, H) / 2)
+            ; Zooming widens the picture's soft edge, so the inset grows with it
+            ri := pr - 1 - Ceil(this._zoom)
+            If (ri <= 0) {
+               GDIp.AddPathLine(path, px, py, px, py)   ; square corner
+               Continue
+            }
+            cx := px + g[3] * pr, cy := py + g[4] * pr
+            ; From the picture edge to the arc and back out to the next edge (GDI+ joins
+            ; the segments); TL/BR come in from the side, TR/BL from the top/bottom
+            side := Mod(i, 2)
+            GDIp.AddPathLine(path, side ? px : cx, side ? cy : py, side ? px : cx, side ? cy : py)
+            GDIp.AddPathArc(path, cx - ri, cy - ri, ri * 2, ri * 2, g[5], 90)
+            GDIp.AddPathLine(path, side ? cx : px, side ? py : cy, side ? cx : px, side ? py : cy)
+         }
+         GDIp.ClosePathFigure(path)
+         brush := GDIp.BrushCreateSolid(0xFF000000 | RGBval(this.BackColor))
+         GDIp.FillPath(iG, brush, path)
+         GDIp.DeletePath(path)
+         GDIp.DeleteBrush(brush)
+         GDIp.DeleteGraphics(iG)          ; flushes the GDI+ drawing before the GDI blend
+      }
+      ; The picture (premultiplied) over it, inset by BW; the snip Alpha scales only the picture
+      hdcSrc := GDI.CreateCompatibleDC(hdcScreen)
+      obmSrc := GDI.SelectObject(hdcSrc, hBitmap)
+      GDI.AlphaBlend(hdcMem, BW, BW, W, H, hdcSrc, 0, 0, alpha)
+      GDI.SelectObject(hdcSrc, obmSrc)
+      GDI.DeleteDC(hdcSrc)
+
+      GDI.SelectObject(hdcMem, obm)
+      GDI.DeleteDC(hdcMem)
+      GDI.ReleaseDC(hdcScreen)
+      Return hDIB
+   }
+
+   /**
+    * Corner radii for the border, [TL, TR, BR, BL] in display pixels: the snip's
+    * Radius where that corner pixel of the picture is transparent (cut by
+    * RoundSnipCorners and still there after a slice), else 0 (e.g. cropped away)
+    * @param {Integer} hBitmap - display picture (32bpp DIB section)
+    */
+   _CornerRadii(hBitmap) {
+      If ((r := this.Radius) <= 0)
+         Return [0, 0, 0, 0]
+      ds := tagDIBSECTION()
+      If (!GDI.GetObject(hBitmap, ds.Size, ds.Ptr) || !(p := ds.dsBm.bmBits) || ds.dsBm.bmBitsPixel != 32)
+         Return [0, 0, 0, 0]
+      w := ds.dsBm.bmWidth, h := ds.dsBm.bmHeight, s := ds.dsBm.bmWidthBytes
+      top := (ds.dsBmih.biHeight < 0) ? 0 : h - 1   ; memory row of the top line
+      bot := h - 1 - top
+      A(x, y) => NumGet(p, y * s + x * 4 + 3, "UChar") < 16 ? r : 0
+      Return [A(0, top), A(w - 1, top), A(w - 1, bot), A(0, bot)]
+   }
+
+   /**
+    * The snip's picture as exported (copy, save, drag, upload): RenderBitmap with the
+    * snip's export edge (ExportEdge) around it. The snip window itself never shows the edge.
+    * @returns {Integer} 32bpp hBitmap (DIB section, premultiplied ARGB); caller owns it
+    */
+   RenderExport() {
+      hBitmap := this.RenderBitmap()
+      Switch this.ExportEdge {
+         Case "Border", "Shadow":
+            Try {
+               e := Settings.EdgeAt(MonDPIunderWindow(this.hWnd))
+               If (this.ExportEdge = "Border")
+                  hBitmap := BitMap.AddBorder(hBitmap, e.BorderARGB, e.BorderWidth, this._CornerRadii(hBitmap))
+               Else
+                  hBitmap := BitMap.AddShadow(hBitmap, e.Blur, e.Opacity, e.Offset, e.Background)
+            } Catch as err {
+               ; The plain picture is still worth exporting
+               elog(err, "RenderExport: " this.ExportEdge " edge failed")
+            }
+      }
+      Return hBitmap
+   }
+
+   /**
+    * Used by RenderExport (copy, save, drag, upload).
+    * Render the snip and all of its visible shapes onto a new hBitmap, without a screen
+    * capture: nothing on top of the snip (other windows, the focus box, the button bar)
+    * can get into it, and the snip doesn't need to be visible.
+    * Each shape draws itself again on demand (commonShape.RenderSurface), bottom to
+    * top, at its current position, with the same drawing code as the screen.
+    * The snip's transparency (Alpha) is applied to the picture as on screen; the
+    * shapes stay opaque, as they do on screen.
+    * Only the picture: the snip window's border is not included, and shapes that extend
+    * past the picture are clipped to it.
+    * @returns {Integer} 32bpp hBitmap (DIB section, premultiplied ARGB) the size of the
+    *                    picture; caller owns it
+    */
+   RenderBitmap() {
+      BW := Settings.BorderWidth
+      ; Start from exactly what the snip window shows, so pixels, alpha and rounded corners
+      ; match the screen; shape window coords are canvas coords. The border area stays
+      ; empty (cut off below), so rounded corners stay transparent
+      hFull := this._ComposeSnip(this.myHandle, this._alpha, , , false)
+      hdcDst := GDI.CreateCompatibleDC(0)
+      obmDst := GDI.SelectObject(hdcDst, hFull)
+      hdcSrc := GDI.CreateCompatibleDC(0)
+      ; VisibleShapes is top of the Z-order first: paint from the bottom up
+      ; Each shape draws itself again onto its own surface (commonShape.RenderSurface)
+      list := this.VisibleShapes
+      i := list.Length
+      While (i >= 1) {
+         ShapeObj := list[i--]
+         Try {
+            If NOT (r := ShapeObj.RenderSurface())
+               Continue
+         } Catch as e {
+            elog(e, "RenderBitmap: shape " ShapeObj.ShapeName " failed to render")
+            Continue
+         }
+         GDI.AlphaBlend(hdcDst, r.X, r.Y, r.Surf.W, r.Surf.H, r.Surf.hdc)
+         r := ""
+      }
+      ; Copy out the picture area (shapes past the picture are clipped here)
+      GDI.GetHBitmapDimensions(this.myHandle, &W, &H)
+      hOut   := GDI.CreateDIBSection(W, H, hdcSrc)
+      obmOut := GDI.SelectObject(hdcSrc, hOut)
+      GDI.BitBlt(hdcSrc, 0, 0, W, H, hdcDst, BW, BW)
+      GDI.SelectObject(hdcSrc, obmOut)
+      GDI.DeleteDC(hdcSrc)
+      GDI.SelectObject(hdcDst, obmDst)
+      GDI.DeleteDC(hdcDst)
+      GDI.DeleteObject(hFull)
+      Return hOut
+   }
+
+   /**
+    * Render some of this snip's shapes into a new 32bpp DIB (caller owns) covering
+    * a rectangle of the snip window. Used to copy a shape group (ShapeGroup).
+    * @param {Array} shapeList - shapes to draw (painted in Z-order, bottom first)
+    * @param {Object} rc - {X, Y, W, H} in snip window coordinates
+    * @param {Integer} withPicture - true: over the snip picture/border as shown;
+    *                                false: on a transparent background
+    * @returns {Integer} hBitmap
+    */
+   RenderShapes(shapeList, rc, withPicture := true) {
+      If (withPicture) {
+         hFull := this._ComposeSnip(this.myHandle, this._alpha)
+      } Else {
+         this.GetPos(, , &wW, &wH)
+         hdcT  := GDI.CreateCompatibleDC(0)
+         hFull := GDI.CreateDIBSection(wW, wH, hdcT)   ; zero filled = transparent
+         GDI.DeleteDC(hdcT)
+      }
+      want := Map()
+      For shp in shapeList
+         want[shp.hWnd] := true
+      hdcDst := GDI.CreateCompatibleDC(0)
+      obmDst := GDI.SelectObject(hdcDst, hFull)
+      list := this.VisibleShapes   ; top of the Z-order first
+      i := list.Length
+      While (i >= 1) {
+         ShapeObj := list[i--]
+         If NOT want.Has(ShapeObj.hWnd)
+            Continue
+         Try {
+            If NOT (r := ShapeObj.RenderSurface())
+               Continue
+         } Catch as e {
+            elog(e, "RenderShapes: shape " ShapeObj.ShapeName " failed to render")
+            Continue
+         }
+         GDI.AlphaBlend(hdcDst, r.X, r.Y, r.Surf.W, r.Surf.H, r.Surf.hdc)
+         r := ""
+      }
+      GDI.SelectObject(hdcDst, obmDst)
+      GDI.DeleteDC(hdcDst)
+      ; CropHBITMAP deletes hFull
+      Return BitMap.CropHBITMAP(hFull, rc.X, rc.Y, Max(1, rc.W), Max(1, rc.H))
+   }
+
+   /**
+    * Adjust the reference count for a cached brush by a given amount
+    * @param {Integer} brush - GDI+ brush handle
+    * @param {Integer} [Amount=0] - Delta to apply to the reference count
+    * @returns {Integer} The new reference count
+    */
+   _BrushRefCount(brush, Amount:=0) {
+      if (this.BrushCount.Has(brush))
+         this.BrushCount[brush] += Amount
+      else
+         this.BrushCount[brush] := Amount
+      ; debug("Brush Reference Count Now =" this.BrushCount[brush] ", amount=" Amount)
+      Return this.BrushCount[brush]
+   }
+   /**
+    * Build the map key used to look up a cached texture brush
+    * @param {String} shape - Shape type identifier
+    * @param {String|Float} parameter - Shape-specific brush parameter
+    * @returns {String} Composite cache key string
+    */
+   _BrushKey(shape, parameter) =>  "brush-" . shape . "-" . (IsFloat(parameter) ? round(parameter,3) : parameter)
+   /**
+    * Add a new texture brush to the cache; warns if a brush already exists for the key
+    * @param {Integer} brush - GDI+ brush handle to cache
+    * @param {String} shape - Shape type identifier
+    * @param {String|Float} parameter - Shape-specific brush parameter used to build the cache key
+    */
+   AddBrush(brush, shape, parameter) {
+      key := this._BrushKey(shape, parameter)
+      if (this.BrushMap.Has(key))
+         Warning("Did not expect to find an existing brush for " key)
+      this.BrushMap[key] := brush
+      this._BrushRefCount(brush, 1)
+      ; debug("Adding new Brush:'" key "' " hex(brush))
+   }
+   /**
+    * Retrieve a cached brush and increment its reference count
+    * @param {String} shape - Shape type identifier
+    * @param {String|Float} parameter - Shape-specific brush parameter
+    * @returns {Integer} The cached GDI+ brush handle, or 0 if not found
+    */
+   GetBrush(shape, parameter) {
+      key := this._BrushKey(shape, parameter)
+      If (brush := this.BrushMap.Get(key, 0)) {
+         this._BrushRefCount(brush, 1)
+      }
+      Return brush
+   }
+   /**
+    * Decrement the reference count for a brush and delete it when the count reaches zero
+    * @param {Integer} handle - GDI+ brush handle to release
+    * @returns {Integer} Remaining reference count, or 0 if the brush was not found
+    */
+   ReleaseBrush(handle) {
+      For key, brush in this.BrushMap {
+         If (brush = handle) {
+            ; If there remain no more references to the brush delete it
+            if ((res := this._BrushRefCount(brush,-1)) == 0) {
+               GDIp.DeleteBrush(brush)
+               this.BrushMap.Delete(key)
+               this.BrushCount.Delete(brush)
+               ; debug("Deleted a brush " key " " hex(brush) ", " this.BrushMap.Count " remaining unique brushes")
+            }
+            Return res
+         }
+      }
+      Return 0
+   }
+   /**
+    * Reset all the texture/image brushes ref count to 1
+    * Needed if the bitmap changes underneath
+    * Next time we refresh a brush, it will be replaces since
+    * Count is only 1
+    */
+   ReleaseAllBrushes() {
+      For key, brush in this.BrushMap {
+         if (this.BrushCount[brush] > 1)
+            this.BrushCount[brush] := 1
+      }
+   }
+   /**
+    * Get or set the area object describing the captured screen region
+    * @type {Object}
+    */
+   Area {
+      get => this._Area
+      set => this._Area := Value
+   }
+   /**
+    * Get or set the current draw mode for this snip
+    * @type {Integer}
+    */
+   DrawMode {
+      get => this._DrawMode
+      set {
+         this.priorDrawMode := this._DrawMode
+         If (Value != this._DrawMode)
+            this.lastDrawn := 0
+         this._DrawMode := Value
+      }
+   }
+   /**
+    * Get or set the file path associated with this snip.
+    * Setting this property also updates the window title to the base filename.
+    * @type {String}
+    */
+   /**
+    * Unsaved changes (Close asks to save; copy and save clear it). Any change also sets
+    * Edited, which only a history write clears (clsHistory).
+    * @type {Integer}
+    */
+   Dirty {
+      get => this._dirty
+      set {
+         If (Value)
+            this.Edited := 1
+         this._dirty := Value
+      }
+   }
+   FileName {
+      set {
+         SplitPath(value,,,,&baseName)
+         this.Title := "SnipShapeWindow - " baseName
+         this._FileName := value
+      }
+      get => this._FileName
+   }
+   /**
+    * Get the display base name for the snip.
+    * Returns the filename stem if a file is associated, otherwise a timestamp and dimensions string.
+    * @type {String}
+    */
+   BaseName {
+      get {
+         if (this.FileName) {
+            SplitPath(this._FileName,,,,&baseName)
+            return basename
+         } Else {
+            return this.Time . ' (' this._Area.W 'x' this._Area.H ')'
+         }
+      }
+   }
+   /**
+    * Rename the snip (F2): ask for a new base name, folder and extension are kept.
+    * A snip with a file on disk has the file renamed (and the other files with its base
+    * name: image types and the .json sidecar). A snip never saved takes the name and
+    * the default save folder, so Ctrl-S saves it under that name.
+    * @returns {Integer} 1 if renamed
+    */
+   Rename() {
+      Static exts := ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "json"]
+      oldBase := this.BaseName
+      hook := PreDialog(this)   ; owns dialogs until it goes out of scope
+      Loop {
+         ib := InputBox("New name for the snip (no folder or extension):", "Rename Snip", "w420 h110", oldBase)
+         If (ib.Result != "OK")
+            Return 0
+         newBase := Trim(ib.Value)
+         If (newBase = "" OR newBase == oldBase)
+            Return 0
+         If (newBase ~= '[\\/:*?"<>|]') {
+            MsgBox('A name can not contain any of \ / : * ? " < > |', "Rename Snip", 0x30)
+            oldBase := newBase
+            Continue
+         }
+         Break
+      }
+      If (this.FileName) {
+         SplitPath(this.FileName, , &dir, &ext)
+      } Else {
+         dir := RTrim(SETTINGS.SavePath_Image, "\")
+         ext := SETTINGS.SavePath_Image_Ext
+      }
+      ; Files on disk with the old base name: move them all, or none if a name is taken
+      moves := []
+      If (this.FileName) {
+         SplitPath(this.FileName, , , , &fileBase)
+         For e in [ext, exts*] {
+            If (A_Index > 1 AND e = ext)
+               Continue
+            src := dir "\" fileBase "." e
+            If (FileExist(src))
+               moves.Push([src, dir "\" newBase "." e])
+         }
+         For m in moves {
+            ; A case-only rename is the same file
+            If (FileExist(m[2]) AND m[1] != m[2]) {
+               MsgBox("A file with that name already exists:`n" m[2], "Rename Snip", 0x30)
+               Return 0
+            }
+         }
+         done := []
+         For m in moves {
+            Try {
+               FileMove(m[1], m[2])
+               done.Push(m)
+            } Catch as E {
+               ; Put back what was moved so the files stay together
+               For d in done
+                  Try FileMove(d[2], d[1])
+               MsgBox("Could not rename`n" m[1] "`n" E.Message, "Rename Snip", 0x30)
+               Return 0
+            }
+         }
+      }
+      this.FileName := dir "\" newBase "." ext   ; also sets the window title
+      Return 1
+   }
+      /**
+    * Posta a DELETE_SHAPE event if user is clearing all the shapes
+    * Call separate due to posting vs not posting
+    * @param {Integer} hWnd 
+    */
+   PostClearAllShapes() {
+      tag := UnDo.NewTag("ClearAll")
+      For ShapeObj in this.VisibleShapes {
+         ShapeObj.PostAction(UnDo.DELETE_SHAPE, tag)
+      }
+   }
+   /**
+    * Clear all non-screen shapes from a snip and reset its dirty flag
+    * @param {Integer} [hWnd=0] - Window handle of the target snip; defaults to the active window
+    */
+   ClearAllShapes(skipundo := false) {
+      For ShapeObj in this.VisibleShapes {
+         ShapeObj.Close(skipundo)
+      }
+      this.Dirty := 0
+   }
+
+   /**
+    * Return the most common color at some pixel location.
+    * Good for finding the true background color.
+    * Handles GDI+ startup/shutdown here.
+    * @param {Integer} winX - Window-relative X coordinate of the center point
+    * @param {Integer} winY - Window-relative Y coordinate of the center point
+    * @param {Integer} [extent=10] - Radius around the center point to extend the search matrix
+    * @param {VarRef} [hits] - Approximate number of pixels of the returned color
+    * @returns {String} Most common color in hex string format
+    */
+   BackgroundPICColorFromXY(winX, winY, extent := 10, &hits?) {
+      ; Window to display picture pixels (the border is drawn around the picture, not in
+      ; it); searched in place, clipped to the picture
+      BW := Settings.BorderWidth
+      CC := BitMap.GetBackgroundColor(this.Handle, &hits := 0, winX - BW - extent, winY - BW - extent, 2 * extent + 1, 2 * extent + 1)
+      Return hex(CC) ; return in hex string like PixelGetColor
+   }
+
+   /**
+    * Return Snip Info for the undo/redo handler
+    * @returns {Object} 
+    */
+   SnipInfo() {
+      this.GetPos(&X, &Y, &W, &H)
+      ; The master picture and the zoom: restoring rebuilds the display from them
+      Return { hBitmap: GDI.CopyImage(this._base), Zoom: this._zoom, Area: { X: X, Y: Y, W: W, H: H } }
+   }
+   /**
+    * Zoom info for undo/redo of a zoom step (no picture copy)
+    * @returns {Object}
+    */
+   ZoomInfo() {
+      this.GetPos(&X, &Y, &W, &H)
+      Return { Zoom: this._zoom, Area: { X: X, Y: Y, W: W, H: H } }
+   }
+   /**
+    * Undo/redo of a picture change: restore a master picture (owned by the snip
+    * from now on) and the zoom it was shown at
+    */
+   RestoreBase(hBase, zoom) {
+      this._zoom := zoom
+      this.SetBase(hBase)
+   }
+      /**
+    * Position info for undo/redo
+    * @returns {Object} 
+    */
+   MoveInfo() {
+      this.GetPos(&X, &Y, &W, &H)
+      Return { Area: { X: X, Y: Y, W: W, H: H } }
+   }
+   /**
+    * Callback when the user drags the snip (Windows' caption-drag move loop), move the
+    * button bar along with it.
+    * When the drag ends, Windows moves a caption-dragged window whose top is above the
+    * monitor back down to the top (seen: y -400 -> 0). The drag itself isn't limited, so
+    * the last WM_MOVING position is kept and WM_WINDOWPOSCHANGING_GUI puts it back.
+    * @param {GuiSnip} snipObj
+    * @returns 1
+    */
+   WM_SIZEEMOVE_GUI(snipObj, wParam, lParam, msg) {
+      Switch msg {
+         Case 0x231: ; start dragging Snip
+            ; snipObj.PostAction(UnDo.MOVE_SNIP) ; may not be a good idea
+            this._dragging := true
+            this._wantPos  := 0
+            ; Work area for the bar's place while dragging (the final Show redoes it,
+            ; e.g. when the snip ends on another monitor)
+            this._dragMon  := windowMonArea(snipObj.hWnd)
+         Case 0x216: ; dragging
+            ; lParam is pointer to a rect structure of new position
+            ; better than WinGetPos while dragging
+            ; Keep this light (no ButtonBar.Show): a slow handler lags the move loop
+            X := NumGet(lParam, 0, "Int"), Y := NumGet(lParam, 4, "Int")
+            If (this._dragging)
+               this._wantPos := { X: X, Y: Y }
+            If (ButtonBar.Enabled AND this._dragMon) {
+               If (MonitorNearWindow(snipObj.hWnd) != this._dragMon.Hnd) {
+                  ; Different monitor, update active monitor info
+                  this._dragMon  := windowMonArea(snipObj.hWnd)
+               }
+               pos := ButtonBar.BarPos(X, Y, NumGet(lParam, 8, "Int") - X, this._dragMon)
+               WinMove(pos.X, pos.Y, , , ButtonBar.bbGui)
+            }
+         Case 0x232: ; done dragging
+            this._dragging := false
+            this._dragMon  := 0
+            ; keep the position a little longer: the push-back comes as the loop ends
+            SetTimer(() => this._wantPos := 0, -300)
+         Default:
+
+      }
+      return 1
+   }
+   /**
+    * WM_WINDOWPOSCHANGING: while a caption drag is running (or just ended), keep the
+    * snip where it was dragged if Windows moves it somewhere else, i.e. back below the
+    * monitor's top (see WM_SIZEEMOVE_GUI). WINDOWPOS (64 bit): x at 16, y at 20, flags at 32.
+    * @param {GuiSnip} snipObj
+    */
+   WM_WINDOWPOSCHANGING_GUI(snipObj, wParam, lParam, msg) {
+      If NOT (want := this._wantPos)
+         Return
+      If (NumGet(lParam, 32, "UInt") & 0x2)   ; SWP_NOMOVE
+         Return
+      If (NumGet(lParam, 16, "Int") != want.X OR NumGet(lParam, 20, "Int") != want.Y)
+         NumPut("Int", want.X, "Int", want.Y, lParam, 16)
+   }
+   /**
+    * WM_ACTIVATE message handler — updates the snip border color and draw mode
+    * when a snip window gains or loses focus, and shows or hides the button bar accordingly
+    * @param {GuiSnip} SnipObj
+    * @param {Integer} wParam - Activation code (0=deactivate, 1=activate, 2=click-activate)
+    * @param {Integer} lParam - Handle of the other window involved in the activation change
+    * @param {Integer} msg - Message identifier (0x006)
+    * @param {Integer} hWnd - Handle of the window receiving the message
+    */
+   WM_ACTIVATE_GUI(SnipObj, wParam, lParam, msg) {
+      ; A bar's menu or the color popup is open for this snip: it stays in draw mode
+      If (DrawnBar.MenuSnip = SnipObj.hwnd)
+         Return
+      ; lParam is other window
+      focusBorder.HideFocus(true)
+      hwnd := SnipObj.hwnd
+      Switch (wParam &= 0xFF) {
+         Case 0:  ; Deactivate
+            StickyBar.Hide()   ; a picture already picked can still go on any snip
+            If (Snips.SetDrawMode(0, hwnd)) {
+               SnipObj.BackColor := RGBval("c0x6d7f7f") ; Not Active
+               ; lParam is 0 if non AHK gui was activated
+            }
+            Sleep(50) ; let it Deactivate first so we know where it is
+            If (lParam = 0 OR WinExist("A") = 0 OR NOT WinActive("ahk_class AutoHotkeyGUI"))
+               ButtonBar.Hide()
+         Case 1, 2:  ; Activate
+            ; 2 = click, 1 = other reason
+            ; Cursor Callback may have already set drawmode from button bar
+            ; But this will make sure the border is correct
+            ; If minimized from task bar activate gets fired again
+            ButtonBar.SnipObj := SnipObj
+            If (WinExist("A")) {
+               Snips.SetDrawMode(Snips.GetGuiObj(hWnd).DrawMode, hWnd)
+               If (wParam = 1)
+                  Sleep(50) ; let it restore first so we know where it is
+               ButtonBar.SyncPin(hWnd)
+               ButtonBar.Show(hWnd)
+               If (ShapeSelect.SnipObj = SnipObj)   ; back from a menu or dialog
+                  focusBorder.ShowSelected()
+            } Else {
+               debug("Expected snip")
+            }
+         Default:
+      }
+   }
+   ;============================================================================
+   ;                S N I P   M A N I P U L A T I O N S
+   ;============================================================================
+   /**
+    * Replace the background color of the snip with the color under the cursor where the menu was launched
+    * @param {Integer} X, Y - Coordinates to look for a color to replace
+    * @param {Integer} radius - Radius to search for color
+    * Shift-click on the snip: only the background connected to the picked pixel changes
+    * (contiguous); a plain click, or a color from elsewhere on the screen: every pixel of it.
+    * A flat background (the connected area all within threshold) also takes the matches it
+    * didn't reach, such as holes in letters.
+    * @param {Integer} [threshold=8] - per-channel tolerance for the background color; the
+    *   anti-aliased edges next to it are unmixed, so it doesn't need to be large. Also the
+    *   flat-background test when contiguous
+    * @param {Integer} [areaTh=64] - contiguous: overall tolerance from the picked color
+    * @param {Integer} [stepTh=4] - contiguous: tolerance between neighboring pixels
+    */
+   ReplaceSnipBGColor(X, Y, how:="dialog", radius := 8, threshold := 8, areaTh := 64, stepTh := 4) {
+      ; We are launched from a menu, so the coordinates are where the menu was launched
+      ; fromRGB := this.BackgroundPICColorFromXY(X, Y, radius, hits)
+      fromRGB := ColorPicker.Run("Pick Color to Replace (Shift)")
+      If (fromRGB < 0)
+         Return
+      ; Read the seed now: a second pick (how = "picker") replaces the picker's values
+      seeded := this._PickSeed(&seedX, &seedY)
+      hBitmap := GDI.CopyImage(this._base)
+      Switch how {
+         Case "dialog" :
+            toRGB   := ColorWheel.Pick(fromRGB, , , this.hWnd)
+         Case "picker" :
+            toRGB := ColorPicker.Run("Pick Replacement Color")
+         Default :
+            GDI.DeleteObject(hBitmap)
+            Return
+      }
+      If (toRGB >= 0 AND fromRGB != toRGB) {
+         this.PostAction(UnDo.CHANGE_SNIP)
+         ; Background pixels (within threshold per channel, partly see-through ones included)
+         ; become toRGB at their own alpha; anti-aliased edges keep their foreground share
+         ; over the new color, so no fringe of the old background is left
+         debug("Seeded = " seeded)
+         hits := seeded
+            ? BitMap.ReplaceBackgroundColor(hBitmap, fromRGB, toRGB, areaTh, , seedX, seedY, stepTh, threshold)
+            : BitMap.ReplaceBackgroundColor(hBitmap, fromRGB, toRGB, threshold)
+         If (hits > 0) {
+            ; Replace the picture
+            this.SetBase(hBitmap) ; destroys the old master
+            this.RefreshTextures()
+            this.Dirty++
+         } Else {
+            GDI.DeleteObject(hBitmap)
+            this.PopAction()
+         }
+      } Else {
+         GDI.DeleteObject(hBitmap)
+      }
+   }
+   /**
+    * Make the background color under the menu's position transparent (snip menu, Snip
+    * Effects). Pixels within threshold of it, partly transparent ones included, get alpha 1:
+    * they show what is behind the snip but still catch clicks, as a picture shape's
+    * Transparent Background does. One undo step.
+    * @param {Integer} X - window position the menu was opened at
+    * @param {Integer} Y
+    * Shift-click on the snip: only the background connected to the picked pixel goes
+    * (contiguous); a plain click, or a color from elsewhere on the screen: every pixel of it.
+    * A flat background (the connected area all within threshold) also takes the matches it
+    * didn't reach, such as holes in letters.
+    * @param {Integer} [radius=8] - unused (was the area the color was sampled from)
+    * @param {Integer} [threshold=8] - global tolerance, and the flat-background test
+    * @param {Integer} [areaTh=64] - contiguous: overall tolerance from the picked color
+    * @param {Integer} [stepTh=4] - contiguous: tolerance between neighboring pixels
+    * @returns {Integer} number of pixels made transparent
+    */
+   TransparentSnipBGColor(X, Y, radius := 8, threshold := 8, areaTh := 64, stepTh := 4) {
+      fromRGB := ColorPicker.Run("Pick Transparent Color (Shift)")
+      If (fromRGB < 0)
+         Return 0
+      seeded := this._PickSeed(&seedX, &seedY)
+      ; this.BackgroundPICColorFromXY(X, Y, radius, &hits:=0)
+
+      hBitmap := GDI.CopyImage(this._base)
+      ; Partly transparent pixels of the background color (anti-aliased edges, shadows) match
+      ; too; matches become exactly 0x01000000 (clear, no leftover RGB glow, still clickable)
+      debug("Seeded = " seeded)
+      hits := seeded
+         ? BitMap.MakeColorTransparent(hBitmap, fromRGB, areaTh, , , seedX, seedY, stepTh, threshold)
+         : BitMap.MakeColorTransparent(hBitmap, fromRGB, threshold)
+      If (hits <= 0) {
+         GDI.DeleteObject(hBitmap)
+         Return 0
+      }
+      this.PostAction(UnDo.CHANGE_SNIP)
+      this.SetBase(hBitmap) ; destroys the old master
+      this.RefreshTextures()
+      this.Dirty++
+      Return hits
+   }
+    /**
+    * Transform the snip colors to make it easier in some cases.
+    * Shapes are not impacted.
+    * @param {Integer} [Angle=0] - Degress to rotate bitmap (other than a multiple of 90:
+    *   RotateAnySnip, no flip)
+    * @param {Integer} [FlipHow=0] - Flip type: 1=Top/Bottom, 2=left/right
+    */
+   RotateFlipSnip(Angle := 0, FlipHow := 0) {
+      If (Mod(Angle, 90)) {
+         this.RotateAnySnip(Angle)
+         Return
+      }
+      this.PostAction(UnDo.CHANGE_SNIP)
+      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base) ; WrapARGBBitmapFromHBITMAP
+      ; Transform in place
+      If (Angle)
+         pBitmap := BitMap.Rotate(pBitmap, Angle)
+      If (FlipHow)
+         pBitmap := BitMap.Flip(pBitmap, FlipHow)
+      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+      ; Replace the picture
+      this.SetBase(ihBitmap)
+      ; Cleanup
+      GDIp.DisposeImage(pBitmap) ;
+      ; Recompute textures
+      this.Dirty++
+      this.RefreshTextures()
+   }
+   /**
+    * Rotate the snip picture by any angle (e.g. 45). The picture grows to the turned
+    * bounding box with transparent corners, and the window keeps its centre.
+    * Shapes are not impacted (they stay where they are).
+    * @param {Number} Angle - degrees, + = clockwise
+    */
+   RotateAnySnip(Angle) {
+      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base, true, 0xE200B)   ; premultiplied
+      pNew    := pBitmap ? BitMap.RotateAny(pBitmap, Angle) : 0
+      If (pBitmap)
+         GDIp.DisposeImage(pBitmap)
+      If NOT pNew
+         Return
+      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pNew, true, 0xE200B)
+      GDIp.DisposeImage(pNew)
+      If NOT ihBitmap
+         Return
+      ; Keep the window centred: the display grows by the scaled growth of the picture
+      GDI.GetHBitmapDimensions(this.myHandle, &oldW, &oldH)
+      GDI.GetHBitmapDimensions(ihBitmap, &newW, &newH)
+      this.GetPos(&X, &Y)
+      X -= Round((Ceil(newW * this._zoom) - oldW) / 2)
+      Y -= Round((Ceil(newH * this._zoom) - oldH) / 2)
+      ; One undo step: picture, then position (a picture undo keeps the top-left)
+      tag := UnDo.NewTag("RotateSnip")
+      this.PostAction(UnDo.MOVE_SNIP, tag)
+      this.PostAction(UnDo.CHANGE_SNIP, tag)
+      this.SetBase(ihBitmap, X, Y)   ; destroys the old master
+      this.Dirty++
+      this.RefreshTextures()
+   }
+
+   /**
+    * Stretches the contrast of a snip.
+    * Shapes are not impacted.
+    */
+   StretchSnip(*) {
+      hBitmap := GDI.CopyImage(this._base)
+      this.PostAction(UnDo.CHANGE_SNIP)
+      If (BitMap.ContrastStretch(hBitmap)) {
+         this.SetBase(hBitmap) ; destroys the old master
+         ; Recompute textures
+         this.RefreshTextures()
+         this.Dirty++
+      } Else {
+         GDI.DeleteObject(hBitmap)   ; the unused copy
+         this.PopAction()
+         qTrayTip("Did not need to change any pixels")
+      }
+   }
+   /**
+    * Trim the fully transparent rows and columns off the snip picture's edges (snip menu,
+    * Snip Effects), e.g. the corners left by Rotate +/-45 or the margins of an opened png.
+    * Pixels left at alpha 1 by Make Background Color Transparent count as transparent.
+    * The window moves so the picture stays where it was on screen, and the shapes stay
+    * put. One undo step.
+    * @returns {Integer} true if the picture was trimmed
+    */
+   TrimTransparentEdges(*) {
+      If NOT (this.myHandle AND this._base)
+         Return false
+      GDI.GetHBitmapDimensions(this._base, &baseW, &baseH)
+      If NOT (R := BitMap.FindExtentInward(this._base, true)) {
+         qTrayTip("The snip is fully transparent")
+         Return false
+      }
+      If (R.W >= baseW AND R.H >= baseH) {
+         qTrayTip("No transparent edges to trim")
+         Return false
+      }
+      ; Where the new top-left is in the current display picture: the window moves
+      ; there, and the shapes move back by the same amount so they stay put (as Crop)
+      this.GetPos(&gX1, &gY1)
+      this._Ratios(&rX, &rY)
+      dX := Round(R.X * rX), dY := Round(R.Y * rY)
+      ; One undo step: position, picture, shapes
+      tag := UnDo.NewTag("TrimSnip")
+      this.PostAction(UnDo.MOVE_SNIP, tag)
+      this.PostAction(UnDo.CHANGE_SNIP, tag)
+      this.SetBase(BitMap.CropHBITMAP(this._base, R.X, R.Y, R.W, R.H, 1), gX1 + dX, gY1 + dY)
+      For ShapeObj in this.VisibleShapes {
+         ShapeObj.GetPos(&X, &Y)
+         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+         ShapeObj.Move(X - dX, Y - dY)
+      }
+      this.RefreshTextures()
+      this.Dirty++
+      ButtonBar.Show()
+      Return true
+   }
+   /**
+    * Transform the snip colors to make it easier in some cases.
+    * Shapes are not impacted.
+    * @param {Integer} [numEffect=1] - Transform type: 1=Invert, 2=Grayscale, 3=B&W High Contrast
+    */
+   TransformSnip(numEffect := 1) {
+      this.PostAction(UnDo.CHANGE_SNIP)
+      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base)
+      ; Transform in place
+      BitMap.TransformBitmap(pBitmap, numEffect)
+      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+      ; Replace the picture
+      this.SetBase(ihBitmap) ; destroys the old master
+      ; Cleanup
+      GDIp.DisposeImage(pBitmap) ;
+      ; Recompute textures
+      this.RefreshTextures()
+      this.Dirty++
+
+   }
+   /**
+    * Create a scaled clone of an existing snip in a new snip window, optionally compositing shapes
+    * @param {Float} [ScaleFactor=1.0] - Scale multiplier to apply to the bitmap; values >1 also apply sharpening
+    * @param {Integer} [IncludeShapes=0] - If true, flatten visible shapes into the cloned bitmap
+    */
+   CloneAndScaleSnip(ScaleFactor := 1.0, IncludeShapes := 0) {
+         ; Use the raw picture without any shapes
+      srcSnip := this
+      this.GetPos(&X, &Y)
+      ; A plain duplicate copies the master picture and its zoom, so it can still
+      ; zoom back to full quality
+      useBase := (NOT IncludeShapes AND ScaleFactor = 1.0)
+      If (useBase) {
+         hBitmap := GDI.CopyImage(this._base)
+         GDI.GetHBitmapDimensions(this.myHandle, &W, &H)
+      } Else {
+         if (IncludeShapes)
+            pBitMap := BitMap.pBitmapCropFromHWND(this.hWnd, 1, Settings.BorderWidth)
+         else
+            pBitmap := gdip.WrapARGBBitmapFromHBITMAP(this.myHandle)
+         ; Scale to a new bitmap
+         if (ScaleFactor != 1.0)
+            pBitmap := BitMap.BitmapScale(pBitMap, ScaleFactor)
+         if (ScaleFactor > 1.0) ; ScaleFactor => radius
+            pBitMap := BitMap.Sharpen(pBitMap, ScaleFactor, 80.0) ; NOTE - Amount is hard coded
+         GDIp.GetImageDimensions(pBitmap, &W, &H)
+         ; Need an hBitmap for the picture
+         hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+         GDIp.DisposeImage(pBitmap)
+      }
+      BW := Settings.BorderWidth
+      ; Setup the new Snip information
+      Area            := { X: X+50, Y: Y+50, W: W, H: H, X2: X + W, Y2: Y + H }
+      SnipObj         := GuiSnip(Area)   ;-' FormatTime(,"HH:mm:ss"
+      ; SnipObj.MarginX := BW, SnipObj.MarginY := BW
+      ; Corner radius of the new master: the same picture, or the display one scaled
+      SnipObj.ogRadius := useBase ? this.ogRadius : this.ogRadius * this._zoom * ScaleFactor
+      SnipObj._exportEdge := this._exportEdge   ; its own export edge, if it has one
+      SnipObj.AddSnipPic(hBitmap)
+      If (useBase AND this._zoom != 1.0)
+         SnipObj.SetZoom(this._zoom)
+      ;-------------------------------------
+      ; Recreate any shapes on the new Snip
+      ;-------------------------------------
+      tag := UnDo.NewTag("AddShapes")
+      For ShapeObj in srcSnip.VisibleShapes {
+         ; When repooling, clear out the old shape data and properties
+         Info := ShapeObj.InstanceInfo()
+         Switch Info.Source {
+            Case "File", "Clip":
+               CloneObj := Shapes.CreatePicFromSource(SnipObj, Info.FileName, Info.shapeCoord.X1, Info.shapeCoord.Y1)
+            Case "BlurShape", "BodyShape", "LineShape", "FreeHand", "Text":
+               CloneObj := SnipObj.AddNewShape(Info.Shape)
+            Default:
+               warning("Unknown Shape Source " Info.Source)
+               Continue
+         }
+         If (IsSet(CloneObj) AND (CloneObj is commonShape)) {
+            CloneObj.PostAction(UnDo.ADD_SHAPE, tag)
+            ; Blend in saved properties
+            If (Info.HasProp("drawFunction")) {
+               ; Saved as text, get the pointer
+               Info.DrawFunction := getFunctionObject(Info.DrawFunction)
+            }
+            For pr, v in Info.OwnProps() {
+               If (Info.Source = "File" OR Info.Source = "Clip") AND (pr = "FileName" OR pr = "hBitmap")
+                  Continue   ; InstanceInfo's bitmap copy, freed below
+               Try CloneObj.%pr% := v
+            }
+            ; Bitmap shapes: InstanceInfo made a copy; the new shape made its own from it
+            If (Info.Source = "File" OR Info.Source = "Clip")
+               GDI.DeleteObject(Info.hBitmap)
+            ; Now draw the shape on the canvas
+            CloneObj.Refresh()
+            ShapeOnTop(CloneObj)
+            CloneObj.Gui.Dirty++
+         } Else
+            warning("Expected Object for " Info.Source " shape, Num=" Info.Shape)
+      }
+      ; Minimize existing snip
+      if (ScaleFactor != 1.0)
+         srcSnip.Minimize()
+      ; Shift by margin so picture lays over the real image, specify h/w in case we need to be larger than the screen
+      SnipObj.Show('x' Area.X - BW ' y' Area.Y - BW) ; NA -> want active
+   }
+
+   /**
+    * Zoom the snip: the display picture is rebuilt from the master picture at the
+    * new zoom (no quality loss over repeated zooms, and edits made at any zoom are
+    * kept). Shapes are scaled with it. Undo records only the zoom (ZOOM_SNIP).
+    * @param {Float} ScaleFactor , + for relative scale, - for absolute scale
+    */
+   ScaleSnip(ScaleFactor := 1.0) {
+      if (ScaleFactor = 1.0)
+         Return
+      newZoom := (ScaleFactor > 0) ? ScaleFactor * this._zoom : -ScaleFactor
+      newZoom := Round(newZoom, (newZoom < 0.4 ? 2 : 1))
+      If (newZoom <= 0 OR newZoom = this._zoom)
+         Return
+      tag := UnDo.NewTag("ScaleSnip")
+      this.PostAction(UnDo.ZOOM_SNIP, tag)
+      this.GetPos(&X, &Y, &wW, &wH)
+      GDI.GetHBitmapDimensions(this.myHandle, &oldW, &oldH)
+      this._zoom := newZoom
+      ; Most of the time is here
+      hBitmap := this._ScaledBase()
+      MouseGetScreenPos(&mX, &mY)
+      qToolTip("     Zoom at " Round(newZoom * 100) "%", 2000, mX, mY)
+      GDI.GetHBitmapDimensions(hBitmap, &W, &H)
+      ; Recenter bitmap
+      X := (X + wW / 2) - W / 2
+      Y := (Y + wH / 2) - H / 2
+      focusBorder.HideFocus()
+      this.ReplaceSnip(hBitmap, X - Settings.BorderWidth, Y - Settings.BorderWidth)
+      ; Relocate and scale all of the shapes on this snip
+      relativeScaleFactor := W / oldW
+      For objShape in this.VisibleShapes {
+         objShape.PostAction(UnDo.MOVE_SHAPE, tag)
+         objShape.Scale(relativeScaleFactor)
+      }
+      this.RefreshTextures()
+      this.Dirty++
+      ButtonBar.Show()
+   }
+   /**
+    * Crop the image to one of the drawn shapes/pictures
+    * @param {ToolShape} CropObj Is the crop rectangle just drawn
+    * @param Clipboard Also copy to clipboard
+    * @returns Nothing 
+    */
+   Crop(CropObj, Clipboard := false) {
+      If NOT (this.myHandle AND this._base)
+         Return
+      this.GetPos(&gX1, &gY1) ; window, includes the border
+      C := CropObj.shapeCoord
+      this.GetPicPos(&pX1, &pY1, &pW, &pH) ; picture, window coordinates
+      ; Intersection to handle an off-picture crop tool
+      iR := IntersectRect(C.X1, C.Y1, C.X2, C.Y2, pX1, pY1, pX1 + pW, pY1 + pH)
+      If (NOT iR OR (iR.w < 25 AND iR.h < 25))
+         Return
+      ; Crop the master picture
+      bR := this.RectToBase(iR.l, iR.t, iR.l + iR.w, iR.t + iR.h)
+      If (bR.W < 1 OR bR.H < 1)
+         Return
+      tag := UnDo.NewTag("Crop")
+      this.PostAction(UnDo.CHANGE_SNIP, tag)
+      ; Where the new top-left is in the current display picture: the window moves
+      ; there, and the shapes move back by the same amount so they stay put
+      this._Ratios(&rX, &rY)
+      dX := Round(bR.X * rX), dY := Round(bR.Y * rY)
+      this.SetBase(BitMap.CropHBITMAP(this._base, bR.X, bR.Y, bR.W, bR.H, 1), gX1 + dX, gY1 + dY)
+      For ShapeObj in this.VisibleShapes {
+         ShapeObj.GetPos(&X, &Y)
+         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+         ShapeObj.Move(X - dX, Y - dY)
+      }
+      this.RefreshTextures()
+      this.Dirty++
+      ButtonBar.Show()
+      if Clipboard {
+         this.Snip2Clipboard()
+      }
+   }
+
+   /**
+    * Slice a section out of the bitmap
+    * @param SliceObj Is the slice rectangle just drawn
+    * @param Clipboard Also copy to clipboard
+    * @returns Nothing 
+    */
+   Slice(SliceObj, Clipboard := false) {
+      If NOT (this.myHandle AND this._base)
+         Return
+      BW  := Settings.BorderWidth
+      C   := SliceObj.shapeCoord ; includes picture border offset, snip relative
+      this.GetPos(&gX, &gY)     ; screen relative
+      this.GetPicPos(&pX1, &pY1, &pW, &pH) ; Snip picture only, snip relative
+      iR := IntersectRect(pX1, pY1, pX1 + pW, pY1 + pH, C.X1, C.Y1, C.X2, C.Y2)
+      If NOT iR
+         Return
+      ; A band across the whole width removes rows, down the whole height removes columns
+      vert := (iR.h = pH)
+      bR := this.RectToBase(iR.l, iR.t, iR.l + iR.w, iR.t + iR.h)
+      GDI.GetHBitmapDimensions(this._base, &baseW, &baseH)   ; not bW: that is BW
+      If (vert)
+         bR.Y := 0, bR.H := baseH
+      Else
+         bR.X := 0, bR.W := baseW
+      If ((vert AND (bR.W < 1 OR bR.W >= baseW)) OR (NOT vert AND (bR.H < 1 OR bR.H >= baseH)))
+         Return
+      tag := UnDo.NewTag("Slice")
+      this.PostAction(UnDo.CHANGE_SNIP, tag)
+      ; Band start in the current display picture
+      this._Ratios(&rX, &rY)
+      bandX := BW + Round(bR.X * rX), bandY := BW + Round(bR.Y * rY)
+      hBase := BitMap.SliceHBITMAP(this._base, bR.X, bR.Y, bR.W, bR.H, 1)
+      hDisp := this._ScaledBase(hBase)
+      GDI.GetHBitmapDimensions(hDisp, &W, &H)
+      ; How much the display picture lost
+      deltaW := pW - W, deltaH := pH - H
+      ; If we cut off the left or top, move the window to keep the rest in place
+      if (vert AND C.X1 < pX1)
+         gX += deltaW
+      else if (NOT vert AND C.Y1 < pY1)
+         gY += deltaH
+      this._SetPicture(hBase, hDisp, gX, gY)
+      ; Shapes past the band move back by the band size so they stay on their pixels
+      ; (the window moved instead when the band started at the left/top edge)
+      edge := (vert AND C.X1 < pX1) OR (NOT vert AND C.Y1 < pY1)
+      For ShapeObj in this.VisibleShapes {
+         ShapeObj.GetPos(&X, &Y)
+         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+         If (edge)
+            ShapeObj.Move(X - (vert ? deltaW : 0), Y - (vert ? 0 : deltaH))
+         Else If (vert)
+            ShapeObj.Move(X - (X > bandX ? deltaW : 0), Y)
+         Else
+            ShapeObj.Move(X, Y - (Y > bandY ? deltaH : 0))
+      }
+      this.RefreshTextures()
+      this.Dirty++
+      ButtonBar.Show()
+      if Clipboard {
+         this.Snip2Clipboard()
+      }
+   }
+
+    /**
+    * Extend or expand the image to one of the drawn shapes/pictures
+    * @param ExtendObj Is the extend rectangle just drawn
+    * @param Clipboard Also copy to clipboard
+    * @returns Nothing 
+    */
+   Extend(ExtendObj, Clipboard := false) {
+      If (this.myHandle AND this._base) {
+         tag := UnDo.NewTag("Extend")
+         this.PostAction(UnDo.CHANGE_SNIP, tag)
+         ; NOTE - Rather then background of extend shape, get closer to start of drag
+         ; bgColor := ExtendObj.ShapeBackgroundColor()
+         SS := ExtendObj.shapeStart
+         bgColor := this.BackgroundPICColorFromXY(SS.X, SS.Y, 10)
+
+         sC :=ExtendObj.shapeCoord ; includes picture border offset
+         this.GetPicPos(&pX1, &pY1, &pW, &pH) ; relative to frame, includes picture lef/top border offset
+         sC.X2 := sc.X1 + sc.W, sc.Y2 := sc.Y1 + sc.H
+         pX2 := pX1 + pW, pY2 := pY1 + pH
+         l := r := t := b := 0
+         eType := ""
+         ; Find what was extended
+         Switch {
+            Case (pX1 > sC.X):
+               ; left
+               l := Abs(pX1 - sC.X1)
+               eType := "Extend"
+            Case (pY1 > sC.Y):
+               ; top
+               t := Abs(pY1 - sC.Y1)
+               eType := "Extend"
+            Case (pX2 < sC.X2):
+               ; right
+               r := Abs(pX2 - sC.X2)
+               eType := "Extend"
+            Case (pY2 < sC.Y2):
+               ; bottom
+               b := Abs(pY2 - sC.Y2)
+               eType := "Extend"
+            Case (sc.W = pW AND sc.H != pH):
+               ; Horz
+               t := SS.Y
+               b := t + sC.H
+               eType := "Expand"
+            Case (sc.H = pH AND sc.W != pW):
+               ; Vert
+               l := SS.X
+               r := l + sc.W
+               eType := "Expand"
+            Default:
+               Warning("Internal Selection Only")
+               Return 0
+         }
+         ; Work on the master picture: amounts/positions above are display pixels
+         ; in window coordinates (the border included for Expand positions)
+         BW := Settings.BorderWidth
+         this._Ratios(&rX, &rY)
+         this.GetPos(&gX1, &gY1) ; includes the Border
+         Switch eType {
+            Case "Extend": ; enlarge outside
+               lb := Round(l / rX), tb := Round(t / rY), rb := Round(r / rX), bb := Round(b / rY)
+               If (lb + tb + rb + bb = 0)
+                  Return
+               hBase := BitMap.ExtendBITMAP(this._base, bgColor, lb, tb, rb, bb, 1)
+            Case "Expand": ; enlarge inside
+               If (t = 0 AND b = 0) {   ; vertical strip
+                  lb := Round((l - BW) / rX), wb := Round((r - l) / rX)
+                  If (wb < 1)
+                     Return
+                  hBase := BitMap.ExpandBITMAP(this._base, bgColor, lb, 0, lb + wb, 0, 1)
+               } Else {
+                  tb := Round((t - BW) / rY), hb := Round((b - t) / rY)
+                  If (hb < 1)
+                     Return
+                  hBase := BitMap.ExpandBITMAP(this._base, bgColor, 0, tb, 0, tb + hb, 1)
+               }
+            Default:
+               Return
+         }
+         hDisp := this._ScaledBase(hBase)
+         GDI.GetHBitmapDimensions(hDisp, &W, &H)
+         ; Exact ratios of the new picture, for where the change landed on screen
+         GDI.GetHBitmapDimensions(hBase, &nbW, &nbH)
+         nrX := W / nbW, nrY := H / nbH
+         Switch eType {
+            Case "Expand": ; enlarge inside, don't move window
+               this._SetPicture(hBase, hDisp)
+               ; Shapes past the insert point move by the inserted amount
+               If (t = 0 AND b = 0) {
+                  at := BW + Round(lb * nrX), amt := W - pW
+                  For ShapeObj in this.VisibleShapes {
+                     ShapeObj.GetPos(&X, &Y)
+                     If (X > at) {
+                        ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+                        ShapeObj.Move(X + amt, Y)
+                     }
+                  }
+               } Else {
+                  at := BW + Round(tb * nrY), amt := H - pH
+                  For ShapeObj in this.VisibleShapes {
+                     ShapeObj.GetPos(&X, &Y)
+                     If (Y > at) {
+                        ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+                        ShapeObj.Move(X, Y + amt)
+                     }
+                  }
+               }
+            Case "Extend": ; enlarge outside
+               ; Added left/top margin as shown at this zoom
+               dl := Round(lb * nrX), dt := Round(tb * nrY)
+               this._SetPicture(hBase, hDisp, gX1 - dl, gY1 - dt)
+               ; Shift all of the controls so they stay in same place (has to be after the resize)
+               If (dl > 0 OR dt > 0) {
+                  For ShapeObj in this.VisibleShapes {
+                     ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+                     ShapeObj.GetPos(&X, &Y)
+                     ShapeObj.Move(X + dl, Y + dt)
+                  }
+               }
+         }
+         this.RefreshTextures()
+         this.Dirty++
+         ButtonBar.Show()
+         if Clipboard {
+            this.Snip2Clipboard()
+         }
+      }
+   }
+   /**
+    * Size event: minimized -> into the snip dock; restored (or resized) -> out of it
+    * @param {Integer} MinMax - -1 minimized, 1 maximized, 0 neither
+    */
+   _SizeEvent(GuiObj, MinMax, Width, Height) {
+      If (MinMax = -1)
+         SnipDock.Add(this)
+      Else
+         SnipDock.Remove(this.hWnd)
+   }
+     /**
+    * Minimize the specified snip window, hiding the button bar if no other snips are visible
+    */
+   Minimize() {
+      WinMinimize(this.hwnd)
+      If NOT Snips.ActivateFirst()
+         ButtonBar.Hide()
+   }
+      /**
+    * 
+    * Briefly flash the snip border to a bright green to signal a completed action (e.g. clipboard copy)
+    * @param {Integer} [flash=100] - Duration in milliseconds for each flash phase
+    */
+   flashBorder(flash := 100) {
+      Try {
+         ; GUI may close during the sleeps
+         bc := this.BackColor
+         Sleep(flash)
+         this.BackColor := 0xFFFF ; Settings.ActiveSnipBorderColor
+         Sleep(flash)
+         this.BackColor := bc
+      }
+   }
+   ;============================================================================
+   ;                S N I P   E X P O R T S
+   ;============================================================================
+   /**
+    * The picture OCR reads: the one shown, as small text reads far better enlarged (a scanned
+    * table: 3 of 64 numbers right at 100%, all 64 at 200%), or the master picture when
+    * zoomed out. Shapes are not in either. With a window rectangle, a copy of just that part.
+    * @param {Object} [winRect] - {l, t, w, h} in window coordinates (an OCR box)
+    * @returns {Object} {hBitmap, owned}: owned = a copy the caller deletes; 0 if the box is
+    *                   off the picture
+    */
+   OCRPicture(winRect := 0) {
+      shown := this._zoom >= 1
+      pic := shown ? this.myHandle : this._base
+      If NOT winRect
+         Return {hBitmap: pic, owned: false}
+      If (shown) {
+         this.GetPicPos(&pX1, &pY1, &pW, &pH)   ; the shown picture, window coordinates
+         x1 := Constrain(0, pW, Round(winRect.l - pX1)), x2 := Constrain(0, pW, Round(winRect.l + winRect.w - pX1))
+         y1 := Constrain(0, pH, Round(winRect.t - pY1)), y2 := Constrain(0, pH, Round(winRect.t + winRect.h - pY1))
+         r := {X: x1, Y: y1, W: x2 - x1, H: y2 - y1}
+      } Else
+         r := this.RectToBase(winRect.l, winRect.t, winRect.l + winRect.w, winRect.t + winRect.h)
+      If (r.W < 8 OR r.H < 8)
+         Return 0
+      Return {hBitmap: BitMap.CropHBITMAP(pic, r.X, r.Y, r.W, r.H, 1), owned: true}
+   }
+   /**
+    * OCR the part of the picture under the OCR box just drawn: a menu at the mouse picks
+    * Lines, Words or Table. The part is read from the picture as shown (OCRPicture; shapes
+    * and windows on top are not read) through Snips.OCRSnipToClipboard.
+    * @param {commonShape} ShapeCropObj - the OCR box just drawn (window coordinates)
+    */
+   OCRShape(ShapeCropObj) {
+      If NOT this._base
+         Return
+      C := ShapeCropObj.shapeCoord
+      this.GetPicPos(&pX1, &pY1, &pW, &pH)   ; picture, window coordinates
+      box := IntersectRect(C.X1, C.Y1, C.X2, C.Y2, pX1, pY1, pX1 + pW, pY1 + pH)
+      If (NOT box OR box.w < 25 OR box.h < 25)
+         Return
+      ; Kept until the next one: an item's callback may run after Show returns. It holds
+      ; the window handle, not the snip (no reference cycle)
+      Static ocrMenu := 0
+      hWnd := this.hWnd
+      ocrMenu := Menu()
+      ocrMenu.AddEntry("Lines", (*) => Snips.OCRSnipToClipboard(hWnd, 15, box), "OCR.ico")
+      ocrMenu.AddEntry("Words", (*) => Snips.OCRSnipToClipboard(hWnd, 12, box), "OCR.ico")
+      ocrMenu.AddEntry("Table", (*) => Snips.OCRSnipToClipboard(hWnd, 14, box), "OCR.ico")
+      ocrMenu.Default := "Lines"
+      ocrMenu.Show()
+   }
+   /**
+    * Put the snip's picture with its shapes, and its export edge, on the clipboard
+    */
+   Snip2Clipboard() {
+      ; Rounded corners cut when the snip was created are already transparent in its
+      ; picture, and RenderBitmap keeps them (no RoundWindowCorners needed)
+      hBitmap := this.RenderExport()
+      this.Dirty := 0
+      ; clipboard owns hBitmap now; DPI of the snip's monitor so apps size it as seen
+      if ((res := Clipboard.SetHBitmapToClipboard(hBitmap, , MonDPIunderWindow(this.hWnd))) < 0)
+         MsgBox("Failed To Set Clipboard Data " res, "Clipboard", 0x30)
+      Return
+   }
+
+   /**
+    * Save the snip's picture with its shapes, and its export edge, to a file
+    * @param {String} SavePath - Directory path where the file should be saved
+    *                            ("" = ask where: Export)
+    * @returns {String} Full path of the saved file, or empty string on failure
+    */
+   Snip2File(SavePath) {
+      hBitmap := 0
+      Try {
+         If (SavePath AND !FileExist(SavePath))
+            DirCreate(SavePath)
+         hBitmap := this.RenderExport()
+         if (savePath)
+            FileName := Snips.SaveHBitMapFile(hBitmap, SavePath, this)
+         else
+            FileName := Snips.ExportHBitMapFile(hBitmap, MonDPIunderWindow(this.hWnd))
+         ; Links of earlier uploads go into the PNG too (own chunk, with or without shapes)
+         If (FileName)
+            Upload.SaveMeta(this, FileName)
+         this.Dirty := 0
+         Return FileName
+      } Catch as E {
+         FileName := ""
+         elog(E)
+         MsgBox("Failed to Save Snip to file: " SavePath, "Save", 0x10)
+      } Finally {
+         ; Free the render on every path (a failed save used to leak it)
+         If (hBitmap)
+            GDI.DeleteObject(hBitmap)
+      }
+      ; Draw a black window under the snip in case it is partially transparent so we don't bleed thru
+      Return FileName
+   }
+
+
+}
+/*
+ * Helper class to set owndialogs, when it goes out of scope the dialog is released
+ */
+Class PreDialog {
+   /**
+    * @param {GuiSnip} SnipObj
+    */
+   __New(SnipObj) {
+      this.SnipObj := SnipObj
+      SnipObj.Opt("+OwnDialogs")
+      ; debug("Grabbing Dialog")
+   }
+   __Delete() {
+      ; Snip may be destroyed
+      If this.SnipObj is GuiSnip {
+         this.SnipObj.Opt("-OwnDialogs")
+         ; debug("Releasing Dialog")
+      }
+   }
+}

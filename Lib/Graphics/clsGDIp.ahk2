@@ -1,0 +1,4529 @@
+/************************************************************************
+ * @description Select GDIp library functions converted to a class specifically for this scrip
+ * @file clsGDIp.ahk2
+ * @author Multiple - Cobbled from different GDIP libraries
+ * @date 2024/04/20
+ * @version 1.0.0
+ ***********************************************************************/
+
+#Requires AutoHotkey v2.1-alpha.23
+
+#DllLoad "Gdi32.dll" 
+#DllLoad "GdiPlus.dll" 
+#DllLoad "Shcore.dll"
+#DllLoad "Dwmapi.dll"
+#include ..\Core\libMisc.ahk2
+;----------------------------------------------------------------------
+; GDI Related Items (don't require Startup/Shutdown)
+;----------------------------------------------------------------------
+Class GDI {
+   ; CreateCompatibleDC
+   ; A handle to an existing DC.
+   ; If this handle is NULL, the function
+   ; creates a memory DC compatible with the application's current screen.
+   /**
+    * Create a memory device context compatible with the specified DC
+    * @param hdc Handle to an existing DC, or 0 to use the current screen
+    * @returns {Ptr} Handle to the new memory DC
+    */
+   Static CreateCompatibleDC(hdc := 0) {
+      Return DllCall("Gdi32\CreateCompatibleDC", "Ptr", hdc, "Ptr")
+   }
+   /**
+    * Flush all pending DWM composted rendering and wait for vertical sync &
+    * windows messages 
+    * Generally put this at the end of all updates
+    */
+   Static vSync() {
+      r := DllCall("Dwmapi\DwmFlush", "Int")
+      sleep(-1)
+      Return r
+   }
+   /**
+    * DCompositionWaitForCompositorClock (Windows 11), or 0 where Windows doesn't have it.
+    * dcomp.dll is loaded on first use (the first drag), not at startup.
+    * @returns {Ptr} function address, 0 if not available
+    */
+   Static FrameClock {
+      Get {
+         Static pWait := ""
+         If (pWait = "") {
+            hMod  := DllCall("LoadLibrary", "Str", "dcomp.dll", "Ptr")
+            pWait := hMod ? DllCall("GetProcAddress", "Ptr", hMod, "AStr", "DCompositionWaitForCompositorClock", "Ptr") : 0
+         }
+         Return pWait
+      }
+   }
+   /**
+    * Pace a drag or draw loop to the display. Call it at the top of the loop, before reading
+    * the mouse, so each frame shows the newest position. Windows 11: waits for the
+    * compositor's clock to tick (one update per composed frame, follows monitors with
+    * different or variable refresh rates), then handles waiting hotkeys and messages
+    * (Sleep(-1): the wait itself doesn't). Without the clock: Sleep(fallbackMs), as before.
+    * Windows 10 fallback to DwmFlush which will also wait for the frame sync
+    * @param {Integer} [timeout=33] - most ms to wait for a tick (the clock can idle when
+    *   nothing on screen changes)
+    * @returns {Integer} true if the compositor clock ticked
+    */
+   Static WaitFrame(timeout := 33) {
+      If (pWait := this.FrameClock)
+         res := DllCall(pWait, "UInt", 0, "Ptr", 0, "UInt", timeout, "UInt")
+      Else
+         res := DllCall("Dwmapi\DwmFlush", "Int")
+      
+      sleep(-1)
+      Return res == 0   ; WAIT_OBJECT_0 + 0 handles = the clock ticked, 0x102 = timeout
+   }
+
+   ; CreateDIBSection
+   ; https://stackoverflow.com/questions/59632643/transparency-on-a-32-bit-bmp-doesnt-do-anything
+   ; https://en.wikipedia.org/wiki/BMP_file_format
+   ; https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv4header
+   /**
+    * @overload CreateDIBSection(w,h)
+    * @param {Integer} w - Integer Width of section
+    * @param {Integer} h - Integer height of section, negative for top-down, positive for bottom up
+    * @param {Pointer} hdc "" if using default DC
+    * @param {Integer} bpp 32 ARGB=32
+    * @param {Pointer} ppvBits A pointer to a variable that receives a pointer to the location of the DIB bit values
+    * @param {Integer} Usage The type of data contained in the bmiColors, typically 0
+    * @param {Integer} hSection A handle to a file-mapping object that the function will use to create the DIB, typically 0
+    * @param {Integer} Offset The offset from the beginning of the file-mapping object referenced by hSection, 0 if not used
+    * @returns {Float | Integer | String} 
+    */
+   Static CreateDIBSection(w, h, hdc := "", bpp := 32, &ppvBits := 0, Usage := 0, hSection := 0, Offset := 0) {
+      hdc2 := hdc || this.GetDC()   ; "" or 0 means use the screen DC
+      ; TODO - add a settings check to invert the height, we can't retrieve it from the DIB so we have to keep track of it as a global
+      bi := Buffer(40, 0) ; BITMAPINFO
+      NumPut("UInt", bi.size, "Int", w, "Int", h, "UShort", 1, "UShort", bpp, "UInt", 0, bi) ; -h will flip the DIBSection
+      hbm := DllCall("Gdi32\CreateDIBSection"
+         , "Ptr"  , hdc2
+         , "Ptr"  , bi.ptr    ; BITMAPINFO
+         , "uint" , Usage     ; DIB_RGB_COLORS := 0
+         , "Ptr*", &ppvBits
+         , "Ptr"  , hSection
+         , "uint" , Offset, "Ptr")
+
+      If !hdc
+         this.ReleaseDC(hdc2)
+      if not (ppvBits)
+         warning("No Bit Data, Failed to create a DIB Section " hbm " of " w " x " h)
+      if (NOT hbm)
+         warning("No Handle, Failed to create a DIB Section " hbm " of " w " x " h)
+; debug("DIB Height=" BitMap.GetDIBSectionInfo(hbm).dh " vs " (-h))
+; debug("Type=" GDI.GetObjectType(hbm))
+      Return hbm
+   }
+   ; // hdc is a memory DC with a 32bpp bitmap selected into it.
+   ; // This function sets the alpha channel to 255 without
+   ; // affecting any of the color channels.
+   /**
+    * Set the alpha channel to fully opaque (255) for all pixels in the specified region,
+    * without changing any color channel values
+    * @param hdc Memory DC with a 32bpp bitmap selected
+    * @param dx Destination X coordinate
+    * @param dy Destination Y coordinate
+    * @param dw Width of the region
+    * @param dh Height of the region
+    * @returns {Integer} StretchDIBits result
+    */
+   Static MakeBitmapOpaque(hdc, dx, dy, dw, dh) {
+      bi := Buffer(40, 0) ; BITMAPINFO
+      NumPut("UInt", bi.size, bi, 0) ; size of structure
+      NumPut("UInt", 1, bi, 4) ; width
+      NumPut("UInt", 1, bi, 8) ; height
+      NumPut("UShort", 1, bi, 12) ; always 1
+      NumPut("UShort", 32, bi, 14) ;bpp
+      NumPut("UInt", 0, bi, 16) ; biCompression = 0 (BI_RGB)
+      bitmapBits := Buffer(4)
+      ; RGBQUAD
+      NumPut("UChar", 0x00, "Uchar", 0x00, "Uchar", 0x00, "Uchar", 0xFF, bitmapBits)
+      Return this.StretchDIBits(hdc, dx, dy, dw, dh, 0, 0, 1, 1, bitmapBits.ptr, bi.ptr, DIB_RGB_COLORS := 0, SRCPAINT := 0x00EE0086)
+
+   }
+   /**
+    * Copy color data from a DIB into a destination DC, scaling as needed
+    * @param hDestDC Destination device context
+    * @param dX Destination X coordinate
+    * @param dY Destination Y coordinate
+    * @param dW Destination width
+    * @param dH Destination height
+    * @param sX Source X coordinate
+    * @param sY Source Y coordinate
+    * @param sW Source width
+    * @param sH Source height
+    * @param lpBits Pointer to the image bits
+    * @param lpbmi Pointer to a BITMAPINFO structure
+    * @param iUsage Color table type (DIB_RGB_COLORS or DIB_PAL_COLORS)
+    * @param RasterOper Raster operation code
+    * @returns {Integer} Number of scan lines copied, 0 on failure
+    */
+   Static StretchDIBits(hDestDC, dX, dY, dW, dH, sX, sY, sW, sH, lpBits, lpbmi, iUsage, RasterOper) {
+      Return DllCall("Gdi32\StretchDIBits"
+         , "Ptr", hDestDC, "int", dX, "int", dY, "int", dW, "int", dH, "int", sX, "int", sY, "int", sW, "int", sH
+         , "Ptr", lpBits ; A pointer to the image bits
+         , "Ptr", lpbmi  ; A pointer to a BITMAPINFO structure
+         , "int", iUsage
+         , "uint", RasterOper) ; same as bitblt
+   }
+   /*
+   ; SelectObject
+   Return codes
+   Prior Object Handle or
+   #define ERROR               0
+   #define NULLREGION          1
+   #define SIMPLEREGION        2
+   #define COMPLEXREGION       3
+   #define HGDI_ERROR          0xFFFFFFFF
+   
+   If the selected object is not a region and the function succeeds, 
+   the return value is a handle to the object being replaced. If the 
+   selected object is a region and the function succeeds, the return 
+   value is one of the following values.   
+   If an error occurs and the selected object is not a region, the 
+   return value is NULL. Otherwise, it is HGDI_ERROR.
+   */
+   /**
+    * Select a GDI object into a device context, replacing the prior object of the same type
+    * @param hdc Device context to select the object into
+    * @param hgdiobj Handle to the GDI object (pen, brush, bitmap, font, etc.)
+    * @returns {Ptr} Handle to the object being replaced, NULL or HGDI_ERROR on failure
+    */
+   Static SelectObject(hdc, hgdiobj) {
+      res := DllCall("Gdi32\SelectObject", "Ptr", hdc, "Ptr", hgdiobj, "Ptr")
+      if (res = 0 OR res = -1) ; 0 or HGDI_ERROR ((HGDIOBJ)-1)
+         warning("Failed to SelectObject " hex(res) ", Error Code " A_LastError) 
+      Return res
+   }
+   ;
+   ; BitBlt
+   /**
+    * Perform GDI BitBlt pixel copy
+    * @param {pointer} ddc Destination DC
+    * @param {Integer} dx Destination X
+    * @param {Integer} dy Destination Y
+    * @param {Integer} dw Destination Width
+    * @param {Integer} dh Destination Height
+    * @param {pointer} sdc Source DC
+    * @param {Integer} sx Optional Source X
+    * @param {Integer} sy Optional Source Y
+    * @param {Integer} raster Rastor Op, 0x00CC0020 by default
+    * @returns {Integer} Result
+    */
+   Static BitBlt(ddc, dx, dy, dw, dh, sdc, sx := 0, sy := 0, raster := 0x00CC0020) {
+      Return DllCall("gdi32\BitBlt"
+         , "Ptr", ddc
+         , "int", dx, "int", dy
+         , "int", dw, "int", dh
+         , "Ptr", sdc
+         , "int", sx, "int", sy
+         , "uint", raster) ; SRCCOPY by default
+   }
+   /**
+    * AlphaBlend a premultiplied 32bpp source over the destination (SrcOver, AC_SRC_ALPHA),
+    * same size unless a source size is given (then stretched to dw x dh)
+    * @param {Integer} alpha Constant alpha applied to the whole source (255 = as is)
+    * @param {Integer} sw Optional source width (0 = dw)
+    * @param {Integer} sh Optional source height (0 = dh)
+    */
+   Static AlphaBlend(ddc, dx, dy, dw, dh, sdc, sx:=0, sy:=0, alpha:=255, sw:=0, sh:=0) {
+      Return DllCall("Msimg32\AlphaBlend"
+         , "Ptr", ddc
+         , "int", dx, "int", dy
+         , "int", dw, "int", dh
+         , "Ptr", sdc
+         , "int", sx, "int", sy
+         , "int", sw || dw, "int", sh || dh
+         , "Uint", (alpha & 0xFF) << 16 | 1 << 24) ; BLENDFUNCTION
+   }
+   ; Static TransparentBlt(ddc, dx, dy, dw, dh, sdc, sx, sy, tranColor := 0) {
+   ;    Return DllCall("Msimg32\TransparentBlt"
+   ;       , "Ptr", ddc
+   ;       , "int", dx, "int", dy
+   ;       , "int", dw, "int", dh
+   ;       , "Ptr", sdc
+   ;       , "int", sx, "int", sy
+   ;       , "int", dw, "int", dh
+   ;       , "uint", tranColor) ;Transparent Color
+   ; }
+   /**
+    * Create a bitmap compatible with the passed in DC
+    * @param hdc DC for the bitmap
+    * @param w Width
+    * @param h Height
+    * @returns {Number} Result
+    */
+   Static CreateCompatibleBitmap(hdc, w, h) {
+      if !(res := DllCall("gdi32\CreateCompatibleBitmap", "Ptr", hdc, "int", w, "int", h, "Ptr"))
+         warning("Failed to Create Compatible Bitmap, Error Code " A_LastError)
+      return res
+   }
+    /**
+    * The GetDC function retrieves a handle to a device context (DC) 
+    * for the client area of a specified window or for the entire screen. 
+    * You can use the returned handle in subsequent GDI functions to draw 
+    * in the DC. The device context is an opaque data structure, whose 
+    * values are used internally by GDI.
+    * @param {number} 
+    * @returns {number} 
+    */
+   Static GetDC(hwnd := 0) => DllCall("User32\GetDC", "Ptr", hwnd, "Ptr")
+   /**
+    * Release a DC previously got from GetDC
+    * @param {Pointer} hdc DC to release
+    * @param {Pointer} hwnd of the Optional associated window
+    */
+   Static ReleaseDC(hdc, hwnd := 0) {
+      if ((res := DllCall("User32\ReleaseDC", "Ptr", hwnd, "Ptr", hdc)) != 1)
+         Warning("Failed to release DC " res)
+   }
+   /**
+    * Start recording an enhanced metafile in memory
+    * @param {Ptr} hdcRef Reference DC (0 = the screen)
+    * @param {Buffer|Ptr} rect Frame RECT in 0.01 mm units (0 = from what is drawn)
+    * @returns {Ptr} The metafile DC (draw on it, then CloseEnhMetaFile), 0 on failure
+    */
+   Static CreateEnhMetaFile(hdcRef := 0, rect := 0) => DllCall("Gdi32\CreateEnhMetaFileW", "Ptr", hdcRef, "Ptr", 0, "Ptr", rect, "Ptr", 0, "Ptr")
+   /**
+    * Finish recording an enhanced metafile (the metafile DC is gone after this)
+    * @param {Ptr} hdcEmf DC from CreateEnhMetaFile
+    * @returns {Ptr} HENHMETAFILE (free with DeleteEnhMetaFile unless the clipboard took it)
+    */
+   Static CloseEnhMetaFile(hdcEmf) => DllCall("Gdi32\CloseEnhMetaFile", "Ptr", hdcEmf, "Ptr")
+   Static DeleteEnhMetaFile(hEmf)  => DllCall("Gdi32\DeleteEnhMetaFile", "Ptr", hEmf, "Int")
+   ; Device facts: HORZSIZE 4 / VERTSIZE 6 (mm), HORZRES 8 / VERTRES 10 (px), LOGPIXELSX 88
+   Static GetDeviceCaps(hdc, index) => DllCall("Gdi32\GetDeviceCaps", "Ptr", hdc, "Int", index, "Int")
+   /**
+    * Scale a DC's logical units: MM_ANISOTROPIC, logical W x H (window) maps to
+    * device vW x vH (viewport)
+    */
+   Static SetScaling(hdc, W, H, vW, vH) {
+      DllCall("Gdi32\SetMapMode", "Ptr", hdc, "Int", 8)   ; MM_ANISOTROPIC
+      DllCall("Gdi32\SetWindowExtEx", "Ptr", hdc, "Int", W, "Int", H, "Ptr", 0)
+      DllCall("Gdi32\SetViewportExtEx", "Ptr", hdc, "Int", vW, "Int", vH, "Ptr", 0)
+   }
+   /**
+    * Delete a DC previously created with CreateCompatibleDC
+    * @param {pointer} hdc handle to delete
+    */
+   Static DeleteDC(hdc) {
+      if NOT (res:= DllCall("Gdi32\DeleteDC", "Ptr", hdc))
+         warning("Failed to delete DC " res)
+   }
+   /**
+    * Delete a GDI object that was previously created
+    * @param {pointer} hObject Handle of object
+    * @returns {Integer} 
+    */
+   Static DeleteObject(hObject) {
+      If NOT (res := DllCall("Gdi32\DeleteObject", "Ptr", hObject))
+         warning("Failed to Delete Object " hObject)
+      return res
+   }
+   /**
+    * Draw an icon stretched to a size, blended by its alpha
+    * @param hDC Device context to draw on
+    * @param X Left
+    * @param Y Top
+    * @param hIcon Handle to the icon
+    * @param W Width
+    * @param H Height
+    * @returns {Integer} Nonzero on success
+    */
+   Static DrawIconEx(hDC, X, Y, hIcon, W, H) => DllCall("User32\DrawIconEx", "Ptr", hDC, "Int", X, "Int", Y, "Ptr", hIcon, "Int", W, "Int", H, "UInt", 0, "Ptr", 0, "UInt", 3)
+   /**
+    * Destroy an icon previously created or loaded from a file
+    * @param {pointer} hImg Icon Handle
+    * @returns {Integer} Status
+    */
+   Static DestroyIcon(hImg) {
+      if NOT (res:= DllCall("User32\DestroyIcon", "Ptr", hImg))
+         warning("Failed to Destroy Icon " hImg)
+      return res
+   }
+   /**
+    * Destroy a Cursor previously created or loaded from file
+    * @param {pointer} hImg Cursor handle
+    * @returns {Integer} Status
+    */
+   Static DestroyCursor(hImg) {
+      if NOT (res:= DllCall("User32\DestroyCursor", "Ptr", hImg))
+         warning("Failed to Destroy Cursor " hImg)
+      return res
+   }
+   /**
+    * Deletes a Bitmap/Icon/Cursor image
+    * @param {pointer} hImg Bitmap/Icon/Cursor Handle to delete
+    * @param {inter} ImgType Image type
+    */
+   Static DeleteImage(hImg, ImgType) {
+      Static IMAGE_BITMAP :=0, IMAGE_ICON:=1, IMAGE_CURSOR := 2
+      If (hImg) {
+         Switch ImgType {
+            Case IMAGE_BITMAP: ; bitmap
+               Return GDI.DeleteObject(hImg)
+            Case IMAGE_ICON:
+               Return GDI.DestroyIcon(hImg)
+            Case IMAGE_CURSOR:
+               Return GDI.DestroyCursor(hImg)
+            Case -1:
+               warning("Found an old button image without known type:" hImg)
+            Default:
+         }
+      }
+      Return -1
+   }
+/*
+int DrawText(
+  [in]      HDC     hdc,
+  [in, out] LPCTSTR lpchText,
+  [in]      int     cchText,
+  [in, out] LPRECT  lprc,
+  [in]      UINT    format
+  /*
+ * DrawText() Format Flags
+   #define DT_TOP                      0x00000000
+   #define DT_LEFT                     0x00000000 o
+   #define DT_CENTER                   0x00000001 o
+   #define DT_RIGHT                    0x00000002 o
+   #define DT_VCENTER                  0x00000004 d
+   #define DT_BOTTOM                   0x00000008
+   #define DT_WORDBREAK                0x00000010 d off for measure
+   #define DT_SINGLELINE               0x00000020
+   #define DT_EXPANDTABS               0x00000040
+   #define DT_TABSTOP                  0x00000080
+   #define DT_NOCLIP                   0x00000100 d
+   #define DT_EXTERNALLEADING          0x00000200
+   #define DT_CALCRECT                 0x00000400 measure only
+   #define DT_NOPREFIX                 0x00000800 d
+   #define DT_INTERNAL                 0x00001000
+
+   #if(WINVER >= 0x0400)
+   #define DT_EDITCONTROL              0x00002000
+   #define DT_PATH_ELLIPSIS            0x00004000
+   #define DT_END_ELLIPSIS             0x00008000
+   #define DT_MODIFYSTRING             0x00010000
+   #define DT_RTLREADING               0x00020000
+   #define DT_WORD_ELLIPSIS            0x00040000
+   #if(WINVER >= 0x0500)
+   #define DT_NOFULLWIDTHCHARBREAK     0x00080000
+   #if(_WIN32_WINNT >= 0x0500)
+   #define DT_HIDEPREFIX               0x00100000
+   #define DT_PREFIXONLY               0x00200000
+*/
+   /**
+    * 
+    * @param {pointer} hDC DC to draw Text into
+    * @param {pointer} lpchText Text String to draw
+    * @param {pointer} lpRect Rectangle in DC to draw on
+    * @param {Integer} uFormat The method of formatting the text DT_* values
+    * @returns {Integer} Operation result 
+    */
+   Static DrawText(hDC, lpchText, lpRect, uFormat := 0) {
+      return DllCall("User32\DrawText", "ptr", hDC, "Str", lpchText, "int", -1, "ptr", lpRect, "uint", uFormat, "int")
+   }
+   /**
+    * Set text alignment for TextOut and ExtTextOut
+    * @param hDc 
+    * @param {Integer} alignment 8
+    * @returns {Float | Integer | String} 
+    */
+   Static TextAlign(hDc, alignment := 0) {
+      Return DllCall("GDI32\SetTextAlign","Ptr", hDc,"Uint",alignment)
+   }
+   /**
+    * Set the text color for the specified hDc
+    * @param hDc HDC To use
+    * @param colorRef Color in BGR format
+    */
+   Static SetTextColor(hDc, colorRef) {
+      DllCall("Gdi32\SetTextColor","Ptr", hDc, "Uint", colorRef)
+   }
+   /**
+    * Set the background color for the specified hDc
+    * @param hDc HDC To use
+    * @param colorRef Color in BGR format
+    */
+   Static SetBKColor(hDc, colorRef) {
+      DllCall("Gdi32\SetBkColor","Ptr", hDc, "Uint", colorRef)
+   }
+   /**
+    * sets the background mix mode of the specified device context. The
+      background mix mode is used with text, hatched brushes, and pen styles
+      that are not solid lines.
+    * @param hDc HDC To use
+    * @param mode 1= transparent (default), 2=opaque
+    */
+   Static SetBkMode(hDc, mode) {
+      DllCall("Gdi32\SetBkMode", "Ptr", hDc, "Uint", mode := 1)
+   }
+   /**
+    * The TextOut function writes a character string at the specified location, using the currently selected font, background color, and text color.
+    * @param {Pointer} hDC DC of the graphics
+    * @param {Integer} X location
+    * @param {Integer} Y location
+    * @param {String} lpchText Text to write
+    * @returns {Float | Integer | String} 
+    */
+   Static TextOut(hDC,X,Y, lpchText) => DllCall("Gdi32\TextOut", "ptr", hDC, "Int", X, "Int", Y, "Str", lpchText, "int", StrLen(lpchText), "int")
+   /*
+   BOOL ExtTextOutA(
+  [in] HDC        hdc,
+  [in] int        x,
+  [in] int        y,
+  [in] UINT       options, ETO_CLIPPED
+  [in] const RECT *lprect, 
+  [in] LPCSTR     lpString,
+  [in] UINT       c, - 8192 charcters max
+  [in] const INT  *lpDx
+  ExtTextOut will use Uniscribe when necessary resulting in font fallback. The ETO_IGNORELANGUAGE flag will inhibit this behavior and should not be passed.
+);
+   https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-exttextouta?redirectedfrom=MSDN
+   */
+
+
+   /**
+    * 
+    * @param hDc Device Context
+    * @param x Left location of text within the hDc
+    * @param y Top location of text withing the hDc
+    * @param lpRect Optiona, rectangle to specify clipping of text
+    * @param text 
+    * @param {Integer} opts ETO_OPAQUE, ETO_CLIPPED
+    * @returns {Float | Integer | String} 
+    */
+   Static ExtTextOut(hDc, x, y, lpRect, text, opts := 0) {
+      return DllCall("Gdi32\ExtTextOut", "ptr", hDc, "int", x, "int", y, "Uint", opts, "ptr", lpRect, "Str", text, "Uint", StrLen(text), "Ptr", 0, "Int")
+   }
+   /*
+   BOOL GetTextExtentPoint32A(
+  [in]  HDC    hdc,
+  [in]  LPCSTR lpString,
+  [in]  int    c,
+  [out] LPSIZE psizl
+);
+   */
+   /**
+    * Compute the width and height of the specified string using the currently selected font
+    * @param hDc Device context with the desired font selected
+    * @param text String to measure
+    * @param lpSize Pointer to a SIZE structure that receives the dimensions
+    * @returns {Integer} Non-zero if successful
+    */
+   Static GetTextExtentPoint32(hDc, text, lpSize) {
+      return DllCall("Gdi32\GetTextExtentPoint32", "ptr", hDc, "Str", text, "Uint", StrLen(text), "ptr", lpSize, "Int")
+   }
+   /**
+    * Draw a focus rectangle (dotted outline) on the specified DC
+    * @param hDC Device context to draw on
+    * @param lprc Pointer to a RECT structure defining the rectangle
+    * @returns {Integer} Non-zero if successful
+    */
+   Static DrawFocusRect(hDC, lprc) => DllCall("User32\DrawFocusRect", "ptr", hDC, "ptr", lprc, "int")
+   /**
+    * Create a new image (bitmap, icon, or cursor) that is a copy of the given image
+    * @param hSource Handle to the image to copy
+    * @param type Image type: 0=bitmap, 1=icon, 2=cursor
+    * @param W Desired width (0 = use original)
+    * @param H Desired height (0 = use original)
+    * @returns {Ptr} Handle to the newly created copy
+    */
+   Static CopyImage(hSource, type := 0, W := 0, H := 0) {
+      static LR_CREATEDIBSECTION := 0x2000
+      If NOT (res := DllCall("User32\CopyImage", "Ptr", hSource, "UInt", type, "Int", W, "Int", H, "UInt", LR_CREATEDIBSECTION, "Ptr"))
+         warning("Failed to CopyImage " hex(hSource) " with error " A_LastError)
+      return res
+   } 
+   /**
+    * Retrieve information about a GDI graphics object (bitmap, brush, font, pen, etc.)
+    * @param hObj Handle to the GDI object
+    * @param Size Size of the buffer in bytes
+    * @param Buf Pointer to the buffer to receive the information
+    * @returns {Integer} Number of bytes stored in the buffer, 0 on failure
+    */
+   Static GetObject(hObj, Size, Buf) => DllCall("Gdi32\GetObject", "Ptr", hObj, "int", Size, "Ptr", Buf, "Int")
+   Static GetObjectType(hObj) => DllCall("Gdi32\GetObjectType", "Ptr", hObj, "int")
+   /**
+    * Color of a pixel in a device context (GDI, not GDI+: see GDIp.GetPixel for a pBitmap)
+    * @param hdc Device context, e.g. a memory DC with a bitmap selected
+    * @returns {Integer} COLORREF 0x00BBGGRR, or 0xFFFFFFFF (CLR_INVALID) outside the clip area
+    */
+   Static GetPixel(hdc, x, y) => DllCall("Gdi32\GetPixel", "Ptr", hdc, "Int", x, "Int", y, "UInt")
+   /**
+    * Finish pending GDI drawing for this thread (before reading or writing DIB bits directly)
+    */
+   Static GdiFlush() => DllCall("Gdi32\GdiFlush", "Int")
+   /**
+    * Retrieve a device context for the entire window including its frame and non-client area
+    * @param hWnd Handle to the window
+    * @returns {Ptr} Handle to the window DC
+    */
+   Static GetWindowDC(hWnd) => DllCall("User32\GetWindowDC", "Ptr",hWnd, "Ptr")
+
+   /**
+    * Create a GDI solid color brush to fill areas with
+    * @param Color BGR Color set set brush
+    * @returns {Float | Integer | String} 
+    */
+   Static CreateSolidBrush(Color) => DllCall("Gdi32\CreateSolidBrush", "UInt", Color, "Ptr")
+   /**
+    * Fill a DIB with a color, used to set borders for Snips
+    * @param hdcMem DIB Handle
+    * @param RGB Color to fill with
+    * @param x/y/w/h Coordinates within DIB to fill
+    */
+   Static FillRect(hdcMem, RGB, x, y, w, h) {
+      BGR := ((RGB & 0xFF) << 16) | (RGB & 0xFF00) | ((RGB >> 16) & 0xFF)
+      hBrush := GDI.CreateSolidBrush(BGR)
+      rc := stRECTI()
+      rc.Init(x, y, w, h)
+      DllCall("User32\FillRect", "Ptr", hdcMem, "Ptr", rc, "Ptr", hBrush)
+      GDI.DeleteObject(hBrush)
+
+   }
+   /*
+   typedef struct _BLENDFUNCTION {
+   BYTE BlendOp; := AC_SRC_OVER := 0
+   BYTE BlendFlags;             := 0 << 8
+   BYTE SourceConstantAlpha;    := 0-255 << 16
+   BYTE AlphaFormat;            := AC_SRC_ALPHA := 1 << 24
+   } BLENDFUNCTION, *PBLENDFUNCTION; AlphaFormat | SourceConstantAlpha | BlendFlags | BlendOp
+   */
+   ; UpdateLayeredWindow
+   /**
+    * Update a previoulsy created layered windows with the contents of a passed in memory DC
+    * @overload UpdateLayeredWindow(hwnd, hdcSrc)
+    * @param {Pointer} hwnd Window handle to update
+    * @param {Pointer} hdcSrc DC of the screen (usually 0 for default palette matching)
+    * @param {Integer} x X Postion of Window
+    * @param {Integer} y Y Position of Window
+    * @param {Integer} w Width of Window
+    * @param {Integer} h Height of Window
+    * @param {Integer} Alpha Alpha of the windows, default is opaque
+    * @param {Integer} hdcDst Source DC of the bitmap
+    * @param {Integer} [srcX=0] Left of the part of the bitmap shown (w x h from srcX/srcY)
+    * @param {Integer} [srcY=0] Top of the part of the bitmap shown
+    * @returns {Integer} Operation result
+    */
+   Static UpdateLayeredWindow(hwnd, hdcSrc, x := 0, y := 0, w := 0, h := 0, Alpha := 0xFF, hdcDst := 0, srcX := 0, srcY := 0) {
+      Static ULW_ALPHA := 2, AC_SRC_ALPHA := 1 << 24, AC_SRC_OVER := 0
+      Static ptDst     := stPointI()
+      Static psize     := stPointI()
+      Static ptSrc     := stPointI()
+      ptDst.X := x, ptDst.Y := y
+      psize.X := w, psize.Y := h
+      ptSrc.X := srcX, ptSrc.Y := srcY
+      ; NumPut("Int", X, "Int", Y, pptDst)
+      ; NumPut("Int", W, "Int", H, psize)
+      res := DllCall("User32\UpdateLayeredWindow"
+         , "Ptr", hwnd                                  ; layered window hwnd
+         , "Ptr", hdcDst                                ; hdcDst (screen) - usually 0 for default palette matching
+         , "Ptr", ptDst                                 ; pptDst POINT x,y of layered window, can be null if position not changing
+         , "Ptr", psize                                 ; psize SIZE w,h of layered window, must be NULL iff hdcSrc is null (no size change)
+         , "Ptr", hdcSrc                                ; hdcSrc - source bitmap to be drawn on to layered window - NULL if not changing
+         , "Ptr", ptSrc                                 ; pptSrc POINT x,y of the part of the bitmap shown (the layer's location in the DC)
+         , "uint", 0                                    ; crKey - bgcolor to use?  meaningless when using full alpha
+         , "UInt*", Alpha << 16 | AC_SRC_ALPHA          ; pblend
+         , "uint", ULW_ALPHA, "Int")                    ; ULW_ALPHA, use pbland
+      if (res = 0)
+         Warning("UpdateLayeredWindow Fail " GetLastError())
+      Return res
+   }
+   /**
+    * UpdateLayeredWindow for part of a window (UpdateLayeredWindowIndirect): only the dirty
+    * rectangle of the bitmap is copied, the rest of the window keeps what it showed. The
+    * window must already be shown at this size by a full update: a size change together
+    * with a dirty rectangle fails.
+    * @param {Pointer} hwnd Window handle to update
+    * @param {Pointer} hdcSrc DC holding the bitmap
+    * @param {Integer} x X Position of Window
+    * @param {Integer} y Y Position of Window
+    * @param {Integer} w Width of Window (= the bitmap)
+    * @param {Integer} h Height of Window (= the bitmap)
+    * @param {Object} dirty {X, Y, W, H} in bitmap coordinates, clipped to the bitmap here
+    * @param {Integer} Alpha Alpha of the window, default is opaque
+    * @param {Integer} hdcDst Screen DC, 0 for default palette matching
+    * @returns {Integer} Operation result
+    */
+   Static UpdateLayeredWindowDirty(hwnd, hdcSrc, x, y, w, h, dirty, Alpha := 0xFF, hdcDst := 0) {
+      Static ULW_ALPHA := 2, AC_SRC_ALPHA := 1
+      Static info  := tagUPDATELAYEREDWINDOWINFO()
+      Static ptDst := stPointI(), psize := stPointI(), ptSrc := stPointI()
+      Static blend := stBLENDFUNCTION(), rc := stRECTI()
+      ptDst.Init(x, y), psize.Init(w, h)
+      blend.SourceConstantAlpha := Alpha, blend.AlphaFormat := AC_SRC_ALPHA
+      ; clip to the bitmap: a rectangle outside it fails the call
+      rc.Init(Max(0, dirty.X), Max(0, dirty.Y), Min(w, dirty.X + dirty.W), Min(h, dirty.Y + dirty.H))
+      If (rc.x2 <= rc.x1 OR rc.y2 <= rc.y1)
+         Return 1                               ; nothing on the bitmap changed
+      info.hdcDst := hdcDst, info.hdcSrc := hdcSrc, info.dwFlags := ULW_ALPHA
+      info.pptDst := ptDst.Ptr, info.psize := psize.Ptr, info.pptSrc := ptSrc.Ptr
+      info.pblend := blend.Ptr, info.prcDirty := rc.Ptr
+      If NOT (res := DllCall("User32\UpdateLayeredWindowIndirect", "Ptr", hwnd, "Ptr", info, "Int"))
+         Warning("UpdateLayeredWindowIndirect Fail " GetLastError())
+      Return res
+   }
+ /*
+   typedef struct tagBITMAP {
+     LONG   bmType; 0
+     LONG   bmWidth; 4
+     LONG   bmHeight; 8
+     LONG   bmWidthBytes; 12
+     WORD   bmPlanes; 16
+     WORD   bmBitsPixel; 18
+     LPVOID bmBits; 20
+   } BITMAP, *PBITMAP, *NPBITMAP, *LPBITMAP;
+   */
+   /**
+    * Retrieve the dimensions and depot of an hBitmap
+    * @param hBitmap Handle to bitmap
+    * @param W Optional Returned Width
+    * @param H Optional Returned Height
+    * @param BPP Optional Returned Bits per Pixel
+    * @returns {Float | Integer | String} 
+    */
+   Static GetHBitmapDimensions(hBitmap, &W?, &H?, &BPP?) {
+      ; buf := Buffer(24 + A_PtrSize)
+      buf := tagBITMAP()
+      res := DllCall("Gdi32\GetObject", "Ptr", hBitmap, "Int", buf.Size, "Ptr", buf.ptr)
+      W   := buf.bmWidth ; NumGet(buf, 4, "Uint")
+      H   := buf.bmHeight ;NumGet(buf, 8, "Uint")
+      BPP := buf.bmBitsPixel ;NumGet(buf, 18, "Short")
+      buf := ""
+      Return res
+   }
+   /**
+    * Return the bounding rectangle of a window using DWM extended frame bounds,
+    * falling back to GetWindowRect if DWM is unavailable
+    * @param hwnd Handle to the window
+    * @param {VarRef} W Optional returned width
+    * @param {VarRef} H Optional returned height
+    * @returns {Object} Object with x1, y1, x2, y2, w, h properties
+    */
+   Static GetWindowRect(hwnd, &W?, &H?) {
+      ; rect := Buffer(16, 0)
+      rect := stRECTI()
+      Err := DllCall("dwmapi\DwmGetWindowAttribute"
+         , "Ptr", hwnd        ; HWND  hwnd
+         , "UInt", 9           ; DWORD dwAttribute (DWMWA_EXTENDED_FRAME_BOUNDS)
+         , "Ptr", rect.ptr    ; PVOID pvAttribute
+         , "UInt", rect.size   ; DWORD cbAttribute
+         , "UInt")             ; HRESULT
+
+      If (Err)
+         DllCall("User32\GetWindowRect", "Ptr", hwnd, "Ptr", rect.ptr, "UInt")
+
+      ; r := {}
+      ; r.x1 := NumGet(rect, 0, "Int"), r.y1 := NumGet(rect, 4, "Int")
+      ; r.x2 := NumGet(rect, 8, "Int"), r.y2 := NumGet(rect, 12, "Int")
+      ; r.w := Abs(Max(r.x1, r.x2) - Min(r.x1, r.x2))
+      ; r.h := Abs(Max(r.y1, r.y2) - Min(r.y1, r.y2))
+      ; W := r.w, H := r.h
+      r := { x1: rect.x1, y1: rect.y1, x2: rect.x2, y2: rect.y2, w: rect.w, h: rect.h }
+      W := r.W, H := r.H
+      Return r
+   }
+   ; hDC     - A handle to the device context.
+   ; hBitmap - A handle to the GDI bitmap. This must be a compatible bitmap (DDB).
+   ; pbits   --A pointer to a buffer to receive the bitmap data.
+   ;           If this parameter is NULL, the function passes the dimensions
+   ;           and format of the bitmap to the BITMAPINFO structure pointed to 
+   ;           by the BITMAPINFO parameter.
+   ; A DDB is a Device-Dependent Bitmap, (as opposed to a DIB, or Device-Independent Bitmap).
+   ; That means: a DDB does not contain color values; instead, the colors are in a
+   ; device-dependent format. Therefore, it requires a hDC.
+   ; 
+   ; This function returns the data-bits as device-independent bitmap
+   ; from a hBitmap into the pBits pointer.
+   ;
+   ; Return: if the function fails, the return value is zero.
+   ; It can also return ERROR_INVALID_PARAMETER.
+   ; Function written by Marius Șucan.
+   /**
+    * Retrieve the bits of the specified bitmap and copy them into a buffer as a DIB
+    * @param hDC Handle to the device context
+    * @param hBitmap Handle to the GDI bitmap (must be a DDB)
+    * @param start First scan line to retrieve
+    * @param cLines Number of scan lines to retrieve
+    * @param pBits Pointer to the buffer that receives the bitmap bits, or 0 to query format
+    * @param BITMAPINFO Pointer to a BITMAPINFO structure specifying the desired format
+    * @param DIB_COLORS Color table type: 1=PAL, 0=RGB
+    * @returns {Integer} Number of scan lines copied, 0 on failure
+    */
+   Static GetDIBits(hDC, hBitmap, start, cLines, pBits, BITMAPINFO, DIB_COLORS:=0) {
+
+      Ptr := "Ptr"
+      Return DllCall("Gdi32\GetDIBits"
+               , Ptr, hDC
+               , Ptr, hBitmap
+               , "uint", start
+               , "uint", cLines
+               , Ptr, pBits
+               , Ptr, BITMAPINFO
+               , "uint", DIB_COLORS, Ptr)    ; PAL=1 ; RGB=2
+   }
+   /*
+      stHFONT._pszFaceName=148123348
+      stHFONT.bItalic=0
+      stHFONT.bStrikeOut=0
+      stHFONT.bUnderline=0
+      stHFONT.cEscapement=0
+      stHFONT.cHeight=-32
+      stHFONT.cOrientation=0
+      stHFONT.cWeight=400
+      stHFONT.cWidth=0
+      stHFONT.iCharSet=1
+      stHFONT.iClipPrecision=0
+      stHFONT.iOutPrecision=4
+      stHFONT.iPitchAndFamily=0
+      stHFONT.iQuality=0
+      stHFONT.pszFaceName=Segoe UI Symbol
+   */
+   /**
+    * Create a logical font with the specified characteristics
+    * @param Face Typeface name (max 32 characters)
+    * @param Height Height in logical units (em height); 0 = use default size
+    * @param Weight Font weight e.g. 400=normal, 700=bold
+    * @param italic Non-zero for italic style
+    * @param underline Non-zero for underlined text
+    * @param strikeout Non-zero for strikethrough text
+    * @returns {Ptr} Handle to the logical font, 0 on failure
+    */
+   Static CreateFont(Face, Height := 0, Weight := 400, italic:=0, underline:=0, strikeout:=0) {
+      Return DllCall("Gdi32\CreateFont"
+         , "Int", Height 	; _In_ int       	  nHeight, in logical units also known as the em height
+         , "Int", 0         	; _In_ int       	  nWidth,
+         , "Int", 0        	; _In_ int       	  nEscapement,
+         , "Int", 0        	; _In_ int       	  nOrientation,
+         , "Int", Weight ; _In_ int        	  fnWeight, 
+         , "UInt", italic     	; _In_ DWORD   fdwItalic,
+         , "UInt", underline     	; _In_ DWORD   fdwUnderline,
+         , "UInt", strikeout     	; _In_ DWORD   fdwStrikeOut,
+         , "UInt", 0     	; _In_ DWORD   fdwCharSet, (ANSI_CHARSET)
+         , "UInt", 0     	; _In_ DWORD   fdwOutputPrecision, (OUT_DEFAULT_PRECIS)
+         , "UInt", 0     	; _In_ DWORD   fdwClipPrecision, (CLIP_DEFAULT_PRECIS)
+         , "UInt", 0     	; _In_ DWORD   fdwQuality, (DEFAULT_QUALITY)
+         , "UInt", 0     	; _In_ DWORD   fdwPitchAndFamily, (FF_DONTCARE|DEFAULT_PITCH)
+         , "Str", Face   	; _In_ LPCTSTR  lpszFace typeface name of the font (32 char max)
+         , "Ptr")
+   }
+   /**
+    * Return the associated font structure for a control
+    * @param {Integer} hWnd - handle to control
+    * @param {Buffer} cFont - LOGFONT buffer that receives the font's structure
+    * @returns {Integer} the control's HFONT
+    */
+   Static getDefaultFont(hWnd, cFont) {
+      Static WM_GETFONT        := 0x0031
+      defFont := SendMessage(WM_GETFONT, 0,,,hWnd)
+      DllCall("Gdi32\GetObject", "Ptr", defFont, "Int", cFont.Size, "Ptr", cFont.Ptr)
+      return defFont
+   }
+   /**
+    * Create a font from a populated LOGFONT structure
+    * @param {Buffer} cFont - LOGFONT buffer
+    * @returns {Integer} HFONT
+    */
+   Static CreateFontIndirect(cFont) {
+      return DllCall("Gdi32\CreateFontIndirect","Ptr", cFont.Ptr, "Ptr")
+   }
+   /**
+    * Draw text into a DC using the DrawText API (instance method variant)
+    * @param hDC Device context to draw into
+    * @param lpchText String to draw
+    * @param nCount Length of the string, or -1 for null-terminated
+    * @param lpRect Pointer to a RECT structure defining the area to draw in
+    * @param uFormat DT_* formatting flags
+    * @returns {Integer} Height of the drawn text on success, 0 on failure
+    */
+   DrawText(hDC, lpchText, nCount, lpRect, uFormat) => DllCall("DrawText", "ptr", hDC, "ptr", lpchText, "int", nCount, "ptr", lpRect, "uint", uFormat, "int")
+   
+}
+
+;----------------------------------------------------------------------
+; LIBRARIES - GDIp
+; GDIp Class - Select GDIp library functions converted to a class specifically for this script
+; Cobbled together from the many GDI+ libraries out there.
+; Enumeration Constant values are described below
+; https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emfplus/eadad578-603d-4a76-97da-c08fedb57c1d
+;----------------------------------------------------------------------
+Class GDIp {
+   Static ActiveTokens := 0
+   Static SystemToken := 0
+   ;----------------------------------------------------------------------
+   ; V2 of GDI+ (??) 6/12/2024
+   ; This can be called by sub functions, so require the use of a prior token
+   ; Handle nested calls where only one valid token exists at one time
+   ;----------------------------------------------------------------------
+   /**
+    * Initialize GDI+ and obtain a startup token. Handles nested calls safely.
+    * @returns {Ptr} GDI+ startup token
+    */
+   Static SystemStartup() {
+      Critical("On")
+      si := Buffer(A_PtrSize = 4 ? 20 : 32, 0) ; sizeof(GdiplusStartupInputEx) = 20, 32
+      NumPut("uint", 0x2, si) ; version 1.1 = 2
+      ; NumPut("uint", 0x4, si, A_PtrSize = 4 ? 16 : 24) ; does this suppress hooks? 2024-11-16 commented out
+      DllCall("gdiplus\GdiplusStartup", "Ptr*", &pToken := 0, "Ptr", si.ptr, "Ptr", 0)
+      If (!pToken) {
+         Throw Error("Gdiplus failed to start. Please ensure you have gdiplus on your system")
+      } Else {
+         this.SystemToken := pToken
+         dLog("Initialized GDI+")
+      }
+      Critical("Off")
+      Return pToken
+   }
+   /**
+    * Shut down GDI+ and release the system token obtained by SystemStartup
+    */
+   Static SystemShutdown() {
+      If (this.SystemToken) {
+         DllCall("Gdiplus\GdiplusShutdown", "Ptr", this.SystemToken)
+         dLog("Shutdown GDI+")
+         this.SystemToken := 0
+      }
+   }
+   ;----------------------------------------------------------------------
+   ; intent - Specifies whether the method returns immediately or waits for any existing operations to finish:
+   ; 0 - Flush all batched rendering operations and return immediately
+   ; 1 - Flush all batched rendering operations and wait for them to complete
+   ;----------------------------------------------------------------------
+   /**
+    * Flush all pending GDI+ drawing operations for a graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param intent 0 = return immediately, 1 = wait for completion (default)
+    * @returns {Integer} GDI+ status code
+    */
+   Static Flush(pGraphics, intent := 1) {
+      Return DllCall("gdiplus\GdipFlush", "Ptr", pGraphics, "int", intent)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Return text of standard gdi+ error coddes
+   ;----------------------------------------------------------------------
+   /**
+    * Translate a GDI+ numeric status code to a human-readable string
+    * @param res GDI+ status code integer
+    * @returns {String} Description of the error including last Win32 error
+    */
+   Static TranslateErrorCode(res) {
+      Static ErrorCodes := Map(0, "Ok", 1, "Generic Error", 2, "InvalidParameter", 3, "OutOfMemory", 4, "ObjectBusy",
+         5, "InsufficientBuffer", 6, "NotImplemented", 7, "Win32Error", 8, "WrongState", 9, "Aborted",
+         10, "FileNotFound", 11, "ValueOverflow", 12, "AccessDenied", 13, "UnknownImageFormat", 14, "FontFamilyNotFound",
+         15, "FontStyleNotFound", 16, "NotTrueTypeFont", 17, "UnsupportedGdiplusVersion", 18, "GdiplusNotInitialized",
+         19, "PropertyNotFound", 20, "PropertyNotSupported", 21, "ProfileNotFound")
+      Return (ErrorCodes.Get(res, res) . ", last error=" . A_LastError)
+   }
+   /**
+    * Class to create a path and add shapes to it.
+    * @param G Optional Graphics Handle
+    * @param How 0=alternate (default), 1= winding
+    */
+   Class Path {
+      /**
+       * Create a new GraphicsPath object
+       * @param G Optional graphics handle to associate with the path
+       * @param how Fill mode: 0=alternate (default), 1=winding
+       */
+      __New(G?,how?) {
+         this.G := G ?? 0
+         this.pPath := GDIp.CreatePath(how ?? 0)
+      }
+      /**
+       * Delete the underlying GraphicsPath and free its resources
+       */
+      __Delete() {
+         GDIp.DeletePath(this.pPath)
+      }
+      AddPathLine(x1, y1, x2, y2)                    => GDIp.AddPathLine(this.pPath, x1, y1, x2, y2)
+      AddPathArc(x, y, w, h, StartAngle, SweepAngle) => GDIp.AddPathArc(this.pPath, x, y, w, h, StartAngle, SweepAngle)
+      AddPathLines(bufObj, cnt?)                     => GDIp.AddPathLines(this.pPath, bufObj.Ptr, cnt ?? bufObj.Size//8)
+      AddPathCurve(bufObj, cnt?)                     => GDIp.AddPathCurve(this.pPath, bufObj.Ptr, cnt ?? bufObj.Size//8)
+      AddPathClosedCurve(bufObj, cnt?)               => GDIp.AddPathClosedCurve(this.pPath, bufObj.Ptr, cnt ?? bufObj.Size//8)
+      AddPathPolygon(bufObj, cnt?)                   => GDIp.AddPathPolygon(this.pPath, bufObj.Ptr, cnt ?? bufObj.Size//8)
+      AddPathEllipse(x, y, w, h)                     => GDIp.AddPathEllipse(this.pPath, x, y, w, h)
+      AddPathRectangle(x, y, w, h)                   => GDIp.AddPathRectangle(this.pPath, x, y, w, h)
+      GetPathPoints(bufObj, cnt?)                    => GDIp.GetPathPoints(this.pPath, bufObj.Ptr, cnt ?? bufObj.Size//8)
+      GdipGetPointCount()                            => GDIp.GetPointCount(this.pPath)
+      SetPathFillMode(how := 0)                      => GDIp.SetPathFillMode(this.pPath, how)
+      PathOutline(flatness:=1, matrix :=0)           => GDIp.PathOutline(this.pPath, flatness, matrix)
+      FlattenPath(flatness:=1, matrix :=0)           => GDIp.FlattenPath(this.pPath, flatness, matrix)
+      WidenPath(pPen, matrix := 0, flatness := 1)    => GDIp.WidenPath(this.pPath, pPen, matrix, flatness)
+      DrawPath(pPen)                                 => GDIp.DrawPath(this.G, pPen, this.pPath)
+      FillPath(pBrush)                               => GDIp.FillPath(this.G, pBrush, this.pPath)
+      /**
+       * Fill the path using compositing mode 1 (overwrite) then restore the previous mode
+       * @param pBrush Brush to fill with
+       */
+      SolidFillPath(pBrush) {
+         cm := GDIp.GetCompositingMode(this.G)
+         GDIp.SetCompositingMode(this.G, 1) ; overwrite
+         GDIp.FillPath(this.G, pBrush, this.pPath)
+         GDIp.SetCompositingMode(this.G, cm) ; back to blend
+      }
+
+      GetPointCount()                                => GDIp.GetPointCount(this.pPath)
+      GetPathWorldBoundsI(pPen:=0, matrix:=0)        => GDIp.GetPathWorldBoundsI(this.pPath, pPen, matrix)
+      GetPathWorldBounds(pPen:=0, matrix:=0)         => GDIp.GetPathWorldBounds(this.pPath, pPen, matrix)
+      TransformPath(pMatrix)                         => GDIp.TransformPath(this.pPath, pMatrix)
+      ClosePathFigure()                              => GDIp.ClosePathFigure(this.pPath)
+      /**
+       * Apply a translate/rotate transform to the path using a temporary matrix
+       * @param ang Optional rotation angle in degrees
+       * @param X Optional X translation
+       * @param Y Optional Y translation
+       */
+      TranslateRotatePath(ang?, X?, Y?) {
+         pm := GDIp.Matrix(ang?, X?, Y?)
+         GDIp.TransformPath(this.pPath, pm.Handle)
+         pm:= ""
+      }
+      /**
+       * Add a cubic Bezier spline sequence to the path
+       * @param {Buffer} bufObj Buffer containing the control point coordinates (floats)
+       * @param count Number of points in the buffer
+       */
+      AddPathBeziers(bufObj, count) {
+         DllCall("GdiPlus\GdipAddPathBeziers"
+			, "Ptr",  this.pPath
+			, "Ptr", bufObj.Ptr
+			, "Int", count)
+
+      }
+      /**
+       * Add one cubic Bezier segment to the path
+       * @param {Array} bz - [[start], [control 1], [control 2], [end]] as [x, y] pairs
+       * @returns {Integer} GDI+ status code
+       */
+      AddPathBezier(bz) => GDIp.AddPathBezier(this.pPath, bz[1][1], bz[1][2], bz[2][1], bz[2][2]
+                                                        , bz[3][1], bz[3][2], bz[4][1], bz[4][2])
+      /**
+       * Add a curve shaped by B-spline control points (see GDIp.DrawBSpline)
+       * @param {Buffer} bufObj Buffer of float control points
+       * @param cnt Number of control points (default: all in the buffer)
+       */
+      AddPathBSpline(bufObj, cnt?) {
+         cnt := cnt ?? bufObj.Size // 8
+         If (cnt < 2)
+            Return
+         bz := GDIp.BSplineToBeziers(bufObj, cnt)
+         this.AddPathBeziers(bz, bz.Size // 8)
+      }
+      /**
+       * Retrieve all path data points into a new buffer
+       * @param {VarRef} count Returns the number of points
+       * @returns {Buffer} Buffer containing float X/Y pairs for each point
+       */
+      GetPathPointbuffer(&count) {
+         count := GDIp.GetPointCount(this.pPath)
+         pointBuffer := Buffer(8 * count, 0) ; 4+4 bytes per entry
+         this.GetPathPoints(pointBuffer, count)
+         return pointBuffer
+      }
+      /**
+       * Add lines or a polygon to a path from an array
+       * @param pArray - Array object
+       * @param {Integer} closed - 1 to create a polygon, 2 to create lines
+       */
+      /**
+       * Add an open cardinal spline through the points in an array
+       * @param pArray - Array of [x, y] points the curve passes through
+       * @param {Float} tension - 0 = straight segments, 0.5 = GDI+ default
+       * @returns {Integer} GDI+ status code
+       */
+      AddPathCurve2(pArray, tension := 0.5) {
+         Points := Buffer(pArray.Length * 8, 0)
+         For P in pArray
+            NumPut("Float", P[1], "Float", P[2], Points, (A_Index - 1) * 8)
+         Return DllCall("gdiplus\GdipAddPathCurve2", "Ptr", this.pPath, "Ptr", Points, "Int", pArray.Length, "Float", tension)
+      }
+
+      AddPathArray(pArray, closed := 0) {
+         Points := Buffer(pArray.Length * 8, 0) ; Length of the input array
+         For P in pArray {
+            NumPut("Float", P[1], "Float", P[2], Points, (A_Index - 1) * 8)
+         }
+         if Closed
+            this.AddPathPolygon(Points, pArray.Length)
+         else
+            this.AddPathLines(Points, pArray.Length)
+         return pArray.Length
+      }
+
+      /**
+       * Add a rounded rectangle to the path
+       * @param pPen 
+       * @param x left location
+       * @param y top location
+       * @param w width
+       * @param h height
+       * @param r radius of the corners
+       * @param {Integer} Angle optional to rotate the rectangle
+       * @returns {Integer} 1
+       */
+      AddPathRoundedRectangle(pPen, x, y, w, h, r, Angle := 0) {
+         penWidth := GDIp.GetPenWidth(pPen)
+         pw := penWidth / 2
+         If (w <= h && (r + pw > w / 2)) {
+            r := (w / 2 > pw) ? w / 2 - pw : 0
+         } Else If (h < w && r + pw > h / 2) {
+            r := (h / 2 > pw) ? h / 2 - pw : 0
+         } Else If (r < pw / 2) {
+            r := pw / 2
+         }
+
+         r2 := r * 2
+         ; IDEA do we want to have nested paths?
+         path1 := this.pPath
+         ; Since we close the path, don't need the line segments
+         GDIp.AddPathArc(path1, x + pw         , y + pw         , r2, r2, 180, 90) ; TL
+         GDIp.AddPathArc(path1, x + w - r2 - pw, y + pw         , r2, r2, 270, 90) ; TR
+         GDIp.AddPathArc(path1, x + w - r2 - pw, y + h - r2 - pw, r2, r2,   0, 90) ; BR
+         GDIp.AddPathArc(path1, x + pw         , y + h - r2 - pw, r2, r2,  90, 90) ; BL
+         GDIp.ClosePathFigure(path1)
+         If (Angle > 0)
+            GDIp.RotatePathAtCenter(path1, Angle)
+         Return 1
+      }
+
+      Handle  =>   this.pPath
+   }
+   ;----------------------------------------------------------------------
+   ; Matrix Class to translate/rotate a path
+   ; Init Ang, X, Y, sX
+   ;----------------------------------------------------------------------
+   /**
+    * Matrix Class to translate/rotate/scale a path
+    * @Param Angle Rotation in degrees (optional)
+    * @Param X Offset (optional)
+    * @Param Y Offset (optional)
+    * @Param sX Scale (optional)
+    * @Param sY Scale (optional)
+    * 
+    */
+   Class Matrix {
+      /**
+       * Create a GDI+ affine matrix and optionally apply rotation, translation, and scale
+       * @param Ang Optional rotation in degrees
+       * @param X Optional X translation
+       * @param Y Optional Y translation
+       * @param sX Optional X scale factor
+       * @param sY Optional Y scale factor
+       */
+      __New(Ang?, X?, Y?, sX?, sY?) {
+         this.pMatrix := Gdip.CreateMatrix()
+         if (IsSet(Ang))
+            this.Rotate(Ang) ; MatrixOrderAppend 
+         if (IsSet(X) AND IsSet(Y))
+            this.Translate(X, Y) ; MatrixOrderAppend 
+         if (IsSet(sX) AND IsSet(sY))
+            this.Scale( sX, sY) ; MatrixOrderAppend 
+      }
+      /**
+       * Delete the underlying matrix and free its resources
+       */
+      __Delete()                   => GDIp.DeleteMatrix(this.pMatrix)
+      Rotate(Ang)                  => GDIp.RotateMatrix(this.pMatrix, Ang, 1) ; MatrixOrderAppend
+      Scale(X, Y)                  => Gdip.ScaleMatrix(this.pMatrix, X, Y, 1) ; MatrixOrderAppend
+      Translate(X1, Y1)            => GDIp.TranslateMatrix(this.pMatrix, X1, Y1, 1) ; MatrixOrderAppend
+      TransformPath(pPath)         => Gdip.TransformPath(pPath, this.pMatrix) ; Perform the transform
+      TransformPoints(pPts, count) => GDIp.TranformPoints(this.pMatrix, pPts, count)
+      Handle                       => this.pMatrix
+   }
+   Class Pen {
+      /*
+      GDIp.CustomArrowCap(pPrime, 5, 4, 1, 1)
+      Gdip.SetPenStartCap(pPrime,0) 
+      GDIp.SetPenLineJoin(objOuterPen,2)  ;1=bevel, 2=rounded
+      GDIp.SetPenAlignment(pPrime, 0)
+
+      */
+      /**
+       * Create a GDI+ pen with the specified color and thickness
+       * @param Color ARGB color value
+       * @param Thickness Pen width in pixels
+       */
+      __New(Color, Thickness) {
+         this.pPen := GDIp.CreatePen(Color, Thickness)
+      }
+      /**
+       * Delete the underlying pen and free its resources
+       */
+      __Delete() {
+         GDIp.DeletePen(this.pPen)
+      }
+   }
+   /**
+    * Create a texture brush
+    * @Param pBitmap Bitmap to use as background for brush
+    * @Param WrapMode to tile the image (optional)
+    * WrapModeTile:
+    * 0 = WrapModeTile,
+    * 1 = WrapModeTileFlipX,
+    * 2 = WrapModeTileFlipY,
+    * 3 = WrapModeTileFlipXY,
+    * 4 = WrapModeClamp (default)
+    * Idea - support CreateTextureIA by using part of the pBitmap
+    */ 
+   Class TextureBrush {
+      /**
+       * Create a texture brush from a bitmap
+       * @param pBitmap Source bitmap to use as the texture
+       * @param WrapMode Tiling wrap mode (default: 4 = WrapModeClamp)
+       */
+      __New(pBitmap, WrapMode := 4) => this.handle := GDIp.BrushCreateTexture(pBitmap)
+      /**
+       * Delete the underlying brush and free its resources
+       */
+      __Delete() => GDIp.DeleteBrush(this.handle)
+   }
+   /**
+    * Create a solid brush
+    * @Param ARGB color
+    */ 
+   Class SolidBrush {
+      /**
+       * Create a solid color brush
+       * @param Color ARGB color value
+       */
+      __New(Color) => this.handle := GDIp.BrushCreateSolid(Color)
+      /**
+       * Delete the underlying brush and free its resources
+       */
+      __Delete() => GDIp.DeleteBrush(this.handle)
+   }
+
+   /**
+    * 
+    * Wrapper class to work on a group of pens in a similar matter
+    * TODO - Make this so it creates class instances of Pen/Brush
+    * @param {number} 
+    * @returns {number} 
+    */
+   Class Pens extends array {
+      /**
+       * Initialize the Pens collection with an empty thickness map
+       */
+      __New() {
+         this.PenThickness := Map()
+         this.baseThickness := 1
+      }
+      /**
+       * Delete all pens in the collection and free their resources
+       */
+      __Delete() {
+         If (super.Length) {
+            this.Reset()
+         }
+         this.PenThickness := ""
+      }
+      /**
+       * Create a new pen and add it to the collection
+       * @param color ARGB color for the pen
+       * @param thickness Width of the pen in pixels
+       * @returns {Ptr} Handle to the newly created pen
+       */
+      Add(color, thickness) {
+         pen := GDIp.CreatePen(color, thickness)
+         super.push(pen)
+         this.PenThickness[pen] := thickness
+         Return pen
+      }
+      /**
+       * Delete all pens in the collection and clear the thickness map
+       */
+      Reset() {
+         Loop (super.Length) {
+            GDIp.DeletePen(super.Pop())
+         }
+         this.PenThickness.Clear()
+      }
+      /**
+       * Scale all pen thicknesses in the collection by a percentage factor
+       * @param percent Fractional change to apply e.g. 0.1 = 10% increase
+       * @returns {Float} Updated base thickness after scaling
+       */
+      ChangeThickness(percent) {
+         For pen in this {
+            this.PenThickness[pen] *= (1 + percent)
+            GDIp.SetPenWidth(pen, this.PenThickness[pen])
+         }
+         this.baseThickness *= (1 + percent)
+         Return this.baseThickness
+      }
+   }
+   /**
+    * Class to hold and dispose of brushes
+    */
+   Class Brushes extends Array {
+      /**
+       * Initialize an empty brush collection
+       */
+      __New() {
+      }
+      /**
+       * Delete all brushes in the collection and free their resources
+       */
+      __Delete() {
+         If (super.Length) {
+            this.Reset()
+         }
+      }
+      /**
+       * Delete all brushes in the collection
+       */
+      Reset() {
+         Loop (super.Length) {
+            GDIp.DeleteBrush(super.Pop())
+         }
+      }
+      ; Length => super.Length
+      /**
+       * Create a new solid brush and add it to the collection
+       * @param color ARGB color value
+       * @returns {Ptr} Handle to the newly created brush
+       */
+      Add(color) {
+         brush := GDIp.BrushCreateSolid(color)
+         super.push(brush) 
+         Return brush
+      }
+      /**
+       * Create a texture brush
+       * Caller must dispose of the pBitmap
+       * @param pBitmap Bitmpa to use for the texture brush
+       */
+      AddTexture(pBitmap) {
+         brush := GDIp.BrushCreateTexture(pBitmap)
+         super.push(brush) 
+         Return brush
+      }
+   }
+
+   ; Static GetPixelFormat(hdc) => DllCall("Gdi32\GetPixelFormat", "Ptr", hdc, "Int" )
+   ;
+
+   ;----------------------------------------------------------------------
+   ; Read a pixel from a pBitmap
+   ;----------------------------------------------------------------------
+   /**
+    * Read a single pixel ARGB value from a GDI+ bitmap
+    * @param pBitmap Source GDI+ bitmap
+    * @param x X coordinate
+    * @param y Y coordinate
+    * @returns {Integer} ARGB color value of the pixel
+    */
+   Static GetPixel(pBitmap, x, y) {
+      if (res := DllCall("gdiplus\GdipBitmapGetPixel", "Ptr", pBitmap, "Int", x, "Int", y, "uint*", &ARGB:=0))
+         Warning("GDI+ Error " x " " y " " GDIp.TranslateErrorCode(res) )
+      return ARGB
+   }
+
+   ;----------------------------------------------------------------------
+   ; GDI+ Related
+   ;----------------------------------------------------------------------
+
+   /**
+    * Get the DC of a graphcis object to temporarlly use GDI calls, once
+    * GDI is done call ReleaseDC to preveny ObjectBusy errors in GDI+
+    * @param pGrahics 
+    */
+   Static GetDC(pGrahics) {
+      if (res := DllCall("gdiplus\GdipGetDC", "Ptr", pGrahics, "Ptr*", &DC := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return DC
+   }
+   /**
+    * Release a DC previously obtained from GDIp.GetDC to re-enable GDI+ drawing
+    * @param pGrahics Handle to the Graphics object
+    * @param DC Device context handle obtained from GDIp.GetDC
+    * @returns {Integer} GDI+ status code
+    */
+   Static ReleaseDC(pGrahics, DC) {
+      if (res := DllCall("gdiplus\GdipReleaseDC", "Ptr", pGrahics, "Ptr", DC))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   /**
+    * Create a GDI+ bitmap by loading an image file from disk
+    * @param sFile Path to the image file
+    * @returns {Ptr} Handle to the GDI+ bitmap, 0 on failure
+    */
+   Static CreateBitmapFromFile(sFile) {
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", sFile, "Ptr*", &pBitmap:=0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return pBitmap
+   }
+   /**
+    * Load an image file into a GDI+ bitmap that does not keep the file open. A bitmap from
+    * GdipCreateBitmapFromFile locks the file until it is disposed; this draws it into a new
+    * bitmap and disposes the file one at once. (GdipCloneBitmapArea doesn't help: the clone
+    * shares the decoder and keeps the file locked, tested 2026-12-05.) Use for cached bitmaps.
+    * @param sFile Path to the image file
+    * @param Format Pixel format of the copy (default PARGB 0xE200B)
+    * @returns {Ptr} Handle to the GDI+ bitmap, 0 on failure
+    */
+   Static CreateBitmapFromFileNoLock(sFile, Format := 0xE200B) {
+      If NOT (pFile := this.CreateBitmapFromFile(sFile))
+         Return 0
+      this.GetImageDimensions(pFile, &W, &H)
+      If (pBitmap := this.CreateBitmap(W, H, Format)) {
+         G := this.GraphicsFromImage(pBitmap)
+         this.SetCompositingMode(G, 1) ; source copy: alpha copied as is
+         this.DrawImageRect(G, pFile, 0, 0, W, H)
+         this.DeleteGraphics(G)
+      }
+      this.DisposeImage(pFile)
+      return pBitmap
+   }
+   /**
+    * Create a GDI+ bitmap from an image (PNG, BMP, JPEG...) in an IStream. The bitmap holds
+    * its own reference to the stream, so the caller can release the stream afterwards.
+    * @param pStream IStream pointer
+    * @returns {Ptr} Handle to the GDI+ bitmap, 0 on failure
+    */
+   Static CreateBitmapFromStream(pStream) {
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromStream", "Ptr", pStream, "Ptr*", &pBitmap:=0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return pBitmap
+   }
+
+   /**
+    * Create a GDI+ bitmap from an existing HICON
+    * @param hIcon Handle to the icon
+    * @returns {Ptr} Handle to the GDI+ bitmap
+    */
+   Static CreateBitmapFromHICON(hIcon) {
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromHICON", "Ptr", hIcon, "Ptr*", &pBitmap := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return pBitmap
+   }
+
+   /**
+    * Create an HICON from an existing GDI+ bitmap
+    * @param pBitmap Source GDI+ bitmap
+    * @returns {Ptr} Handle to the newly created icon
+    */
+   Static CreateHICONFromBitmap(pBitmap) {
+      if (res := DllCall("gdiplus\GdipCreateHICONFromBitmap", "Ptr", pBitmap, "Ptr*", &hIcon := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return hIcon
+   }
+   ; This is the 32-bit ARGB pBitmap (different from an hBitmap) that will receive the final converted pixels.
+   ; PixelFormat32bppARGB := 0x26200A
+   /**
+    * Create a blank GDI+ bitmap of the specified size and pixel format
+    * @param Width Bitmap width in pixels
+    * @param Height Bitmap height in pixels
+    * @param Format GDI+ pixel format (default: 0x26200A = PixelFormat32bppARGB)
+    * @returns {Ptr} Handle to the newly created GDI+ bitmap
+    */
+   Static CreateBitmap(Width, Height, Format := 0x26200A) {
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", Width, "Int", Height, "Int", 0, "Int", Format, "Ptr", 0, "Ptr*", &pBitmap := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return pBitmap
+   }
+   /**
+    * 
+    * @param pGraphics Graphics handle
+    * @param pBitmap handle to pBitmp to draw into
+    * @param X left
+    * @param Y top
+    * @param W width
+    * @param H height
+    * @returns {Float | Integer | String} 
+    */
+   Static DrawImageRect(pGraphics, pBitmap, X, Y, W, H) {
+   ; X, Y - the coordinates of the destination upper-left corner
+   ; where the pBitmap will be drawn.
+   ; W, H - the width and height of the destination rectangle, where the pBitmap will be drawn.
+   if (res := DllCall("gdiplus\GdipDrawImageRect"
+      , "UPtr", pGraphics
+      , "UPtr", pBitmap
+      , "float", X, "float", Y
+      , "float", W, "float", H))
+      Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+   Return pBitmap
+}
+   /**
+    * Create a GDI+ bitmap with the same dimensions as an existing graphics object
+    * @param pGraphics Source Graphics object
+    * @param Width Bitmap width in pixels
+    * @param Height Bitmap height in pixels
+    * @returns {Ptr} Handle to the newly created GDI+ bitmap
+    */
+   Static CreateBitmapFromGraphics(pGraphics, Width, Height) {
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromGraphics", "int", Width, "int", Height, "Ptr", pGraphics, "Ptr*", &pBitmap := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return pBitmap
+   }
+   ; CreateBitmapFromHBITMAP (GDI Bitmap to GDI+ Bitmmap)
+   ; NOTE - loses alpha channel from hBitmap in transition, returns a PixelFormat32bppRGB bitmap
+   ; Creates a PixelFormat32bppRGB format (no-alpha), want PixelFormat32bppARGB
+   ; CreateARGBBitmapFromHBITMAP creates an ARGB format if necessary
+   ; For screen related bitmaps it doesn't matter
+   /**
+    * Create a GDI+ bitmap from a GDI hBitmap (NOTE: loses alpha channel, creates RGB format)
+    * @param hBitmap Source GDI hBitmap
+    * @param hPalette Optional handle to a palette (default: 0)
+    * @returns {Ptr} Handle to the GDI+ bitmap
+    */
+   Static CreateBitmapFromHBITMAP(hBitmap, hPalette := 0) {
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "Ptr", hBitmap, "Ptr", hPalette, "Ptr*", &pBitmap := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return pBitmap
+   }
+   /**
+    * Wrap an existing HBITMAP's pixel buffer as a GDI+ Bitmap without copying it.
+    * GdipCreateBitmapFromHBITMAP discards alpha (treats the source as opaque),
+    * so for a 32bpp DIB with real per-pixel alpha we read the DIB's own
+    * Scan0/stride and hand it to GDI+ directly instead.
+    *
+    * IMPORTANT: this aliases hBitmap's memory — it does not copy it. Don't
+    * delete or write to hBitmap while the returned pBitmap is still in use.
+    * ASSUMES the source is already premultiplied (matches what feeds ULW
+    * elsewhere in this pipeline) — if that's ever untrue for a caller, flip
+    * the format constant below or you'll get double-premultiplication.
+    * Similar to GDIP.CreateARGBBitmapFromHBITMAP but doesn't replace pixel data
+    * @param hBitmap - Source HBITMAP; must be a 32bpp DIB section
+    * @param bottomup - If this is a bottom up hBitmap, set this true
+    * @param PixelFormat - 0x26200A for ARGB formatted hBitmap, 0x000E200B for premultiplied pARGB format
+    * @returns {Integer} GDI+ Bitmap pointer (caller GdipDisposeImage's it), or 0 on failure
+    */
+   Static WrapARGBBitmapFromHBITMAP(hBitmap, bottomup := true, PixelFormat := 0x26200A) {
+
+      Static dib:= tagBITMAP()
+      if !DllCall("GetObject", "Ptr", hBitmap, "int", dib.Size, "Ptr", dib)
+         return 0
+      W        := dib.bmWidth
+      H        := dib.bmHeight
+      Stride   := dib.bmWidthBytes
+      bpp      := dib.bmBitsPixel
+      pBits    := dib.bmBits
+
+      if (bpp != 32 || !pBits || !W || !H)
+         return 0
+
+      if (bottomup)
+         pBits := pBits + (H - 1) * Stride, Stride := -Stride  ; bottom-up: flip walk direction
+
+         ; PixelFormat32bppARGB
+
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromScan0"
+         , "int", W, "int", H, "int", Stride, "int", PixelFormat  ; PixelFormat32bppARGB=0x26200A for 32 bit
+         , "Ptr", pBits, "Ptr*", &pBitmap := 0))
+      Throw Error("GDI+ Error " GDIp.TranslateErrorCode(res))
+
+      return pBitmap
+   }
+   /**
+    * Create a full 32-bit ARGB GDI+ bitmap from a GDI hBitmap, preserving the alpha channel.
+    * Falls back to CreateBitmapFromHBITMAP if the source is not 32bpp.
+    * @param hImage Source GDI hBitmap (must be 32bpp for alpha to be preserved)
+    * @param pixelFormat Desired pixel format, defaults to full 32 bit ARGB
+    * @returns {Ptr} Handle to the GDI+ bitmap with ARGB pixel data
+    */
+   Static CreateARGBBitmapFromHBITMAP(hImage, pixelFormat := 0x26200A) {
+      ; function by iseahound found on:
+      ; https://www.autohotkey.com/boards/viewtopic.php?f=6&t=63345
+      ; part of https://github.com/iseahound/Graphics/blob/master/lib/Graphics.ahk
+      ; dib := Buffer(76 + 2 * ((A_PtrSize = 8) ? 4 : 0) + 2 * A_PtrSize)
+      ; struct BITMAP - https://docs.microsoft.com/en-us/windows/desktop/api/wingdi/ns-wingdi-tagbitmap
+      dib:= tagBITMAP()
+      DllCall("GetObject"
+         , "Ptr", hImage
+         , "int" , dib.Size
+         , "Ptr", dib.ptr) ; sizeof(DIBSECTION) = x86:84, x64:104
+      width  := dib.bmWidth ; NumGet(dib, 4, "uint")
+      height := dib.bmHeight ; NumGet(dib, 8, "uint")
+      bpp    := dib.bmBitsPixel ;NumGet(dib, 18, "ushort")
+
+      ; Fallback to built-in method if pixels are not ARGB.
+      If (bpp != 32)
+         Return GDIp.CreateBitmapFromHBITMAP(hImage)
+
+      ; Create a handle to a device context and associate the hImage.
+      hdc := GDI.CreateCompatibleDC()
+      obm := GDI.SelectObject(hdc, hImage)
+
+      ; Buffer the hImage with a top-down device independent bitmap via negative height.
+      ; Note that a DIB is an hBitmap, pixels are formatted as pARGB, and has a pointer to the bits.
+      cdc := GDI.CreateCompatibleDC(hdc)
+      ; GDI+ expects Scan0 to point to the first (top) scanline,
+      hbm := GDI.CreateDIBSection(width, -height, hdc, 32, &pBits:=0) ; -height since we are mapping a pBitmap into this DIB which is always top down
+      ob2 := GDI.SelectObject(cdc, hbm)
+
+      ; Create a new Bitmap (different from an hBitmap) which holds ARGB pixel values.
+      pBitmap := GDIp.CreateBitmap(width, height, pixelFormat)
+
+      ; Create a Scan0 buffer pointing to pBits. The buffer has pixel format pARGB.
+      GDIp.CreateRect(&Rect, 0, 0, width, height)
+      bmd             := stBitmapData()
+      bmd.Width       := width
+      bmd.height      := height
+      bmd.Stride      := ((Width * 32 + 31) >> 5) << 2
+      bmd.PixelFormat := pixelFormat
+      bmd.Scan0       := pBits
+      res := DllCall("gdiplus\GdipBitmapLockBits"
+         , "Ptr", pBitmap
+         , "Ptr", Rect.ptr
+         , "uint", 6            ; ImageLockMode.UserInputBuffer | ImageLockMode.WriteOnly
+         , "int", bmd.PixelFormat      ; Format32bppPArgb
+         , "Ptr", bmd.ptr)
+      if (res)
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+
+      ; Ensure that our hBitmap (hImage) is top-down by copying it to a top-down bitmap.
+      GDI.BitBlt(cdc, 0, 0, width, height, hdc, 0, 0)
+
+      ; Convert the pixels copied into the device independent bitmap (hbm) to ARGB.
+      DllCall("gdiplus\GdipBitmapUnlockBits", "Ptr", pBitmap, "Ptr", bmd.ptr)
+
+      ; Cleanup the buffer and device contexts.
+      GDI.SelectObject(cdc, ob2)
+      GDI.DeleteObject(hbm), GDI.DeleteDC(cdc)
+      GDI.SelectObject(hdc, obm), GDI.DeleteDC(hdc)
+
+      Return pBitmap
+   }
+
+   /**
+    * Create a GDI+ Graphics object from an existing bitmap's graphics context
+    * @param pBitmap Source GDI+ bitmap
+    * @returns {Ptr} Handle to the Graphics object for drawing onto the bitmap
+    */
+   Static GraphicsFromImage(pBitmap) {
+      if (res := DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", pBitmap, "Ptr*", &pGraphics := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return pGraphics
+   }
+   /**
+    * Create a hBitMap with alpha channel from a pBitmap, prevents a copy of pBitmap pixels
+    * @param pBitmap source pBitmap
+    * @param bottomup - Set to true if this is a GDI bottom up (+Height) bitmap
+    * @param PixelFormat - 0x26200A for ARGB formatted hBitmap, 0x000E200B for premultiplied pARGB format
+    * @returns {Float | Integer | String} 
+    */
+   Static CreateARGBHBITMAPFromBitmap(pBitmap, bottomup := true, pixelFormat := 0x26200A) {
+      ; function by iseahound ; source: https://github.com/mmikeww/AHKv2-Gdip
+      ; modified to rely on already present functions [within the library]
+
+      ; This version is about 25% faster than Gdip.CreateHBITMAPFromBitmap().
+      ; Get Bitmap width and height.
+
+      Gdip.GetImageDimensions(pBitmap, &Width, &Height)
+
+      ; Convert the source pBitmap into a hBitmap manually.
+      ; struct BITMAPINFOHEADER - https://docs.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader
+      hdc := GDi.CreateCompatibleDC()
+      hbm := GDI.CreateDIBSection(Width, (bottomup ? Height : -Height), hdc, 32, &pBits := 0) ; wsa -Height
+      obm := GDi.SelectObject(hdc, hbm)
+
+      ; Transfer data from source pBitmap to an hBitmap manually.
+      stride := ((Width * 32 + 31) >> 5) << 2
+      if (bottomup) {
+         ; bottom-up DIB: point Scan0 to top row and walk backwards
+         pBits += (Height - 1) * stride
+         stride := -stride
+      }
+      GDIp.CreateRect(&Rect, 0, 0, Width, Height)
+      bmd             := stBitmapData()
+      bmd.Width       := width
+      bmd.Height      := height
+      bmd.Stride      := stride
+      bmd.PixelFormat := pixelFormat
+      bmd.Scan0       := pBits
+
+      res := DllCall("gdiplus\GdipBitmapLockBits"
+            ,    "Ptr", pBitmap
+            ,    "Ptr", Rect.ptr
+            ,    "uint", 5            ; ImageLockMode.UserInputBuffer | ImageLockMode.ReadOnly, "Use my supplied buffer instead of allocating one."
+            ,    "int", bmd.PixelFormat   
+            ,    "Ptr", bmd.ptr)     ; Contains the pointer (pBits) to the hbm.
+      if (res)
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+
+      DllCall("gdiplus\GdipBitmapUnlockBits", "Ptr", pBitmap, "Ptr", bmd.ptr)
+
+      ; Cleanup the hBitmap and device contexts.
+      GDi.SelectObject(hdc, obm)
+      GDi.DeleteDC(hdc)
+      return hbm
+   }
+  ;----------------------------------------------------------------------
+   ; CreateHBITMAPFromBitmap
+  ;----------------------------------------------------------------------
+   /**
+    * Create a GDI hBitmap from a GDI+ bitmap, compositing over an optional background color
+    * NOTE - Does not support 32 bit ARGB bitmaps with alpha!!
+    * @param pBitmap Source GDI+ bitmap
+    * @param Background Background color to composite against (default: 0xffffffff = white)
+    * @returns {Ptr} Handle to the GDI hBitmap
+    */
+   Static CreateHBITMAPFromBitmap(pBitmap, Background := 0xffffffff) {
+      if (res:= DllCall("gdiplus\GdipCreateHBITMAPFromBitmap", "Ptr", pBitmap, "Ptr*", &hBitmap := 0, "int", Background))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return hBitmap
+   }
+   ;----------------------------------------------------------------------
+   ; Disposed of a pBitmap when done with it
+   ;----------------------------------------------------------------------
+   /**
+    * Free all resources used by a GDI+ bitmap
+    * @param pBitmap Handle to the GDI+ bitmap to dispose
+    * @param noErr Optional flag (unused, reserved)
+    * @returns {Integer} GDI+ status code
+    */
+   Static DisposeImage(pBitmap, noErr := 0) {
+      if (res := DllCall("gdiplus\GdipDisposeImage", "Ptr", pBitmap))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Set the resolution (DPI) stored with a GDI+ bitmap; encoders write it to the file
+    * (PNG pHYs), so apps like Office size the picture from it
+    * @param pBitmap GDI+ bitmap
+    * @param dpiX Horizontal DPI
+    * @param dpiY Vertical DPI (default: dpiX)
+    * @returns {Integer} GDI+ status code
+    */
+   Static BitmapSetResolution(pBitmap, dpiX, dpiY?) =>
+      DllCall("gdiplus\GdipBitmapSetResolution", "Ptr", pBitmap, "Float", dpiX, "Float", dpiY ?? dpiX)
+
+   /**
+    * Vertical resolution of a Graphics object (dots per inch); a font in points is
+    * this many pixels per 72 points on it
+    * @param G Handle to the Graphics object
+    * @returns {Float} DPI, or 0 on failure
+    */
+   Static GetDpiY(G) {
+      If (res := DllCall("gdiplus\GdipGetDpiY", "Ptr", G, "Float*", &dpi := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return dpi
+   }
+
+   ; GraphicsFromHDC
+   /**
+    * Create a GDI+ Graphics object from an HDC, optionally configuring rendering modes
+    * @param hDC Source device context
+    * @param hDevice Optional second device handle for dual-device contexts
+    * @param InterpolationMode Optional interpolation mode (0-7)
+    * @param SmoothingMode Optional smoothing mode (0-5)
+    * @param PageUnit Optional page unit
+    * @param CompositingQuality Optional compositing quality
+    * @returns {Ptr} Handle to the Graphics object
+    */
+   Static GraphicsFromHDC(hDC, hDevice := "", InterpolationMode := "", SmoothingMode := "", PageUnit := "", CompositingQuality := "") {
+      If hDevice
+         res := DllCall("Gdiplus\GdipCreateFromHDC2", "Ptr", hDC, "Ptr", hDevice, "Ptr*", &pGraphics := 0)
+      Else
+         res := DllCall("gdiplus\GdipCreateFromHDC", "Ptr", hDC, "Ptr*", &pGraphics := 0)
+      if (res)
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      If pGraphics {
+         If (InterpolationMode != "")
+            this.SetInterpolationMode(pGraphics, InterpolationMode)
+         If (SmoothingMode != "")
+            this.SetSmoothingMode(pGraphics, SmoothingMode)
+         If (PageUnit != "")
+            this.SetPageUnit(pGraphics, PageUnit)
+         If (CompositingQuality != "")
+            this.SetCompositingQuality(pGraphics, CompositingQuality)
+      }
+
+      Return pGraphics
+   }
+   /*
+   The InterpolationMode enumeration specifies the algorithm that is used when
+   images are scaled or rotated. This enumeration is used by the Graphics::GetInterpolationMode 
+   and Graphics::SetInterpolationMode methods of the Graphics class.
+   
+   InterpolationModeDefault             = 0x00
+   InterpolationModeLowQuality          = 0x01 Default
+   InterpolationModeHighQuality         = 0x02
+   InterpolationModeBilinear            = 0x03
+   InterpolationModeBicubic             = 0x04
+   InterpolationModeNearestNeighbor     = 0x05
+   InterpolationModeHighQualityBilinear = 0x06
+   InterpolationModeHighQualityBicubic  = 0x07
+   */
+   /**
+    * Set the interpolation mode used when scaling or rotating images
+    * @param pGraphics Handle to the Graphics object
+    * @param InterpolationMode Mode value 0-7 (default: 7 = HighQualityBicubic)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetInterpolationMode(pGraphics, InterpolationMode := 7) => DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", pGraphics, "int", InterpolationMode)
+
+   /*
+   Composting mode determins if the next graphics draw is blended with the current graphcs or overwrites the current graphics
+   Mostly just an issue if alpha channel is not opaque
+
+   CompositingModeSourceOver = 0 (default)
+    Specifies that when a color is rendered, it is blended with the background color.
+    The blend is determined by the alpha component of the color being rendered.
+   CompositingModeSourceCopy = 1
+    Specifies that when a color is rendered, it overwrites the background color. 
+    This mode cannot be used along with TextRenderingHintClearTypeGridFit.
+   */
+   /**
+    * Set how new drawing operations are composited with existing content
+    * @param pGraphics Handle to the Graphics object
+    * @param CompositingMode 0=SourceOver/blend (default), 1=SourceCopy/overwrite
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetCompositingMode(pGraphics, CompositingMode := 0) => DllCall("gdiplus\GdipSetCompositingMode", "Ptr", pGraphics, "Int", CompositingMode)
+   /*
+   Returns the current composting mode of the graphics object
+   */
+   /**
+    * Return the current compositing mode of a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @returns {Integer} Current compositing mode (0=SourceOver, 1=SourceCopy)
+    */
+   Static GetCompositingMode(pGraphics) {
+      res := DllCall("gdiplus\GdipGetCompositingMode", "Ptr", pGraphics, "int*", &cMode:=0)
+      if (res)
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return cMode
+   }
+   /*
+   Sets the Pixel Offset Mode of a graphics object for drawing
+
+   Consider the pixel in the upper-left corner of an image with address (0, 0).
+   With PixelOffsetModeNone, the pixel covers the area between –0.5 and 0.5 in
+   both the x and y directions; that is, the pixel center is at (0, 0). With
+   PixelOffsetModeHalf, the pixel covers the area between 0 and 1 in both the x
+   and y directions; that is, the pixel center is at (0.5, 0.5).
+
+   PixelOffsetModeInvalid     -1  Equivalent to PixelOffsetModeInvalid. (default)
+   PixelOffsetModeDefault     0  Equivalent to PixelOffsetModeNone. (default)
+   PixelOffsetModeHighSpeed   1  Equivalent to PixelOffsetModeNone.
+   PixelOffsetModeHighQuality 2  Equivalent to PixelOffsetModeHalf.
+   PixelOffsetModeNone        3  Indicates that pixel centers have integer coordinates. 
+   PixelOffsetModeHalf        4  Indicates that pixel centers have coordinates that are 
+   half way between integer values.
+   */
+   /**
+    * Set the pixel offset mode controlling sub-pixel addressing for a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param OffsetMode 0=Default, 1=HighSpeed, 2=HighQuality/Half, 3=None, 4=Half (default: 2)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPixelOffsetMode(pGraphics, OffsetMode := 2) => DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", pGraphics, "int", OffsetMode) ; Half pixel offset.
+
+   ;
+   ;        https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emfplus/08ea5d19-dbd9-4056-9db3-424d8f47c3c1
+
+   ; The SmoothingMode enumeration defines smoothing modes to apply to lines,
+   ; curves, and the edges of filled areas to make them appear more continuous
+   ; or sharply defined.
+   ; SetSmoothingMode
+   ;  SmoothingModeInvalid      =-1
+   ;  SmoothingModeDefault      = 0x00 not applied
+   ;  SmoothingModeHighSpeed    = 0x01 not applied
+   ;  SmoothingModeHighQuality  = 0x02 8x4 box filter
+   ;  SmoothingModeNone         = 0x03 not applied
+   ;  SmoothingModeAntiAlias8x4 = 0x04 8x4 box filter (default)
+   ;  SmoothingModeAntiAlias8x8 = 0x05 8x8 box filter -> GDIPVER >= 0x0110
+   /**
+    * Set the smoothing (anti-aliasing) mode for lines, curves, and filled edges
+    * @param pGraphics Handle to the Graphics object
+    * @param SmoothingMode Mode value -1 to 5 (default: 4 = AntiAlias8x4)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetSmoothingMode(pGraphics, SmoothingMode := 4) => DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", pGraphics, "int", SmoothingMode)
+   /**
+    * Get the smoothing (anti-aliasing) mode
+    * @param pGraphics Handle to the Graphics object
+    * @returns {Integer} Mode value (see SetSmoothingMode)
+    */
+   Static GetSmoothingMode(pGraphics) {
+      DllCall("gdiplus\GdipGetSmoothingMode", "Ptr", pGraphics, "int*", &mode := 0)
+      Return mode
+   }
+   ; SetPageUnit
+   /**
+    * Set the unit of measure for a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param Unit GDI+ Unit enumeration value
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPageUnit(pGraphics, Unit) => DllCall("gdiplus\GdipSetPageUnit", "Ptr", pGraphics, "int", Unit)
+   ;
+   ; The CompositingQuality enumeration specifies whether gamma correction is
+   ; applied when colors are blended with background colors. Gamma correction would be for sRGB color spaces
+   ; CompositingQualityInvalid        = 0
+   ; CompositingQualityDefault        = 1 - Specifies that gamma correction is not applied.
+   ; CompositingQualityHighSpeed      = 2 - Specifies that gamma correction is not applied.
+   ; CompositingQualityHighQuality    = 3 - Specifies that gamma correction is applied.
+   ; CompositingQualityGammaCorrected = 4 - Specifies that gamma correction is applied. (default)
+   ; CompositingQualityAssumeLinear   = 5 - Specifies that gamma correction is not applied. (faster but not as high quality)
+   /**
+    * Set the compositing quality (gamma correction) for a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param CompositionQuality Quality value 0-5 (default: 4 = GammaCorrected)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetCompositingQuality(pGraphics, CompositionQuality:=4) => DllCall("gdiplus\GdipSetCompositingQuality", "Ptr", pGraphics, "int", CompositionQuality)
+   ;
+   ; DrawImage
+   /**
+    * Draws an image into a graphics object with optiona matrix and attributes to pre-process the image
+    * @param pGraphics Graphics Object
+    * @param pBitmap  Bitmap to draw
+    * @param {String} dx destination x, default 0
+    * @param {String} dy destination y, default 0
+    * @param {String} dw destination width, default sw
+    * @param {String} dh destination height, default dh
+    * @param {String} sx source x, default 0 
+    * @param {String} sy source y, default 0
+    * @param {String} sw source width, default actual width
+    * @param {String} sh source height, default actual height
+    * @param {Integer} Matrix optiona GDI+ matrix to apply
+    * @param {Integer} Unit unit of measurement, default pixel/display
+    * @param {Integer} ImageAttr opptional GDI+ image attributes to apply
+    * @returns {Float | Integer | String} 
+    */
+   Static DrawImage(pGraphics, pBitmap, dx := "", dy := "", dw := "", dh := "", sx := "", sy := "", sw := "", sh := "", Matrix := 1, Unit := 2, ImageAttr := 0) {
+      usrImageAttr := 0
+      If !ImageAttr {
+         If !IsNumber(Matrix)
+            ImageAttr := this.SetImageAttributesColorMatrix(Matrix)
+         Else If (Matrix != 1)
+            ImageAttr := this.SetImageAttributesColorMatrix("1|0|0|0|0|0|1|0|0|0|0|0|1|0|0|0|0|0|" Matrix "|0|0|0|0|0|1")
+      } Else usrImageAttr := 1
+
+      If (dx != "" && dy != "" && dw = "" && dh = "" && sx = "" && sy = "" && sw = "" && sh = "") {
+         sx := sy := 0
+         sw := dw := this.GetImageWidth(pBitmap)
+         sh := dh := this.GetImageHeight(pBitmap)
+      } Else If (sx = "" && sy = "" && sw = "" && sh = "") {
+         If (dx = "" && dy = "" && dw = "" && dh = "") {
+            sx := dx := 0, sy := dy := 0
+            sw := dw := this.GetImageWidth(pBitmap)
+            sh := dh := this.GetImageHeight(pBitmap)
+         } Else {
+            sx := sy := 0
+            this.GetImageDimensions(pBitmap, &sw, &sh)
+         }
+      }
+
+      if (res := DllCall("gdiplus\GdipDrawImageRectRect"
+         , "Ptr", pGraphics
+         , "Ptr", pBitmap
+         , "float", dx, "float", dy
+         , "float", dw, "float", dh
+         , "float", sx, "float", sy
+         , "float", sw, "float", sh
+         , "int", Unit
+         , "Ptr", ImageAttr ?? 0
+         , "Ptr", 0, "Ptr", 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+
+
+      If (ImageAttr && usrImageAttr != 1)
+         this.DisposeImageAttributes(ImageAttr)
+
+      Return res
+   }
+   /**
+    * Creates an blank ImageAttributes object.
+    */
+   Static CreateImageAttributes() {
+      DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &ImageAttr := 0)
+      Return ImageAttr
+   }
+   /*
+   ; WrapMode  - Specifies how repeated copies of an image are used to tile an area:
+   ;             0 - Tile - Tiling without flipping
+   ;             1 - TileFlipX - Tiles are flipped horizontally as you move from one tile to the next in a row
+   ;             2 - TileFlipY - Tiles are flipped vertically as you move from one tile to the next in a column
+   ;             3 - TileFlipXY - Tiles are flipped horizontally as you move along a row and flipped vertically as you move along a column
+   ;             4 - Clamp - No tiling takes place
+   */
+   /**
+    * Set the wrap mode on an ImageAttributes object controlling how tiled images repeat
+    * @param attrib ImageAttributes object created with CreateImageAttributes
+    * @param WrapMode Tiling behavior 0-4 (default: 3 = TileFlipXY)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetImageAttributesWrapMode(attrib, WrapMode := 3) =>
+      DllCall("gdiplus\GdipSetImageAttributesWrapMode", "Ptr", attrib, "int", TileFlipXY := 3, "uint", 0, "int", 0)
+   /**
+    * Create a remap table to map colors to a different color
+    * @param imageattr Image Attributes created with GdipCreateImageAttributes
+    * @param type Color Adjust Type, 0 for default, 1 for bitmap
+    * @param enableFlag Boolean, 1 = enable
+    * @param mapSize number of elements in the map array
+    * @param map color map array
+    * @returns {Float | Integer | String} 
+    */
+   Static SetImageAttributesRemapTable(imageattr, type, enableFlag, mapSize, map) {
+      if (res := DllCall('Gdiplus\GdipSetImageAttributesRemapTable', 'ptr', imageattr, 'ptr', type, 'int', enableFlag, 'uint', mapSize, 'ptr', map, 'uint'))
+            warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Create a threshold table to force black or white for colors below/above a threshold value
+    * @param imageattr Image Attributes created with GdipCreateImageAttributes
+    * @param type Color Adjust Type, 0 for default, 1 for bitmap
+    * @param enableFlag Boolean, 1 = enable
+    * @param threshold Number between 0 and 1 to split into black or white
+    * @returns {Float | Integer | String} 
+    */
+   Static SetImageAttributesThreshold(imageattr, type, enableFlag, threshold) {
+   ; GdipSetImageAttributesThreshold(GpImageAttributes *imageattr, ColorAdjustType type, BOOL enableFlag, REAL threshold)
+      if (res := DllCall('Gdiplus\GdipSetImageAttributesThreshold', 'ptr', imageattr, 'ptr', type, 'int', enableFlag, 'float', threshold, 'uint'))
+            warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+	/**
+    * 
+    * @param Matrix 5x5 linear array of values separated by "|"
+    */
+   static SetImageAttributesColorMatrix(Matrix) {
+		ColourMatrix := Buffer(100, 0)
+		Matrix := RegExReplace(RegExReplace(Matrix, "^[^\d-\.]+([\d\.])", "$1", , 1), "[^\d-\.]+", "|")
+		Matrix := StrSplit(Matrix, "|")
+		Loop 25
+		{
+			Matrix_ := (Matrix[A_Index] != "") ? Matrix[A_Index] : Mod(A_Index - 1, 6) ? 0 : 1
+			NumPut("float", Matrix_, ColourMatrix, (A_Index - 1) * 4)
+		}
+		DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &ImageAttr := 0)
+		DllCall("gdiplus\GdipSetImageAttributesColorMatrix", "Ptr", ImageAttr, "int", 1, "int", 1, "Ptr", ColourMatrix, "Ptr", 0, "int", 0)
+		return ImageAttr
+	}
+   /**
+    * Associate a color matrix with an existing image attribute
+    * @param pAttrib point to existing attribute
+    * @param pColorMatrix pointer to the 5x5 color matrix
+    * @param {Integer} ColorAdjustType Leave at 0=default, 1=bitmap, 2=brush,3=pen,4=text,5=count,6=any
+    * @param enable =1 to allow matrix to be used
+    * @param pGrayMatrix = 0, Optional gray matrix
+    * @param matrixFlag Types of images and colors that will be affected by the color and grayscale adjustment, 0=default, 1=Skip Grays, 2=Alt Gray
+    * @returns {Float | Integer | String} 
+    */
+   Static SetImageAttributesColorMatrixf(pAttrib, pColorMatrix, ColorAdjustType := 0, enable := 1, pGrayMatrix := 0, matrixFlag := 0) {
+      If (res := DllCall("gdiplus\GdipSetImageAttributesColorMatrix", "Ptr", pAttrib, "int", ColorAdjustType, "int", enable, "Ptr", pColorMatrix, "Ptr", pGrayMatrix, "int", matrixFlag))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+
+;######################################################################################################################################
+; Function written by swagfag in July 2019
+; source https://www.autohotkey.com/boards/viewtopic.php?f=6&t=62550
+; modified by Marius Șucan
+; whichFormat = 2;  histogram for each channel: R, G, B
+; whichFormat = 3;  histogram of the luminance/brightness of the image
+; Return: Status enumerated return type; 0 = OK/Success
+
+   /**
+    * Retrieve the color histogram of a bitmap
+    * @param pBitmap Source GDI+ bitmap
+    * @param whichFormat 2=per-channel RGB, 3=luminance/gray
+    * @param {VarRef} newArrayA Returns array for first channel (R or luminance)
+    * @param {VarRef} newArrayB Returns array for second channel (G), empty for gray
+    * @param {VarRef} newArrayC Returns array for third channel (B), empty for gray
+    * @returns {Integer} GDI+ status code from the final GetHistogram call
+    */
+   Static GetHistogram(pBitmap, whichFormat, &newArrayA, &newArrayB, &newArrayC) {
+      Static sizeofUInt := 4
+
+      ; HistogramFormats := {ARGB: 0, PARGB: 1, RGB: 2, Gray: 3, B: 4, G: 5, R: 6, A: 7}
+      z := DllCall("gdiplus\GdipBitmapGetHistogramSize", "UInt", whichFormat, "UInt*", &numEntries := 0)
+
+      newArrayA := [], newArrayB := [], newArrayC := []
+      ch0 := Buffer(numEntries * sizeofUInt, 0)
+      ch1 := Buffer(numEntries * sizeofUInt, 0)
+      ch2 := Buffer(numEntries * sizeofUInt, 0)
+      If (whichFormat = 2)
+         r := DllCall("gdiplus\GdipBitmapGetHistogram", "Ptr", pBitmap, "UInt", whichFormat, "UInt", numEntries, "Ptr", ch0.ptr, "Ptr", ch1.ptr, "Ptr", ch2.ptr, "Ptr", 0)
+      Else If (whichFormat > 2)
+         r := DllCall("gdiplus\GdipBitmapGetHistogram", "Ptr", pBitmap, "UInt", whichFormat, "UInt", numEntries, "Ptr", ch0.ptr, "Ptr", 0, "Ptr", 0, "Ptr", 0)
+
+      Loop numEntries {
+         i := A_Index - 1
+         r := NumGet(ch0, i * sizeofUInt, "UInt")
+         newArrayA[i] := r
+
+         If (whichFormat = 2) {
+            g := NumGet(ch1, i * sizeofUInt, "UInt")
+            b := NumGet(ch2, i * sizeofUInt, "UInt")
+            newArrayB[i] := g
+            newArrayC[i] := b
+         }
+      }
+
+      Return r
+   }
+
+
+    ; DisposeImageAttributes
+   /**
+    * Free all resources used by an ImageAttributes object
+    * @param ImageAttr Handle to the ImageAttributes object to dispose
+    * @returns {Integer} GDI+ status code
+    */
+   Static DisposeImageAttributes(ImageAttr) => DllCall("gdiplus\GdipDisposeImageAttributes", "Ptr", ImageAttr)
+   ;
+   ; GetImageDimensions
+   /**
+    * Returns the image size of a pBitmap
+    * @param pBitmap image
+    * @param Width  returned width (ref)
+    * @param Height returned height (ref)
+    * @returns {Number | Float | Integer | String} 
+    */
+   Static GetImageDimensions(pBitmap, &Width, &Height) {
+      If StrLen(pBitmap) < 3
+         Return -1
+
+      Width := 0, Height := 0
+      if (res := this.GetImageDimensionf(pBitmap, &Width, &Height))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Else {
+         Width := Round(Width)
+         Height := Round(Height)
+      }
+      Return res
+   }
+   Static GetImagePixelFormat(pBitmap, &pFormat) => DllCall("gdiplus\GdipGetImagePixelFormat", "ptr", pBitmap, "int*", &pFormat := 0)
+
+   ; GetImageDimension
+   /**
+    * Return the dimensions of a GDI+ image as floating-point values
+    * @param pBitmap Handle to the GDI+ image
+    * @param {VarRef} w Returns image width as a float
+    * @param {VarRef} h Returns image height as a float
+    * @returns {Integer} GDI+ status code
+    */
+   Static GetImageDimensionf(pBitmap, &w, &h) => DllCall("gdiplus\GdipGetImageDimension", "Ptr", pBitmap, "float*", &w := 0, "float*", &h := 0)
+
+   ;
+   ; GetImageWidth
+   /**
+    * Return the width of a GDI+ image in pixels
+    * @param pBitmap Handle to the GDI+ image
+    * @returns {Integer} Image width in pixels
+    */
+   Static GetImageWidth(pBitmap) {
+      DllCall("gdiplus\GdipGetImageWidth", "Ptr", pBitmap, "uint*", &Width := 0)
+      Return Width
+   }
+   ;
+   ; GetImageHeight
+   /**
+    * Return the height of a GDI+ image in pixels
+    * @param pBitmap Handle to the GDI+ image
+    * @returns {Integer} Image height in pixels
+    */
+   Static GetImageHeight(pBitmap) {
+      DllCall("gdiplus\GdipGetImageHeight", "Ptr", pBitmap, "uint*", &Height := 0)
+      Return Height
+   }
+   ; This returns the bounding rectangle for this image (includes blank pixels as well)
+   /**
+    * Return the bounding rectangle of a GDI+ image including blank/transparent pixels
+    * @param pBitmap Handle to the GDI+ image
+    * @returns {Object} Object with x, y, w, h properties, or GDI+ status code on failure
+    */
+   Static GetImageBounds(pBitmap) {
+      rData := {}
+      status := DllCall("gdiplus\GdipGetImageBounds", "Ptr", pBitmap, stRECTF.Ptr, &RectF, "Int*", 0)
+
+      If (!status) {
+         rData.x := RectF.x1
+         rData.y := RectF.y1
+         rData.w := RectF.x2
+         rData.h := RectF.y2
+      } Else {
+         Return status
+      }
+
+      Return rData
+   }
+   /*
+   ####################################################################################
+   Function    - Gdip_SetPenLineCaps
+   Description - Sets the cap styles for the start, end, and dashes in a line drawn with the pPen object
+   Parameters
+   pPen     - Pointer to a Pen object. Start and end caps do not apply to closed lines.
+   StartCap - Line cap style for the start cap:
+      0x00  Line ends at the last point. The end is squared off
+      0x01  Square cap. The center of the square is the last point in the line. 
+            The height and width of the square are the line width.
+      0x02  Circular cap. The center of the circle is the last point in the line.
+            The diameter of the circle is the line width.
+      0x03  Triangular cap. The base of the triangle is the last point in the line. 
+            The base of the triangle is the line width.
+      0x10  Line ends are not anchored.
+      0x11  Line ends are anchored with a square. The center of the square is the 
+            last point in the line. The height and width of the square are the line width.
+      0x12  Line ends are anchored with a circle. The center of the circle is at the last 
+            point in the line. The circle is wider than the line.
+      0x13  Line ends are anchored with a diamond (a square turned at 45 degrees). The 
+            center of the diamond is at the last point in the line. The diamond is wider than the line.
+      0x14  Line ends are anchored with arrowheads. The arrowhead point is located at the 
+            last point in the line. The arrowhead is wider than the line.
+      0xff  Line ends are made from a CustomLineCap object.
+   EndCap   Line cap style for the end cap (same values as StartCap)
+   DashCap  Start and end caps for a dashed line:
+      0     A square cap that squares off both ends of each dash
+      2     A circular cap that rounds off both ends of each dash
+      3     A triangular cap that points both ends of each dash
+   ####################################################################################
+   */
+   /**
+    * Set the start cap, end cap, and dash cap styles for a pen
+    * @param pPen Handle to the Pen object (does not apply to closed lines)
+    * @param StartCap Cap style for the line start (0x00-0x14 or 0xff for custom)
+    * @param EndCap Cap style for the line end (same values as StartCap)
+    * @param DashCap Cap style for dashes: 0=square, 2=round, 3=triangle
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenLineCaps(pPen, StartCap := 0, EndCap := 0, DashCap := 0) {
+      ; GdipSetPenLineCap197819 not a typo
+      If (res := DllCall("gdiplus\GdipSetPenLineCap197819", "Ptr", pPen, "int", StartCap, "int", EndCap, "int", DashCap))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Set a custom end cap on a pen using a previously created custom line cap object
+    * @param hPen Handle to the Pen
+    * @param pCap Handle to the custom line cap
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenCustomEndCap(hPen, pCap) {
+      if (res := DllCall("gdiplus\GdipSetPenCustomEndCap", "Ptr", hPen, "Ptr", pCap, "Int"))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Delete a custom line cap object and free its resources
+    * @param pCap Handle to the custom line cap to delete
+    * @returns {Integer} GDI+ status code
+    */
+   Static DeleteCustomLineCap(pCap) {
+      if (res := DllCall("GdiPlus\GdipDeleteCustomLineCap", "Ptr", pCap))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Create a custom line cap from fill and stroke paths
+    * @param fillPath Path used to fill the cap shape
+    * @param strokePath Path used to stroke the cap outline
+    * @param baseCap Base line cap type the custom cap extends
+    * @param baseInset Distance between end of line and base of cap
+    * @param customCap Receives the handle to the new custom cap
+    * @returns {Integer} GDI+ status code
+    */
+   Static CreateCustomLineCap(fillPath, strokePath, baseCap, baseInset, customCap) {
+      if (res := DllCall('Gdiplus\GdipCreateCustomLineCap', 'ptr', fillPath, 'ptr', strokePath, 'uint', baseCap, 'int', baseInset, 'ptr', customCap, 'uint'))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+   /**
+    * Set a custom start cap on a pen using a previously created custom line cap object
+    * @param hPen Handle to the Pen
+    * @param pCap Handle to the custom line cap
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenCustomStartCap(hPen, pCap) {
+      if (res := DllCall("gdiplus\GdipSetPenCustomStartCap", "Ptr", hPen, "Ptr", pCap, "Int"))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Create an adjustable arrow cap for use as a pen end or start cap
+    * @param length Distance from the base to the vertex of the arrow
+    * @param width Distance between the two endpoints of the arrow base
+    * @param isFilled 1 for a filled (block) arrow, 0 for outline only
+    * @param Inset Optional middle inset value applied after creation
+    * @returns {Ptr} Handle to the new adjustable arrow cap
+    */
+   Static CreateAdjustableArrowCap(length, width, isFilled := 1, Inset :=0) {
+      if (res := DllCall("GdiPlus\GdipCreateAdjustableArrowCap"
+         , "Float", length
+         , "Float", width
+         , "UInt", isFilled  ; block arrow or line arrow
+         , "Ptr*", &pCap := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      else if Inset
+         GDIp.SetAdjustableArrowCapMiddleInset(pCap, Inset)
+
+      Return pCap
+   }
+   /**
+    * Set the width scale factor for a custom line cap
+    * @param customCap Handle to the custom line cap
+    * @param widthScale Scale factor relative to pen width
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetCustomLineCapWidthScale(customCap, widthScale)       =>   DllCall('Gdiplus\GdipSetCustomLineCapWidthScale', 'ptr', customCap, 'int', widthScale, 'uint')
+   /**
+    * Set the base cap type for a custom line cap
+    * @param customCap Handle to the custom line cap
+    * @param baseCap LineCap enumeration value for the base
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetCustomLineCapBaseCap(customCap, baseCap)             =>   DllCall('Gdiplus\GdipSetCustomLineCapBaseCap', 'ptr', customCap, 'uint', baseCap, 'uint')
+   /**
+    * Set the base inset distance for a custom line cap
+    * @param customCap Handle to the custom line cap
+    * @param inset Distance between the end of the line and the base of the cap
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetCustomLineCapBaseInset(customCap, inset)             =>   DllCall('Gdiplus\GdipSetCustomLineCapBaseInset', 'ptr', customCap, 'int', inset, 'uint')
+   /**
+    * Set the start and end stroke caps for a custom line cap
+    * @param customCap Handle to the custom line cap
+    * @param startCap LineCap value for the start of each stroke
+    * @param endCap LineCap value for the end of each stroke
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetCustomLineCapStrokeCaps(customCap, startCap, endCap) =>   DllCall('Gdiplus\GdipSetCustomLineCapStrokeCaps', 'ptr', customCap, 'uint', startCap, 'uint', endCap, 'uint')
+   /**
+    * 
+    * @param customCap custom cap object
+    * @param lineJoin integer
+      LineJoinMiter = 0,
+      LineJoinBevel = 1,
+      LineJoinRound = 2,
+      LineJoinMiterClipped = 3
+    * @returns {Integer} GDI+ Result
+    */
+   Static SetCustomLineCapStrokeJoin(customCap, lineJoin) => DllCall('Gdiplus\GdipSetCustomLineCapStrokeJoin', 'ptr', customCap, 'uint', lineJoin, 'uint')
+   ; Push the Arrow towards or away from the center
+   /**
+    * Adjust how far the midpoint of the arrow base is shifted towards the vertex
+    * @param pCap Handle to the adjustable arrow cap
+    * @param middleInset Inset distance (positive = towards vertex, negative = away)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetAdjustableArrowCapMiddleInset(pCap, middleInset) {
+      if (res := DllCall('Gdiplus\GdipSetAdjustableArrowCapMiddleInset', 'ptr', pCap, 'float', middleInset, 'uint'))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   /**
+    * Custom arrow head, each value will be x pen width, 
+    * @param Pen Object, pen width sets overall size
+    * @param Height This is the distance from the base of the arrow to its vertex.
+    * @param Width  The width is the distance between the endpoints of the base of the arrow
+    * @param Filled Filled (1) or just outline (0)
+    * @param middleInset the number of units that the midpoint of the base shifts towards the vertex
+    * @param alsoStart true if also want the arrow at the start of the line
+    * @param atEnd false to leave the end cap alone (arrow at the start only)
+    */
+   Static CustomArrowCap(Pen, Height, Width, Filled, middleInset, alsoStart := false, atEnd := true) {
+      aCap := GDIp.CreateAdjustableArrowCap(Height, Width, Filled) ; smaller since line is thicker
+      GDIp.SetAdjustableArrowCapMiddleInset(aCap, middleInset)
+      if (atEnd)
+         GDIp.SetPenCustomEndCap(Pen, aCap)
+      if (alsoStart)
+         GDIp.SetPenCustomStartCap(Pen, aCap)
+      GDIp.DeleteCustomLineCap(aCap)
+   }
+   ;0=square, 1=bevel, 2=rounded
+   /**
+    * Change how lines are connected in a polygon
+    * @param pen (object>)
+    * @param lineJoin 0=miter, 1=bevel, 2=rounded, 3=MiterClipped
+    * 
+   0 - Specifies a mitered join. This produces a sharp corner or a clipped corner, depending on whether the length of the miter exceeds the miter limit.
+
+   1 - Specifies a beveled join. This produces a diagonal corner,
+
+   2 - Specifies a circular join. This produces a smooth, circular arc between the lines,
+
+   3 - Specifies a clipped join. Specifies a mitered join. This produces a sharp corner or a beveled corner, depending on whether the length of the miter exceeds the miter limit.
+    * @returns GDI+ result, OK = 0
+    */
+   Static SetPenLineJoin(pen, lineJoin)     =>   DllCall('Gdiplus\GdipSetPenLineJoin', 'ptr', pen, 'uint', lineJoin, 'uint')
+   /**
+    * Set the miter length limit for a pen, controlling when miter joins are clipped to bevels
+    * @param pen Handle to the Pen
+    * @param miterLimit Maximum miter length as a multiple of pen width
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenMiterLimit(pen, miterLimit) =>   DllCall('Gdiplus\GdipSetPenMiterLimit', 'ptr', pen, 'int', miterLimit, 'uint')
+   /*
+  LineCapFlat          = 0,
+  LineCapSquare        = 1,
+  LineCapRound         = 2,
+  LineCapTriangle      = 3,
+  LineCapNoAnchor      = 0x10,
+  LineCapSquareAnchor  = 0x11,
+  LineCapRoundAnchor   = 0x12,
+  LineCapDiamondAnchor = 0x13,
+  LineCapArrowAnchor   = 0x14,
+  LineCapCustom        = 0xff,
+  LineCapAnchorMask    = 0xf0
+   */
+   /**
+    * Set the start cap style for a pen
+    * @param pPen Handle to the Pen
+    * @param LineCap LineCap enumeration value (0=flat, 1=square, 2=round, 3=triangle, etc.)
+  LineCapFlat          = 0,
+  LineCapSquare        = 1,
+  LineCapRound         = 2,
+  LineCapTriangle      = 3,
+  LineCapNoAnchor      = 0x10,
+  LineCapSquareAnchor  = 0x11,
+  LineCapRoundAnchor   = 0x12,
+  LineCapDiamondAnchor = 0x13,
+  LineCapArrowAnchor   = 0x14,
+  LineCapCustom        = 0xff,
+  LineCapAnchorMask    = 0xf0
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenStartCap(pPen, LineCap)     =>   DllCall("gdiplus\GdipSetPenStartCap", "Ptr", pPen, "int", LineCap)
+   /*
+   */
+   /**
+    * Set the end cap style for a pen
+    * @param pPen Handle to the Pen
+    * @param LineCap LineCap enumeration value (0=flat, 1=square, 2=round, 3=triangle, etc.)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenEndCap(pPen, LineCap)       =>   DllCall("gdiplus\GdipSetPenEndCap", "Ptr", pPen, "int", LineCap)
+   ; flatness - a precision value that specifies the maximum error between the path and
+   ; its flattened [segmented] approximation. Reducing the flatness increases the number
+   ; of line segments in the approximation. 
+   ;
+   ; hMatrix - a pointer to a transformation matrix to apply.
+   /**
+    * Flatten a path by converting curves to sequences of line segments
+    * @param pPath Handle to the GraphicsPath
+    * @param flatness Maximum error allowed between the path and its flattened approximation
+    * @param hMatrix Optional transformation matrix to apply before flattening
+    * @returns {Integer} GDI+ status code
+    */
+   Static FlattenPath(pPath, flatness, hMatrix:=0) {
+      return DllCall("gdiplus\GdipFlattenPath", "Ptr", pPath, "Ptr", hMatrix, "float", flatness)
+   }
+      ; Replaces this path with curves that enclose the area that is filled when this path is drawn by a specified pen.
+      ; This method also flattens the path.
+   /**
+    * Expand a path to the area that would be filled when drawn with a specific pen, then flatten it
+    * @param pPath Handle to the GraphicsPath
+    * @param pPen Pen that defines the widening
+    * @param hMatrix Optional transformation matrix (default: 0)
+    * @param Flatness Maximum error for the flattening approximation (default: 0.5)
+    * @returns {Integer} GDI+ status code
+    */
+   Static WidenPath(pPath, pPen, hMatrix := 0, Flatness := 0.5) =>
+      DllCall("gdiplus\GdipWidenPath", "Ptr", pPath, "Ptr", pPen, "Ptr", hMatrix, "float", Flatness)
+   /**
+    * Append the figures of one path to another
+    * @param pPath Handle to the GraphicsPath that receives the figures
+    * @param pAdd Handle to the GraphicsPath to copy them from (unchanged)
+    * @param connect true: join its first figure to the last figure of pPath
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathPath(pPath, pAdd, connect := false) =>
+      DllCall("gdiplus\GdipAddPathPath", "Ptr", pPath, "Ptr", pAdd, "Int", connect)
+   ; Transforms and flattens [segmentates] a pPath object, and then converts the path's data points
+   ; so that they represent only the outline of the given path.
+   ;
+   ; flatness - a precision value that specifies the maximum error between the path and
+   ; its flattened [segmented] approximation. Reducing the flatness increases the number
+   ; of line segments in the resulted approximation. 
+   ;
+   ; hMatrix - a pointer to a transformation matrix to apply.
+   /**
+    * Transform, flatten, and convert a path to its outline only (removes interior fills)
+    * @param pPath Handle to the GraphicsPath
+    * @param flatness Maximum error for the outline approximation (default: 1)
+    * @param hMatrix Optional transformation matrix to apply (default: 0)
+    * @returns {Integer} GDI+ status code
+    */
+   Static PathOutline(pPath, flatness:=1, hMatrix:=0) {
+      return DllCall("gdiplus\GdipWindingModeOutline", "Ptr", pPath, "Ptr", hMatrix, "float", flatness)
+   }      
+   ; Function				Static DrawLine
+   ; Description			This function uses a pen to draw a line into the Graphics of a bitmap
+   ;
+   ; pGraphics				Pointer to the Graphics of a bitmap
+   ; pPen					Pointer to a pen
+   ; x1					x-coordinate of the start of the line
+   ; y1					y-coordinate of the start of the line
+   ; x2					x-coordinate of the end of the line
+   ; y2					y-coordinate of the end of the line
+   ;
+   ; return				status enumeration. 0 = success
+   /**
+    * Draw a line between two points using the specified pen
+    * @param pGraphics Handle to the Graphics object
+    * @param pPen Handle to the Pen
+    * @param x1 X coordinate of the start point
+    * @param y1 Y coordinate of the start point
+    * @param x2 X coordinate of the end point
+    * @param y2 Y coordinate of the end point
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawLine(pGraphics, pPen, x1, y1, x2, y2) {
+      if (res := DllCall("gdiplus\GdipDrawLine"
+         , "Ptr", pGraphics
+         , "Ptr", pPen
+         , "Float", x1
+         , "Float", y1
+         , "Float", x2
+         , "Float", y2))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+
+   }
+   ;#####################################################################################
+   ; Function           CreatePointF
+   ; Description        Creates a SizeF object, containing two values
+   ;
+   ; SizeF              Name to call the SizeF object
+   ; x, y               x, y values for the SizeF object
+   ;
+   ; return             No Return value
+   /**
+    * Create a single floating-point point structure
+    * @param {VarRef<Buffer>} PointF Returns a Buffer containing the X/Y float pair
+    * @param x X coordinate
+    * @param y Y coordinate
+    */
+   Static CreatePointF(&PointF, x, y) {
+      PointF := Buffer(8)
+      NumPut("Float", x, PointF, 0)
+      NumPut("Float", y, PointF, 4)
+   }
+   /**
+    * Create a buffer of floating-point points from a pipe-delimited "x,y|x,y" string
+    * @param {VarRef<Buffer>} PointsF Returns the Buffer containing all point pairs
+    * @param inPoints String of points in "x1,y1|x2,y2|..." format
+    * @returns {Integer} Number of points parsed
+    */
+   Static CreatePointsF(&PointsF, inPoints) {
+      Points := StrSplit(inPoints, "|")
+      PointsCount := Points.Length
+      PointsF := Buffer(8 * PointsCount, 0)
+      For i, Point in Points {
+         Coord := StrSplit(Point, ",")
+         NumPut("Float", Coord[1], PointsF, 8 * (i - 1))
+         NumPut("Float", Coord[2], PointsF, (8 * (i - 1)) + 4)
+      }
+      Return PointsCount
+   }
+   /**
+    * Create a buffer of floating-point points from an array of {X, Y} objects, each moved
+    * by an offset (e.g. snip coordinates to a surface's own)
+    * @param {Array} points - [{X, Y}, ...]
+    * @param {Number} [dX=0] - Added to every X
+    * @param {Number} [dY=0] - Added to every Y
+    * @returns {Buffer} X/Y float pairs; the count is points.Length
+    */
+   Static PointsFromArray(points, dX := 0, dY := 0) {
+      buf := Buffer(8 * points.Length, 0)
+      For i, p in points {
+         NumPut("Float", p.X + dX, "Float", p.Y + dY, buf, 8 * (i - 1))
+      }
+      Return buf
+   }
+   /**
+    * Create an integer rectangle structure (stRECTI) from x, y, w, h values
+    * @param {VarRef<stRECTI>} RectI Returns the stRECTI structure
+    * @param x Left coordinate
+    * @param y Top coordinate
+    * @param w Width
+    * @param h Height
+    */
+   Static CreateRect(&RectI, x, y, w, h)   =>   NumPut("Uint", x, "Uint", y, "Uint", w, "Uint", h, RectI := stRECTI())
+   /**
+    * Create a floating-point rectangle structure (stRECTF) from x, y, w, h values
+    * @param {VarRef<stRECTF>} RectF Returns the stRECTF structure
+    * @param x Left coordinate
+    * @param y Top coordinate
+    * @param w Width
+    * @param h Height
+    */
+   Static CreateRectF(&RectF, x, y, w, h)   =>   NumPut("float", x, "float", y, "float", w, "float", h, RectF := stRECTF())
+   /**
+    * Update individual fields of an existing integer rectangle structure in place
+    * @param {stRECTI} RectI Existing stRECTI buffer to update
+    * @param x Optional new left coordinate
+    * @param y Optional new top coordinate
+    * @param w Optional new width
+    * @param h Optional new height
+    */
+   Static UpdateRect(RectI, x?, y?, w?, h?) {
+      if IsSet(x)
+         NumPut("Int", x, RectI, 0)
+      if IsSet(y)
+         NumPut("Int", y, RectI, 4)
+      if IsSet(w)
+         NumPut("Int", w, RectI, 8)
+      if IsSet(h)
+         NumPut("Int", h, RectI, 12)
+   }
+
+   /**
+    * Apply a translation to the world transform of a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param x X translation offset
+    * @param y Y translation offset
+    * @param MatrixOrder 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static TranslateWorldTransform(pGraphics, x, y, MatrixOrder := 0) {
+      If (res := DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", pGraphics, "float", x, "float", y, "int", MatrixOrder))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Reset the world transform of a Graphics object to the identity matrix
+    * @param pGraphics Handle to the Graphics object
+    * @returns {Integer} GDI+ status code
+    */
+   Static ResetWorldTransform(pGraphics) {
+      Return DllCall("gdiplus\GdipResetWorldTransform", "Ptr", pGraphics)
+   }
+   /**
+    * Copy the world transform of a Graphics object into a matrix (to put it back later
+    * with SetWorldTransform)
+    * @param pGraphics Handle to the Graphics object
+    * @param pMatrix Handle to a matrix that receives it (CreateMatrix)
+    * @returns {Integer} GDI+ status code
+    */
+   Static GetWorldTransform(pGraphics, pMatrix) {
+      If (res := DllCall("gdiplus\GdipGetWorldTransform", "Ptr", pGraphics, "Ptr", pMatrix))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Set the world transform of a Graphics object from a matrix
+    * @param pGraphics Handle to the Graphics object
+    * @param pMatrix Handle to the matrix
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetWorldTransform(pGraphics, pMatrix) {
+      If (res := DllCall("gdiplus\GdipSetWorldTransform", "Ptr", pGraphics, "Ptr", pMatrix))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Keep a copy of a Graphics object's world transform, to put back with
+    * RestoreWorldTransform (which frees the copy)
+    * @param pGraphics Handle to the Graphics object
+    * @returns {Ptr} Matrix holding the transform
+    */
+   Static SaveWorldTransform(pGraphics) {
+      saved := this.CreateMatrix()
+      this.GetWorldTransform(pGraphics, saved)
+      Return saved
+   }
+   /**
+    * Put back a world transform kept by SaveWorldTransform and free its matrix
+    * @param pGraphics Handle to the Graphics object
+    * @param saved Matrix from SaveWorldTransform
+    */
+   Static RestoreWorldTransform(pGraphics, saved) {
+      this.SetWorldTransform(pGraphics, saved)
+      this.DeleteMatrix(saved)
+   }
+   /**
+    * Turn the drawing about a point: what is drawn next at (dX, dY) + (x, y) lands turned
+    * by Angle about (CX, CY). Prepends to the current transform.
+    * @param pGraphics Handle to the Graphics object
+    * @param CX Centre X (current coordinates)
+    * @param CY Centre Y
+    * @param Angle Degrees, + = clockwise
+    * @param dX Origin of the turned drawing relative to the centre (e.g. -W/2)
+    * @param dY
+    */
+   Static TurnWorldTransform(pGraphics, CX, CY, Angle, dX := 0, dY := 0) {
+      this.TranslateWorldTransform(pGraphics, CX, CY)
+      this.RotateWorldTransform(pGraphics, Angle)
+      If (dX OR dY)
+         this.TranslateWorldTransform(pGraphics, dX, dY)
+   }
+
+   /**
+    * Transform an array of floating-point points between coordinate spaces
+    * @param graphics Handle to the Graphics object
+    * @param destSpace Destination coordinate space
+    * @param srcSpace Source coordinate space
+    * @param points Pointer to the array of points to transform (modified in place)
+    * @param count Number of points in the array
+    * @returns {Integer} GDI+ status code
+    */
+   Static TransformPoints(graphics, destSpace, srcSpace, points, count) => DllCall('Gdiplus\GdipTransformPoints', 'ptr', graphics, 'uint', destSpace:=0, 'uint', srcSpace:=0, 'ptr', points, 'int', count, 'uint')
+   /**
+    * Transform an array of integer points between coordinate spaces
+    * @param graphics Handle to the Graphics object
+    * @param destSpace Destination coordinate space
+    * @param srcSpace Source coordinate space
+    * @param points Pointer to the array of integer points (modified in place)
+    * @param count Number of points in the array
+    * @returns {Integer} GDI+ status code
+    */
+   Static TransformPointsI(graphics, destSpace, srcSpace, points, count) {
+      if (res := DllCall('Gdiplus\GdipTransformPointsI', 'ptr', graphics, 'uint', destSpace := 0, 'uint', srcSpace := 0, 'ptr', points, 'int', count, 'uint'))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Apply a scale transformation to the world transform of a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param ScaleX Horizontal scale factor
+    * @param ScaleY Vertical scale factor
+    * @param MatrixOrder 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static ScaleWorldTransform(pGraphics, ScaleX, ScaleY, MatrixOrder := 0) {
+      if (res := DllCall("gdiplus\GdipScaleWorldTransform", "Ptr", pGraphics, "float", ScaleX, "float", ScaleY, "int", MatrixOrder))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   ;#####################################################################################
+   ; RotateAtCenter() and related Functions by RazorHalo
+   ; from https://www.autohotkey.com/boards/viewtopic.php?f=6&t=6517&start=260
+   ; in April 2019.
+   ;#####################################################################################
+   ; The Matrix order has to be "Append" for the transformations to be applied
+   ; in the correct order - instead of the default "Prepend"
+   /**
+    * Rotate a GraphicsPath around its own center point
+    * @param pPath Handle to the GraphicsPath to rotate
+    * @param Angle Rotation angle in degrees
+    * @param MatrixOrder 0=prepend, 1=append (default: 1)
+    * @param withinBounds 1 to scale the result back to fit within the original bounds (default: 0)
+    * @param withinBkeepRatio 1 to preserve aspect ratio when scaling within bounds (default: 1)
+    * @returns {Integer} GDI+ status code from the final transform call
+    */
+   Static RotatePathAtCenter(pPath, Angle, MatrixOrder := 1, withinBounds := 0, withinBkeepRatio := 1) {
+      ; modified by Marius Șucan - added withinBounds option
+
+      ; Gets the bounding rectangle of the GraphicsPath
+      ; returns array x, y, w, h
+      Rect := this.GetPathWorldBounds(pPath)
+
+      ; Calculate center of bounding rectangle which will be the center of the graphics path
+      cX := Rect.x + (Rect.w / 2)
+      cY := Rect.y + (Rect.h / 2)
+
+      ; Create a Matrix for the transformations
+      pMatrix := this.CreateMatrix()
+
+      ; Move the GraphicsPath center to the origin (0, 0) of the graphics object
+      this.TranslateMatrix(pMatrix, -cX, -cY)
+
+      ; Rotate matrix on graphics object origin
+      this.RotateMatrix(pMatrix, Angle, MatrixOrder)
+
+      ; Move the GraphicsPath origin point back to its original position
+      this.TranslateMatrix(pMatrix, cX, cY, MatrixOrder)
+
+      ; Apply the transformations
+      E := this.TransformPath(pPath, pMatrix)
+
+      ; Delete Matrix
+      this.DeleteMatrix(pMatrix)
+
+      If (withinBounds = 1 && !E && Angle != 0) {
+         nRect := this.GetPathWorldBounds(pPath)
+         ncX := nRect.x + (nRect.w / 2)
+         ncY := nRect.y + (nRect.h / 2)
+         pMatrix := this.CreateMatrix()
+         this.TranslateMatrix(pMatrix, -ncX, -ncY)
+         sX := Rect.w / nRect.w
+         sY := Rect.h / nRect.h
+         If (withinBkeepRatio = 1) {
+            sX := Min(sX, sY)
+            sY := Min(sX, sY)
+         }
+         this.ScaleMatrix(pMatrix, sX, sY, MatrixOrder)
+         this.TranslateMatrix(pMatrix, ncX, ncY, MatrixOrder)
+         If (sX != 0 && sY != 0)
+            E := this.TransformPath(pPath, pMatrix)
+         this.DeleteMatrix(pMatrix)
+      }
+      Return E
+   }
+
+   ; Prepend = 0; The new operation is applied before the old operation.
+   ; Append = 1; The new operation is applied after the old operation.
+   /**
+    * Apply a rotation to the world transform of a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param Angle Rotation angle in degrees
+    * @param MatrixOrder 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static RotateWorldTransform(pGraphics, Angle, MatrixOrder := 0) {
+      Return DllCall("gdiplus\GdipRotateWorldTransform", "Ptr", pGraphics, "Float", Angle, "Int", MatrixOrder)
+   }
+   /**
+    * Multiply two matrices together with the existing matrix holding the result
+    * @param extMatrix existing matrix
+    * @param newMatrix new matrix
+    * @param {Integer} Order 0=prepend (new matrix is on the left and the existing matrix is on the right), =1 existing matrix is on the left and the new matrix is on the right.
+    * @returns {Float | Integer | String} 
+    */
+   Static MultiplyMatrix(extMatrix, newMatrix, Order := 0) {
+      if (res := DllCall("gdiplus\GdipMultiplyMatrix" ,"Ptr", extMatrix, "ptr", newMatrix, "Int", Order) )
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Create an affine matrix from an input matrix for multiplication
+    * @param matrixArray array of numbers
+    * @returns {Integer} 
+    */
+   Static CreateMatrix2(matrixArray) {
+      If (matrixArray.Length >= 12) {
+         ; https://learn.microsoft.com/en-us/windows/win32/api/gdiplusmatrix/nf-gdiplusmatrix-matrix-matrix(real_real_real_real_real_real)#see-also
+         res :=DllCall("gdiplus\GdipCreateMatrix2", "Float", matrixArray[1]
+         , "float", matrixArray[2]
+         , "float", matrixArray[6]
+         , "float", matrixArray[7]
+         , "float", matrixArray[11]
+         , "float", matrixArray[12]
+         , "Ptr*", &Matrix:=0)
+         if (res)
+            Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return Matrix
+      } Else {
+         Warning("Matrix needed >12 elements, has " matrixArray.Length)
+         Return 0
+      }
+   }
+   ; DllCall("gdiplus\GdipCreateMatrix2" "Float", m11, "float", m12, "float", m21, "float" m22, "float" dx, "float", dy, GpMatrix **matrix) 
+
+   ; GpStatus WINGDIPAPI GdipMultiplyMatrix(GpMatrix *matrix, GpMatrix* matrix2, GpMatrixOrder order) 
+   /**
+    * Creates an identity matrix
+    */
+   /**
+    * Create a GDI+ identity matrix
+    * @returns {Ptr} Handle to the new matrix
+    */
+   Static CreateMatrix() {
+      if (res := DllCall("gdiplus\GdipCreateMatrix", "Ptr*", &Matrix := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return Matrix
+   }
+   /**
+    * Delete a GDI+ matrix and free its resources
+    * @param Matrix Handle to the matrix to delete
+    * @returns {Integer} GDI+ status code
+    */
+   Static DeleteMatrix(Matrix) {
+      if (res := DllCall("gdiplus\GdipDeleteMatrix", "Ptr", Matrix))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Apply a scale transformation to a matrix
+    * @param hMatrix Handle to the matrix
+    * @param ScaleX Horizontal scale factor
+    * @param ScaleY Vertical scale factor
+    * @param MatrixOrder 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static ScaleMatrix(hMatrix, ScaleX, ScaleY, MatrixOrder := 0) {
+      Return DllCall("gdiplus\GdipScaleMatrix", "Ptr", hMatrix, "float", ScaleX, "float", ScaleY, "Int", MatrixOrder)
+   }
+   /**
+    * Apply a rotation to a matrix
+    * @param pMatrix Handle to the matrix
+    * @param Angle Rotation angle in degrees
+    * @param MatrixOrder 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static RotateMatrix(pMatrix, Angle, MatrixOrder := 0) {
+      if (res :=  DllCall("gdiplus\GdipRotateMatrix", "Ptr", pMatrix, "float", Angle, "Int", MatrixOrder))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+
+   /**
+    * Apply a translation to a matrix
+    * @param pMatrix Handle to the matrix
+    * @param offsetX X translation offset
+    * @param offsetY Y translation offset
+    * @param MatrixOrder 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static TranslateMatrix(pMatrix, offsetX, offsetY, MatrixOrder := 0) {
+      If (res := DllCall("gdiplus\GdipTranslateMatrix", "Ptr", pMatrix, "float", offsetX, "float", offsetY, "Int", MatrixOrder))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Reset a matrix to the identity matrix
+    * @param pMatrix Handle to the matrix
+    * @returns {Integer} GDI+ status code
+    */
+   Static ResetMatrix(pMatrix) {
+      If (res := DllCall("gdiplus\GdipResetMatrix", "Ptr", pMatrix))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+   /**
+    * Pack an array of float values into a Buffer suitable for use as a GDI+ color matrix
+    * @param colorMatrixVals Array of float values (typically 25 for a 5x5 color matrix)
+    * @returns {Buffer} Buffer containing the packed float values
+    */
+   Static GetMatrixBuffer(colorMatrixVals) {
+      ColorMatrixBuf := Buffer(colorMatrixVals.Length * 4, 0)
+      For Idx, Cmv in colorMatrixVals
+         NumPut("float", Cmv, ColorMatrixBuf, (Idx - 1) * 4)
+      Return ColorMatrixBuf
+   }
+
+   /**
+    * Apply a matrix transformation to all points in a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @param pMatrix Handle to the transformation matrix
+    * @returns {Integer} GDI+ status code
+    */
+   Static TransformPath(pPath, pMatrix) {
+      if (res := DllCall("gdiplus\GdipTransformPath", "Ptr", pPath, "Ptr", pMatrix))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Transform an array of floating-point points using a matrix
+    * @param pMatrix Handle to the transformation matrix
+    * @param Points Pointer to the array of float points (modified in place)
+    * @param Count Number of points in the array
+    * @returns {Integer} GDI+ status code
+    */
+   Static TranformPoints(pMatrix, Points, Count) {
+      if (res := DllCall("gdiplus\GdipTransformMatrixPoints", "Ptr", pMatrix, "Ptr", Points, "Int", Count) )
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+   /**
+    * Add a cardinal spline curve through an array of points to a path
+    * @param pPath Handle to the GraphicsPath
+    * @param Points Pointer to the buffer of float point pairs
+    * @param Count Number of points
+    * @param Tension Tightness of the curve, 0=straight lines, 0.5=default
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathCurve(pPath, Points, Count, Tension := 0.5) {
+      if (res := DllCall("gdiplus\GdipAddPathCurve2", "Ptr", pPath, "Ptr", Points, "int", Count, "Float", Tension))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Add a closed cardinal spline curve through an array of points to a path
+    * @param pPath Handle to the GraphicsPath
+    * @param Points Pointer to the buffer of float point pairs
+    * @param Count Number of points
+    * @param Tension Tightness of the curve, 0=straight lines, 0.5=default
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathClosedCurve(pPath, Points, Count, Tension := 0.5) {
+      if (res := DllCall("gdiplus\GdipAddPathClosedCurve2", "Ptr", pPath, "Ptr", Points, "int", Count, "Float", Tension))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+   /**
+    * Add a sequence of connected lines through an array of points to a path
+    * @param pPath Handle to the GraphicsPath
+    * @param Points Pointer to the buffer of float point pairs
+    * @param Count Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathLines(pPath, Points, Count) {
+      if (res :=  DllCall("gdiplus\GdipAddPathLine2", "Ptr", pPath, "Ptr", Points, "int", Count))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   ; Return a Path pointer
+   /**
+    * Create a GraphicsPath from an array of [x, y] coordinate pairs
+    * @param pArray Array of two-element arrays, each containing [x, y]
+    * @returns {Ptr} Handle to the newly created GraphicsPath with lines added
+    */
+   Static CreatePathArray(pArray) {
+      Points := Buffer(pArray.Length * 8, 0) ; Length of the input array
+      For P in pArray {
+         NumPut("Float", P[1], "Float", P[2], Points, (A_Index - 1) * 8)
+      }
+      pPath   := Gdip.CreatePath(0) ; creates a Path (GraphicsPath object)
+      GDIp.AddPathLines(pPath, Points, pArray.Length)
+      Return pPath
+   }
+   ; Return a Path class object
+
+   /**
+    * Draw a polygon outline using the specified pen
+    * @param pGraphics Handle to the Graphics object
+    * @param pPen Handle to the Pen
+    * @param Points Pointer to the buffer of float point pairs
+    * @param iCount Number of points
+    * @param dummy Unused parameter (reserved)
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawPolygon(pGraphics, pPen, Points, iCount, dummy:=0) {
+      if (res := DllCall("gdiplus\GdipDrawPolygon", "Ptr", pGraphics, "Ptr", pPen, "Ptr", Points, "UInt", iCount))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   /**
+    * Draw a polygon outline from integer point coordinates using the specified pen
+    * @param pGraphics Handle to the Graphics object
+    * @param pPen Handle to the Pen
+    * @param Points Pointer to the buffer of integer point pairs
+    * @param Count Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawPolygonI(pGraphics, pPen, Points, Count) {
+      if (res := DllCall("gdiplus\GdipDrawPolygonI", "Ptr", pGraphics, "Ptr", pPen, "Ptr", Points, "UInt", Count))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   ; Points has Integers
+   /**
+    * Fill a polygon defined by integer point coordinates using the specified brush
+    * @param pGraphics Handle to the Graphics object
+    * @param pBrush Handle to the Brush
+    * @param Points Pointer to the buffer of integer point pairs
+    * @param Count Number of points
+    * @param Fillmode 0=alternate (default), 1=winding
+    * @returns {Integer} GDI+ status code
+    */
+   Static FillPolygonI(pGraphics, pBrush, Points, Count, Fillmode :=0) {
+      if (res := DllCall("gdiplus\GdipFillPolygonI", "Ptr", pGraphics, "Ptr", pBrush, "Ptr", Points, "Int", count, "Int", fillMode, "Uint"))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   ; Points has floats
+   /**
+    * Fill a polygon defined by floating-point coordinates using the specified brush
+    * @param pGraphics Handle to the Graphics object
+    * @param pBrush Handle to the Brush
+    * @param Points Pointer to the buffer of float point pairs
+    * @param Count Number of points
+    * @param Fillmode 0=alternate (default), 1=winding
+    * @returns {Integer} GDI+ status code
+    */
+   Static FillPolygon(pGraphics, pBrush, Points, Count, Fillmode := 0) {
+      If (res := DllCall("gdiplus\GdipFillPolygon", "Ptr", pGraphics, "Ptr", pBrush, "Ptr", Points, "Int", Count, "Int", Fillmode, "Uint"))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+   ; Add a line to the passed in path
+   /**
+    * Add a single line segment to a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @param x1 Start X coordinate
+    * @param y1 Start Y coordinate
+    * @param x2 End X coordinate
+    * @param y2 End Y coordinate
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathLine(pPath, x1, y1, x2, y2) =>
+      DllCall("gdiplus\GdipAddPathLine", "Ptr", pPath, "float", x1, "float", y1, "float", x2, "float", y2)
+   /**
+    * Add a cubic Bezier spline to a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @param x1 Start point X
+    * @param y1 Start point Y
+    * @param x2 First control point X
+    * @param y2 First control point Y
+    * @param x3 Second control point X
+    * @param y3 Second control point Y
+    * @param x4 End point X
+    * @param y4 End point Y
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathBezier(pPath, x1, y1, x2, y2, x3, y3, x4, y4) =>
+      DllCall("gdiplus\GdipAddPathBezier", "Ptr", pPath, "float", x1, "float", y1, "float", x2, "float", y2, "float", x3, "float", y3, "float", x4, "float", y4)
+   /**
+    * Add an arc to a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @param x Left of the bounding rectangle
+    * @param y Top of the bounding rectangle
+    * @param w Width of the bounding rectangle
+    * @param h Height of the bounding rectangle
+    * @param StartAngle Starting angle in degrees measured clockwise from the x-axis
+    * @param SweepAngle Sweep angle in degrees (positive = clockwise)
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathArc(pPath, x, y, w, h, StartAngle, SweepAngle) =>
+      DllCall("gdiplus\GdipAddPathArc", "Ptr", pPath, "float", x, "float", y, "float", w, "float", h, "float", StartAngle, "float", SweepAngle)
+   /**
+    * Add a pie-shaped section to a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @param x Left of the bounding rectangle
+    * @param y Top of the bounding rectangle
+    * @param w Width of the bounding rectangle
+    * @param h Height of the bounding rectangle
+    * @param StartAngle Starting angle in degrees
+    * @param SweepAngle Sweep angle in degrees
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathPie(pPath, x, y, w, h, StartAngle, SweepAngle) =>
+      DllCall("gdiplus\GdipAddPathPie", "Ptr", pPath, "float", x, "float", y, "float", w, "float", h, "float", StartAngle, "float", SweepAngle)
+   /**
+    * Return the number of data points in a GraphicsPath
+    * @param path Handle to the GraphicsPath
+    * @returns {Integer} Number of points
+    */
+   Static GetPointCount(path) {
+      DllCall('Gdiplus\GdipGetPointCount', 'ptr', path, 'int*', &count := 0, 'uint')
+      Return count
+   }
+   /**
+    * Set the fill mode of a GraphicsPath
+    * @param path Handle to the GraphicsPath
+    * @param FillMode 0=alternate (default), 1=winding
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPathFillMode(path, FillMode:=0) => DllCall('Gdiplus\GdipSetPathFillMode', 'ptr', path, 'int', FillMode, 'uint')
+   /**
+    * Retrieve the floating-point data points of a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @param points Pointer to the buffer that receives the float point pairs
+    * @param count Number of points to retrieve
+    * @returns {Integer} GDI+ status code
+    */
+   Static GetPathPoints(pPath, points, count) {
+      if ( res := DllCall('Gdiplus\GdipGetPathPoints', 'ptr', pPath, 'ptr', points, 'int', count, 'uint'))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }   
+   /**
+    * Retrieve the integer data points of a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @param points Pointer to the buffer that receives the integer point pairs
+    * @param count Number of points to retrieve
+    * @returns {Integer} GDI+ status code
+    */
+   Static GetPathPointsI(pPath, points, count) {
+      if ( res := DllCall('Gdiplus\GdipGetPathPointsI', 'ptr', pPath, 'ptr', points, 'int', count, 'uint'))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   ; Use Integer points      
+   /**
+    * Draw a cardinal spline through integer points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of integer point pairs
+    * @param count Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawCurveI(graphics, pen, pPoints, count)                    => DllCall('Gdiplus\GdipDrawCurveI', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, 'uint')
+   /**
+    * Draw a cardinal spline with tension through integer points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of integer point pairs
+    * @param count Number of points
+    * @param Tension Curve tightness (default: 0.5)
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawCurve2I(graphics, pen, pPoints, count, Tension :=0.5)    => DllCall('Gdiplus\GdipDrawCurve2I', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, "Float", Tension, 'uint')
+   /**
+    * Draw a cardinal spline with tension through floating-point points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of float point pairs
+    * @param count Number of points
+    * @param Tension Curve tightness (default: 0.5)
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawCurve2(graphics, pen, pPoints, count, Tension :=0.5)     => DllCall('Gdiplus\GdipDrawCurve2', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, "Float", Tension, 'uint')
+   /**
+    * Draw a closed cardinal spline through floating-point points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param points Pointer to buffer of float point pairs
+    * @param count Number of points
+    * @param Tension Curve tightness (default: 0.5)
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawClosedCurve(graphics, pen, points, count, Tension :=0.5) => DllCall('Gdiplus\GdipDrawClosedCurve2', 'ptr', graphics, 'ptr', pen, 'ptr', points, 'int', count, "Float", Tension, 'uint')
+   /**
+    * Draw connected lines through integer points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of integer point pairs
+    * @param count Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawLinesI(graphics, pen, pPoints, count)                    => DllCall('Gdiplus\GdipDrawLinesI', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, 'uint')
+   /**
+    * Draw connected lines through floating-point points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of float point pairs
+    * @param count Number of points
+    * @param dummy Unused reserved parameter
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawLines(graphics, pen, pPoints, count, dummy:=0)           => DllCall('Gdiplus\GdipDrawLines', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, 'uint')
+   /**
+    * Draw a sequence of cubic Bezier splines through integer points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of integer point pairs (must be 3n+1 points)
+    * @param count Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawBeziersI(graphics, pen, pPoints, count)                  => DllCall('Gdiplus\GdipDrawBeziersI', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, 'uint')
+   /**
+    * Draw a sequence of cubic Bezier splines through floating-point points using a pen
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of float point pairs (must be 3n+1 points)
+    * @param count Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawBeziers(graphics, pen, pPoints, count)                   => DllCall('Gdiplus\GdipDrawBeziers', 'ptr', graphics, 'ptr', pen, 'ptr', pPoints, 'int', count, 'uint')
+   /**
+    * Draw a smooth curve shaped by float control points (uniform cubic B-spline): it
+    * starts on the first point and ends on the last, and bends toward the others without
+    * passing through them, which smooths out jitter. Drawn as Beziers (BSplineToBeziers).
+    * Used as a shape's DrawFunction, so `this` may be the shape: GDIp is named explicitly.
+    * @param graphics Handle to the Graphics object
+    * @param pen Handle to the Pen
+    * @param pPoints Pointer to buffer of float point pairs (control points)
+    * @param count Number of control points
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawBSpline(graphics, pen, pPoints, count) {
+      If (count < 2)
+         Return 0
+      bz := GDIp.BSplineToBeziers(pPoints, count)
+      Return DllCall('Gdiplus\GdipDrawBeziers', 'ptr', graphics, 'ptr', pen, 'ptr', bz, 'int', bz.Size // 8, 'uint')
+   }
+   /**
+    * Convert the control points of an open uniform cubic B-spline to Bezier points
+    * (3(n-1)+1 of them). A mirrored point is added before the first and after the last
+    * control point (2*P1-P2), so the curve starts and ends exactly on the end points,
+    * heading toward their neighbours. Each segment j uses Q[j..j+3]:
+    * start (Q0+4Q1+Q2)/6, controls (2Q1+Q2)/3 and (Q1+2Q2)/3, end (Q1+4Q2+Q3)/6.
+    * @param {Buffer|Integer} pPoints Pointer to (or Buffer of) float point pairs
+    * @param count Number of control points (2 or more)
+    * @returns {Buffer} Float point pairs for GdipDrawBeziers / GdipAddPathBeziers
+    */
+   Static BSplineToBeziers(pPoints, count) {
+      qx := [], qy := []
+      Loop count {
+         o := (A_Index - 1) * 8
+         qx.Push(NumGet(pPoints, o, "Float")), qy.Push(NumGet(pPoints, o + 4, "Float"))
+      }
+      qx.InsertAt(1, 2 * qx[1] - qx[2]), qy.InsertAt(1, 2 * qy[1] - qy[2])
+      qx.Push(2 * qx[count + 1] - qx[count]), qy.Push(2 * qy[count + 1] - qy[count])
+      bz := Buffer((3 * (count - 1) + 1) * 8)
+      NumPut("Float", qx[2], "Float", qy[2], bz, 0)   ; the first point (exact)
+      o := 8
+      Loop count - 1 {
+         j := A_Index
+         x1 := qx[j + 1], y1 := qy[j + 1], x2 := qx[j + 2], y2 := qy[j + 2]
+         NumPut("Float", (2 * x1 + x2) / 3, "Float", (2 * y1 + y2) / 3
+              , "Float", (x1 + 2 * x2) / 3, "Float", (y1 + 2 * y2) / 3
+              , "Float", (x1 + 4 * x2 + qx[j + 3]) / 6, "Float", (y1 + 4 * y2 + qy[j + 3]) / 6, bz, o)
+         o += 24
+      }
+      Return bz
+   }
+
+   ; Starts a new figure without closing the current figure.
+   ; Subsequent points added to this path are added to the new figure.
+   /**
+    * Start a new open figure in a GraphicsPath without closing the current one
+    * @param pPath Handle to the GraphicsPath
+    * @returns {Integer} GDI+ status code
+    */
+   Static StartPathFigure(pPath) => DllCall("gdiplus\GdipStartPathFigure", "Ptr", pPath)
+
+   ; Closes the current figure of this path.
+   /**
+    * Close the current figure in a GraphicsPath by connecting the last point to the first
+    * @param pPath Handle to the GraphicsPath
+    * @returns {Integer} GDI+ status code
+    */
+   Static ClosePathFigure(pPath) => DllCall("gdiplus\GdipClosePathFigure", "Ptr", pPath)
+
+   ; Closes the current figure of this path.
+   /**
+    * Close all open figures in a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @returns {Integer} GDI+ status code
+    */
+   Static ClosePathFigures(pPath) => DllCall("gdiplus\GdipClosePathFigures", "Ptr", pPath)
+   ; Alternate = 0
+   ; Winding = 1
+   /**
+    * Create a new empty GraphicsPath with the specified fill mode
+    * @param BrushMode Fill mode: 0=alternate/even-odd (default), 1=winding
+    * @returns {Ptr} Handle to the newly created GraphicsPath
+    */
+   Static CreatePath(BrushMode := 0) {
+      if (res := DllCall("gdiplus\GdipCreatePath", "int", BrushMode, "Ptr*", &pPath := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return pPath
+   }
+   /**
+    * Draw the outline of a GraphicsPath using the specified pen
+    * @param pGraphics Handle to the Graphics object
+    * @param pPen Handle to the Pen
+    * @param pPath Handle to the GraphicsPath
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawPath(pGraphics, pPen, pPath) {
+      if (res := DllCall("gdiplus\GdipDrawPath", "Ptr", pGraphics, "Ptr", pPen, "Ptr", pPath))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+
+   /**
+    * Create a deep copy of a GraphicsPath
+    * @param pPath Handle to the source GraphicsPath
+    * @returns {Ptr} Handle to the cloned GraphicsPath
+    */
+   Static ClonePath(pPath) {
+      if (res := DllCall("gdiplus\GdipClonePath", "Ptr", pPath, "Ptr*", &pPathClone := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return pPathClone
+   }
+   /**
+    * Delete a GraphicsPath object and free its resources
+    * @param pPath Handle to the GraphicsPath to delete
+    */
+   Static DeletePath(pPath) {
+      If (res := DllCall("gdiplus\GdipDeletePath", "Ptr", pPath))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+   }
+   ; extracted from: https://github.com/tariqporter/Gdip2/blob/master/lib/Object.ahk
+   ; and adapted by Marius Șucan
+   ; Note, this will draw inset regardless of Pen settings
+   /**
+    * Draw a rounded rectangle outline, adjusting the corner radius to fit within pen width constraints
+    * @param pGraphics Handle to the Graphics object
+    * @param pPen Handle to the Pen
+    * @param x Left coordinate
+    * @param y Top coordinate
+    * @param w Width
+    * @param h Height
+    * @param r Corner radius
+    * @param Angle Optional rotation angle in degrees (default: 0)
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawRoundedRectangle(pGraphics, pPen, x, y, w, h, r, Angle := 0) {
+
+      penWidth := GDIp.GetPenWidth(pPen)
+      pw := penWidth / 2
+      If (w <= h && (r + pw > w / 2)) {
+         r := (w / 2 > pw) ? w / 2 - pw : 0
+      } Else If (h < w && r + pw > h / 2) {
+         r := (h / 2 > pw) ? h / 2 - pw : 0
+      } Else If (r < pw / 2) {
+         r := pw / 2
+      }
+
+      r2 := r * 2
+      path1 := GDIp.CreatePath(0)
+      ; Since we close the path, don't need the line segments
+      GDIp.AddPathArc(path1, x + pw         , y + pw         , r2, r2, 180, 90) ; TL
+      GDIp.AddPathArc(path1, x + w - r2 - pw, y + pw         , r2, r2, 270, 90) ; TR
+      GDIp.AddPathArc(path1, x + w - r2 - pw, y + h - r2 - pw, r2, r2,   0, 90) ; BR
+      GDIp.AddPathArc(path1, x + pw         , y + h - r2 - pw, r2, r2,  90, 90) ; BL
+      GDIp.ClosePathFigure(path1)
+      If (Angle > 0)
+         GDIp.RotatePathAtCenter(path1, Angle)
+      _E := GDIp.DrawPath(pGraphics, pPen, path1)
+      GDIp.DeletePath(path1)
+      Return _E
+   }
+   ;----------------------------------------------------------------------
+   ; Based on RoundedRectangle, just fill the path vs draw it.
+   ;----------------------------------------------------------------------
+   /**
+    * Fill a rounded rectangle, clamping the corner radius to fit the smaller dimension
+    * @param pGraphics Handle to the Graphics object
+    * @param pBrush Handle to the Brush
+    * @param x Left coordinate
+    * @param y Top coordinate
+    * @param w Width
+    * @param h Height
+    * @param r Corner radius (clamped to half the smaller dimension)
+    * @returns {Integer} GDI+ status code
+    */
+   Static FillRoundedRectangle(pGraphics, pBrush, x, y, w, h, r) {
+      r := (w <= h) ? (r < w / 2) ? r : w / 2 : (r < h / 2) ? r : h / 2
+      r2 := r * 2
+
+      path1 := GDIp.CreatePath(0)
+      ; Since we close the path, don't need the line segments, just the four corners
+      GDIp.AddPathArc(path1, x          , y          , r2, r2, 180, 90)
+      GDIp.AddPathArc(path1, x + w - r2 , y          , r2, r2, 270, 90)
+      GDIp.AddPathArc(path1, x + w - r2 , y + h - r2 , r2, r2,   0, 90)
+      GDIp.AddPathArc(path1, x          , y + h - r2 , r2, r2,  90, 90)
+      GDIp.ClosePathFigure(path1)
+      _E := this.FillPath(pGraphics, pBrush, path1)
+      GDIp.DeletePath(path1)
+      Return _E
+   }
+   ;----------------------------------------------------------------------
+   ; Path related methods
+   ;----------------------------------------------------------------------
+   /**
+    * Add an ellipse to a GraphicsPath
+    * @param pPath Handle to the GraphicsPath
+    * @param x Left of bounding rectangle
+    * @param y Top of bounding rectangle
+    * @param w Width of bounding rectangle
+    * @param h Height of bounding rectangle
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathEllipse(pPath, x, y, w, h) =>
+      DllCall("gdiplus\GdipAddPathEllipse", "Ptr", pPath, "float", x, "float", y, "float", w, "float", h)
+   /**
+    * Add a rectangle to a GraphicsPath
+    * @param path Handle to the GraphicsPath
+    * @param x Left coordinate
+    * @param y Top coordinate
+    * @param w Width
+    * @param h Height
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathRectangle(path, x, y, w, h) =>
+      DllCall("gdiplus\GdipAddPathRectangle", "Ptr", path, "float", x, "float", y, "float", w, "float", h)
+   /**
+    * Fill the interior of a GraphicsPath using the specified brush
+    * @param pGraphics Handle to the Graphics object
+    * @param pBrush Handle to the Brush
+    * @param path Handle to the GraphicsPath
+    * @returns {Integer} GDI+ status code
+    */
+   Static FillPath(pGraphics, pBrush, path) =>
+      DllCall("gdiplus\GdipFillPath", "Ptr", pGraphics, "Ptr", pBrush, "Ptr", path)
+   /**
+    * Set a rectangular clip region on a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param x Left of the clip rectangle
+    * @param y Top of the clip rectangle
+    * @param w Width of the clip rectangle
+    * @param h Height of the clip rectangle
+    * @param CombineMode How to combine with the existing clip: 0=replace (default)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetClipRect(pGraphics, x, y, w, h, CombineMode := 0) =>
+      DllCall("gdiplus\GdipSetClipRect", "Ptr", pGraphics, "Float", x, "Float", y, "Float", w, "Float", h, "Int", CombineMode)
+   /**
+    * Remove all clipping from a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @returns {Integer} GDI+ status code
+    */
+   Static ResetClip(pGraphics) => 
+      DllCall("gdiplus\GdipResetClip", "Ptr", pGraphics)
+   /**
+    * Set a GraphicsPath as the clipping region for a Graphics object
+    * @param pGraphics Handle to the Graphics object
+    * @param pPath Handle to the GraphicsPath defining the clip region
+    * @param CombineMode How to combine with the existing clip: 0=replace (default)
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetClipPath(pGraphics, pPath, CombineMode := 0) =>
+      DllCall("gdiplus\GdipSetClipPath", "Ptr", pGraphics, "Ptr", pPath, "int", CombineMode)
+   /**
+    * Create a GraphicsPath from raw point and type arrays
+    * @param pPoints Pointer to the array of integer point coordinates
+    * @param types Pointer to the array of point type bytes
+    * @param count Number of points
+    * @param fillMode Fill mode for the new path
+    * @param path Receives the handle to the created path
+    * @returns {Integer} GDI+ status code
+    */
+   Static CreatePath2I(pPoints, types, count, fillMode, path) {
+      If (res := DllCall('Gdiplus\GdipCreatePath2I', 'ptr', pPoints, 'ptr', types, 'int', count, 'uint', fillMode, 'ptr', path, 'uint'))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+
+   /**
+    * Add a closed polygon to a GraphicsPath using integer point coordinates
+    * @param pPath Handle to the GraphicsPath
+    * @param pPoints Pointer to buffer of integer point pairs
+    * @param iCount Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathPolygonI(pPath, pPoints, iCount) {
+      ; Uses integer points
+      If (res := DllCall("gdiplus\GdipAddPathPolygonI", "Ptr", pPath, "Ptr", pPoints, "int", iCount)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      }
+      return res
+   }
+   /**
+    * Add a closed polygon to a GraphicsPath using floating-point coordinates
+    * @param pPath Handle to the GraphicsPath
+    * @param pPoints Pointer to buffer of float point pairs
+    * @param iCount Number of points
+    * @returns {Integer} GDI+ status code
+    */
+   Static AddPathPolygon(pPath, pPoints, iCount) {
+      ; Uses integer points
+      If (res := DllCall("gdiplus\GdipAddPathPolygon", "Ptr", pPath, "Ptr", pPoints, "int", iCount)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      }
+      return res
+   }
+   /**
+    * Create an infinite GDI+ region
+    * @returns {Ptr} Handle to the new region
+    */
+   Static CreateRegion() {
+      If (res := DllCall("gdiplus\GdipCreateRegion", "Ptr*", &Region := 0)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return 0
+      }
+      Return Region
+   }
+   /**
+    * Get the current clip region of a Graphics object
+    * @param pGraphics Pointer to the GDI+ Graphics object
+    * @returns {Ptr} Pointer to a new region holding the clip (caller deletes it), 0 on failure
+    */
+   Static GetClipRegion(pGraphics) {
+      If !(Region := this.CreateRegion())
+         Return 0
+      If (res := DllCall("gdiplus\GdipGetClip", "Ptr", pGraphics, "Ptr", Region)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         DllCall("gdiplus\GdipDeleteRegion", "Ptr", Region)
+         Return 0
+      }
+      Return Region
+   }
+
+   /**
+    * Set the clipping region of a Graphics object
+    * @param pGraphics Pointer to the GDI+ Graphics object
+    * @param Region Pointer to the region to use as the clip
+    * @param CombineMode How to combine with the existing clip: 0=replace (default)
+    * @returns {Integer} GDI+ status code
+    */
+    Static SetClipRegion(pGraphics, Region, CombineMode := 0) {
+       Return DllCall("gdiplus\GdipSetClipRegion", "Ptr", pGraphics, "Ptr", Region, "int", CombineMode)
+    }
+   ; Static GetPointsBounds(Points) {
+   ;    ; Points: the coordinates of all the points passed as x1,y1|x2,y2|x3,y3..... [minimum three points must be given]
+   ;    pPath := GDIp.CreatePath(0)
+   ;    iCount := GDIp.CreatePointsF(&PointsF, Points)
+   ;    Return DllCall("gdiplus\GdipAddPathPolygon", "Ptr", pPath, "Ptr", PointsF.ptr, "int", iCount)
+   ; }
+
+   ;#####################################################################################
+
+   ; Function				Static DrawEllipse
+   ; Description			This function uses a pen to draw the outline of an ellipse into the Graphics of a bitmap
+   ;
+   ; pGraphics				Pointer to the Graphics of a bitmap
+   ; pPen					Pointer to a pen
+   ; x						x-coordinate of the top left of the rectangle the ellipse will be drawn into
+   ; y						y-coordinate of the top left of the rectangle the ellipse will be drawn into
+   ; w						width of the ellipse
+   ; h						height of the ellipse
+   ;
+   ; return				status enumeration. 0 = success
+   ;
+   ; notes					as all coordinates are taken from the top left of each pixel, then the entire width/height should be specified as subtracting the pen width
+
+   /**
+    * Draw an ellipse outline within a bounding rectangle using the specified pen
+    * @param pGraphics Handle to the Graphics object
+    * @param pPen Handle to the Pen
+    * @param x Left of the bounding rectangle
+    * @param y Top of the bounding rectangle
+    * @param w Width of the bounding rectangle
+    * @param h Height of the bounding rectangle
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawEllipse(pGraphics, pPen, x, y, w, h) {
+      if (res := DllCall("gdiplus\GdipDrawEllipse", "Ptr", pGraphics, "Ptr", pPen, "Float", x, "Float", y, "Float", w, "Float", h))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   ; DrawRectangle
+   /**
+    * Draw a rectangle outline using the specified pen
+    * @param pGraphics Handle to the Graphics object
+    * @param pPen Handle to the Pen
+    * @param x Left coordinate
+    * @param y Top coordinate
+    * @param w Width
+    * @param h Height
+    * @returns {Integer} GDI+ status code
+    */
+   Static DrawRectangle(pGraphics, pPen, x, y, w, h) {
+      if (res := DllCall("gdiplus\GdipDrawRectangle", "Ptr", pGraphics, "Ptr", pPen, "float", x, "float", y, "float", w, "float", h))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   /**
+    * Clear a Graphics object to the specified ARGB color
+    * @param pGraphics Handle to the Graphics object
+    * @param ARGB Fill color in ARGB format (default: 0x00ffffff = transparent white)
+    * @returns {Integer} GDI+ status code
+    */
+   Static GraphicsClear(pGraphics, ARGB := 0x00ffffff) => DllCall("gdiplus\GdipGraphicsClear", "Ptr", pGraphics, "Int", ARGB)
+   ;#####################################################################################
+
+   ; Function				Gdip_FillEllipse
+   ; Description			This function uses a brush to fill an ellipse in the Graphics of a bitmap
+   ;
+   ; pGraphics				Pointer to the Graphics of a bitmap
+   ; pBrush				Pointer to a brush
+   ; x						x-coordinate of the top left of the ellipse
+   ; y						y-coordinate of the top left of the ellipse
+   ; w						width of the ellipse
+   ; h						height of the ellipse
+   ;
+   ; return				status enumeration. 0 = success
+   /**
+    * Fill an ellipse using the specified brush
+    * @param pGraphics Handle to the Graphics object
+    * @param pBrush Handle to the Brush
+    * @param x Left of the bounding rectangle
+    * @param y Top of the bounding rectangle
+    * @param w Width of the bounding rectangle
+    * @param h Height of the bounding rectangle
+    * @returns {Integer} GDI+ status code
+    */
+   Static FillEllipse(pGraphics, pBrush, x, y, w, h) {
+      If (res := DllCall("gdiplus\GdipFillEllipse", "Ptr", pGraphics, "Ptr", pBrush, "Float", x, "Float", y, "Float", w, "Float", h))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   /**
+    * Fill a pie slice of an ellipse using the specified brush
+    * @param pGraphics Handle to the Graphics object
+    * @param pBrush Handle to the Brush
+    * @param x, y, w, h Bounding rectangle of the ellipse
+    * @param startAngle Degrees clockwise from the x axis to the first side
+    * @param sweepAngle Degrees clockwise from the first side to the second
+    * @returns {Integer} GDI+ status code
+    */
+   Static FillPie(pGraphics, pBrush, x, y, w, h, startAngle, sweepAngle) {
+      If (res := DllCall("gdiplus\GdipFillPie", "Ptr", pGraphics, "Ptr", pBrush, "Float", x, "Float", y, "Float", w, "Float", h, "Float", startAngle, "Float", sweepAngle))
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+
+   ;
+   /**
+    * method uses a brush to fill the interior of a rectangle
+    */
+   /**
+    * Fill a rectangle using the specified brush
+    * @param pGraphics Handle to the Graphics object
+    * @param pBrush Handle to the Brush
+    * @param x Left coordinate
+    * @param y Top coordinate
+    * @param w Width
+    * @param h Height
+    * @returns {Integer} GDI+ status code
+    */
+   Static FillRectangle(pGraphics, pBrush, x, y, w, h) {
+      if (res := DllCall("gdiplus\GdipFillRectangle"
+         , "Ptr", pGraphics
+         , "Ptr", pBrush
+         , "Float", x
+         , "Float", y
+         , "Float", w
+         , "Float", h))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   /**
+    * Create a brush to fill an object with a solid color
+    * @param {Color} ARGB format
+    */
+   /**
+    * Create a solid-color GDI+ brush
+    * @param ARGB Color in ARGB format (default: 0xff000000 = opaque black)
+    * @returns {Ptr} Handle to the new solid brush
+    */
+   Static BrushCreateSolid(ARGB := 0xff000000) {
+      if (res := DllCall("gdiplus\GdipCreateSolidFill", "UInt", ARGB, "Ptr*", &pBrush := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      ; logGDI("Creating Solid Brush:" hex(ARGB))
+      Return pBrush
+   }
+   /**
+    * Create a path gradient brush over a polygon: each point has its own color (surround
+    * colors), blended towards one center color at the centroid. Delete it with DeleteBrush.
+    * @param {Array} points - [[x, y], ...] (float)
+    * @param {Array} colors - ARGB per point (same count)
+    * @param {Integer} centerARGB - color at the center
+    * @returns {Ptr} brush, 0 on failure
+    */
+   Static CreatePathGradient(points, colors, centerARGB) {
+      n   := points.Length
+      pts := Buffer(n * 8), clr := Buffer(n * 4)
+      For P in points
+         NumPut("Float", P[1], "Float", P[2], pts, (A_Index - 1) * 8)
+      For c in colors
+         NumPut("UInt", c, clr, (A_Index - 1) * 4)
+      ; WrapModeClamp = 4
+      If (res := DllCall("gdiplus\GdipCreatePathGradient", "Ptr", pts, "Int", n, "Int", 4, "Ptr*", &pBrush := 0)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return 0
+      }
+      DllCall("gdiplus\GdipSetPathGradientCenterColor", "Ptr", pBrush, "UInt", centerARGB)
+      cnt := n
+      DllCall("gdiplus\GdipSetPathGradientSurroundColorsWithCount", "Ptr", pBrush, "Ptr", clr, "Int*", &cnt)
+      Return pBrush
+   }
+   /**
+    * Create a linear gradient brush over a rectangle. Delete it with DeleteBrush.
+    * @param x, y, w, h - the rectangle the gradient spans
+    * @param ARGB1 - color at the start
+    * @param ARGB2 - color at the end
+    * @param {Integer} [mode=0] - 0 left to right, 1 top to bottom, 2/3 diagonals
+    * @returns {Ptr} brush, 0 on failure
+    */
+   Static CreateLineBrushFromRect(x, y, w, h, ARGB1, ARGB2, mode := 0) {
+      rc := Buffer(16)
+      NumPut("Float", x, "Float", y, "Float", w, "Float", h, rc)
+      ; WrapModeTileFlipXY = 3: no seam at the ends
+      If (res := DllCall("gdiplus\GdipCreateLineBrushFromRect", "Ptr", rc, "UInt", ARGB1, "UInt", ARGB2, "Int", mode, "Int", 3, "Ptr*", &pBrush := 0)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return 0
+      }
+      Return pBrush
+   }
+   /**
+    * Translate (offset) the transform of a texture brush
+    * @param tBrush Handle to the texture brush
+    * @param dx X translation offset
+    * @param dy Y translation offset
+    * @param order Matrix order: 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static TranslateTextureBrush(tBrush, dx, dy, order := 0) {
+      If (res := DllCall("gdiplus\GdipTranslateTextureTransform", "ptr", tBrush, "float", dx, "float", dy, "Uint", order, "Int"))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+
+   }
+   /**
+    * Scale the transform of a texture brush
+    * @param tBrush Handle to the texture brush
+    * @param sx X scale factor
+    * @param sy Y scale factor
+    * @param order Matrix order: 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Static ScaleTextureBrush(tBrush, sx, sy, order := 0) {
+      If (res := DllCall("gdiplus\GdipScaleTextureTransform", "Ptr", tBrush, "float", sx, "float", sy, "Uint", order, "Int"))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Reset the transform of a texture brush to the identity matrix
+    * @param tBrush Handle to the texture brush
+    * @returns {Integer} GDI+ status code
+    */
+   Static ResetTextureTransform(tBrush) {
+      if (res := DllCall("gdiplus\GdipResetTextureTransform", "Ptr", tBrush, "Int"))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   ; WrapModeClamp = 4
+   /**
+    * Create a texture brush from an entire bitmap
+    * @param pBitmap Source bitmap to use as the texture
+    * @param Wrapmode Tiling mode (default: 4 = WrapModeClamp)
+    * @returns {Ptr} Handle to the texture brush
+    */
+   Static BrushCreateTexture(pBitmap, Wrapmode := 4) {
+      If (res := DllCall("gdiplus\GdipCreateTexture", "Ptr", pBitmap, "int", WrapMode, "Ptr*", &handle := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return handle
+   }
+   /**
+    * Create a textture brush from part of a pBitmap, optionally applying an attribute
+    * @param pBitmap Source bitmap
+    * @param x left of bitmap needed
+    * @param y top of bitmap needed
+    * @param w section width 
+    * @param h section height
+    * @param attrib Attribute to apply (if specified)
+    */
+   Static CreateTextureIA(pBitmap, x, y, w, h, attrib:=0) {
+      If (res := DllCall("gdiplus\GdipCreateTextureIA", "Ptr", pBitmap, "Ptr", attrib, "float", x, "float", y, "float", w, "float", h, "Ptr*", &handle := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return handle
+   }
+
+
+   ; GdipCreateTextureIA(GpImage *image,GDIPCONST GpImageAttributes *imageAttributes, REAL x, REAL y, REAL width, REAL height, GpTexture **texture) 
+   ;
+   ; CreatePen
+   /**
+    * Create a GDI+ pen with the specified color, width, and unit
+    * @param ARGB Pen color in ARGB format
+    * @param w Pen width
+    * @param Unit Unit of measurement (default: 2 = pixel)
+    * @returns {Ptr} Handle to the new pen
+    */
+   Static CreatePen(ARGB, w, Unit := 2) {
+      if (res := DllCall("gdiplus\GdipCreatePen1", "UInt", ARGB, "float", w, "int", Unit, "Ptr*", &pPen := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return pPen
+   }
+   /**
+    * Create a copy of an existing pen
+    * @param pPen Handle to the source pen
+    * @returns {Ptr} Handle to the cloned pen
+    */
+   Static ClonePen(pPen) {
+      if (res := DllCall("gdiplus\GdipClonePen", "ptr", pPen, "Ptr*", &cPen := 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return cPen
+   }
+   ;
+   ; DeletePen
+   /**
+    * Delete a GDI+ pen and free its resources
+    * @param pPen Handle to the pen to delete
+    * @returns {Integer} GDI+ status code
+    */
+   Static DeletePen(pPen) {
+      if  (res := DllCall("gdiplus\GdipDeletePen", "Ptr", pPen))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   } 
+   /**
+    * Delete a GDI+ brush and free its resources
+    * @param hBrush Handle to the brush to delete
+    * @returns {Integer} GDI+ status code
+    */
+   Static DeleteBrush(hBrush) {
+      if  (res := DllCall("gdiplus\GdipDeleteBrush", "Ptr", hBrush))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }     
+   /**
+    * Set the width of a pen
+    * @param pPen Handle to the pen
+    * @param Width New pen width
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenWidth(pPen, Width) {
+      if (res := DllCall("gdiplus\GdipSetPenWidth", "Ptr", pPen, "Float", Width))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Return the current width of a pen
+    * @param pPen Handle to the pen
+    * @returns {Float} Pen width, or -1 on failure
+    */
+   Static GetPenWidth(pPen) {
+      Return (DllCall("gdiplus\GdipGetPenWidth", "Ptr", pPen, "float*", &width := 0)) ? -1 : width
+   }
+   /**
+    * Return the current color of a pen
+    * @param pPen Handle to the pen
+    * @returns {Integer} ARGB color value, or -1 on failure
+    */
+   Static GetPenColor(pPen) {
+      Return (DllCall("gdiplus\GdipGetPenColor", "Ptr", pPen, "UInt*", &color := 0)) ? -1 : color
+   }
+   /**
+    * Replace the pen color with the contents of the brush
+    * @param pPen Pen to apply the brush to
+    * @param pBrush Source brush for the pen
+    * @returns {Float | Integer | String} 
+    */
+   Static SetPenBrushFill(pPen, pBrush) {
+      if (res := DllCall("gdiplus\GdipSetPenBrushFill", "Ptr", pPen, "Ptr", pBrush))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+   /**
+    * Set the color of a pen
+    * @param pPen Handle to the pen
+    * @param argb New ARGB color value
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenColor(pPen, argb) {
+      if (res := DllCall("gdiplus\GdipSetPenColor", "Ptr", pPen, "Uint", argb))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Set the color of a solid brush
+    * @param pBrush Handle to the solid brush
+    * @param argb New ARGB color value
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetBrushColor(pBrush, argb) {
+      if (res := DllCall("gdiplus\GdipSetSolidFillColor", "Ptr", pBrush, "Uint", argb))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Delete a GDI+ effect object and free its resources
+    * @param pEffect Handle to the effect to dispose
+    * @returns {Integer} GDI+ status code
+    */
+   Static DisposeEffect(pEffect) {
+      if (res := DllCall("gdiplus\GdipDeleteEffect", "Ptr", pEffect))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+   /*
+      typedef enum DashStyle {
+         DashStyleSolid, 0
+         DashStyleDash, 1
+         DashStyleDot, 2
+         DashStyleDashDot, 3
+         DashStyleDashDotDot, 4
+         DashStyleCustom 5
+   } ;
+   */
+   /**
+    * Set the dash style for a pen
+    * @param pPen Handle to the pen
+    * @param dashStyle DashStyle value: 0=solid, 1=dash, 2=dot, 3=dash-dot, 4=dash-dot-dot, 5=custom
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenDashStyle(pPen, dashStyle) {
+      if (res := DllCall("gdiplus\GdipSetPenDashStyle", "Ptr", pPen, "Uint", dashStyle))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /**
+    * Set the cap at both ends of each dash of a dashed pen (the line's own start and end
+    * caps are not changed). Round caps fit inside the dash length, so a dot of length 1
+    * becomes a circle.
+    * @param pPen Handle to the pen
+    * @param dashCap 0=flat, 2=round, 3=triangle
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenDashCap(pPen, dashCap) {
+      if (res := DllCall("gdiplus\GdipSetPenDashCap197819", "Ptr", pPen, "Int", dashCap))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   ; Description     Sets custom dashes and spaces for the pPen object.
+   ;
+   ; Parameters      pPen   - Pointer to a Pen object
+   ;                 Dashes - The string that specifies the length of the custom dashes and spaces:
+   ;                 Format: "dL1,sL1,dL2,sL2,dL3,sL3" [... and so on]
+   ;                   dLn - Dash N length
+   ;                   sLn - Space N length
+   ;                 ExampleDashesArgument := "3,6,8,4,2,1"
+   ;
+   ; Remarks         This function sets the dash style for the pPen object to DashStyleCustom (6).
+   ; Return status enumeration.
+   /**
+    * Set a custom dash pattern for a pen from a comma-delimited string of lengths
+    * @param pPen Handle to the pen
+    * @param Dashes Comma-separated string alternating dash and space lengths e.g. "3,6,8,4"
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenDashArray(pPen, Points) {
+
+      PointsCount := Points.Length
+      PointsF := Buffer(8 * PointsCount, 0)
+      Loop PointsCount
+         NumPut("Float", Points[A_Index], PointsF, 4*(A_Index - 1))
+
+      Return DllCall("gdiplus\GdipSetPenDashArray", "Ptr", pPen, "Ptr", PointsF.ptr, "int", PointsCount)
+   }
+
+   ; Sets the distance from the start of the line to the start of the first space in a dashed line
+   ; Offset - Real number that specifies the number of times to shift the spaces in a dashed line. Each shift is
+   ; equal to the length of a space in the dashed line
+   /**
+    * Set the starting offset of the dash pattern along a dashed line
+    * @param pPen Handle to the pen
+    * @param Offset Number of space-lengths to shift the start of the dash pattern
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetPenDashOffset(pPen, Offset) {
+
+      Return DllCall("gdiplus\GdipSetPenDashOffset", "Ptr", pPen, "float", Offset)
+   }
+   ; DeleteGraphics
+   /**
+    * Delete a GDI+ Graphics object and free its resources
+    * @param pGraphics Handle to the Graphics object to delete
+    * @returns {Integer} GDI+ status code
+    */
+   Static DeleteGraphics(pGraphics) {
+      if (res := DllCall("gdiplus\GdipDeleteGraphics", "Ptr", pGraphics))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   ; https://github.com/marius-sucan/AHK-GDIp-Library-Compilation/blob/master/ahk-v2/Gdip_All.ahk'
+   /**
+    * Specifies the alignment setting of the pen relative to the line that is drawn
+    * @param Alignment  0 = Center of the line, 1 = One the inside of the line
+    * @returns {Status}  OK if worked, 1->21 if fails (status enumeration)
+    * 
+    */
+   Static SetPenAlignment(pPen, Alignment) {
+      if (res := DllCall("gdiplus\GdipSetPenMode", "Ptr", pPen, "int", Alignment))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+   /*
+   Creates a region that is defined by a GraphicsPath object and has a fill mode
+   that is contained in the GraphicsPath object.
+   */
+   /**
+    * Create a GDI+ region from a GraphicsPath, using the path's own fill mode
+    * @param pPath Handle to the GraphicsPath that defines the region
+    * @returns {Ptr} Handle to the new region, or 0 on failure
+    */
+   Static CreateRegionPath(pPath) {
+      ; Creates a region that is defined by a GraphicsPath [pPath object]. Written by Learning one.
+      If (res := DllCall("gdiplus\GdipCreateRegionPath", "Ptr", pPath, "Ptr*", &Region:=0)) {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return 0
+      } Else {
+         return Region
+      }
+   }
+
+   /**
+    * Create a GDI+ region from a rectangular area
+    * @param x Left coordinate
+    * @param y Top coordinate
+    * @param w Width
+    * @param h Height
+    * @returns {Ptr} Handle to the new region, or -1 on failure
+    */
+   Static CreateRegionRect(x, y, w, h) {
+      this.CreateRectF(&RectF, x, y, w, h)
+      Return (DllCall("gdiplus\GdipCreateRegionRect", "Ptr", RectF.ptr, "Ptr*", &Region := 0)) ? -1 : Region
+   }
+   /**
+    * Delete a GDI+ region and free its resources
+    * @param Region Handle to the region to delete
+    * @returns {Integer} GDI+ status code
+    */
+   Static DeleteRegion(Region) {
+      if (res := DllCall("gdiplus\GdipDeleteRegion", "Ptr", Region))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+
+   /**
+    * Expand a region to cover the entire infinite plane
+    * @param Region Handle to the region to make infinite
+    * @returns {Integer} GDI+ status code
+    */
+   Static SetInfiniteRegion(Region) {
+      Return DllCall("gdiplus\GdipSetInfinite", "Ptr", Region)
+   }
+   
+   /*
+   The rectangle returned by this method might be larger than necessary to
+   enclose the path as drawn by the specified pen. The rectangle is calculated
+   to allow for the pen's miter limit at sharp corners and to allow for the
+   pen's end caps.
+   https://learn.microsoft.com/en-us/windows/win32/api/gdipluspath/nf-gdipluspath-graphicspath-getbounds(rect_constmatrix_constpen)
+   */
+   /**
+    * Return the bounding rectangle of a GraphicsPath in world coordinates as floats
+    * @param pPath Handle to the GraphicsPath
+    * @param hMatrix Optional matrix to apply before computing bounds (default: 0)
+    * @param pPen Optional pen whose width affects the bounds calculation (default: 0)
+    * @returns {Object} Object with X, Y, W, H properties, or GDI+ status on failure
+    */
+   Static GetPathWorldBounds(pPath, hMatrix := 0, pPen := 0) {
+      ; hMatrix to use for calculating the boundaries
+      ; pPen to use for calculating the boundaries
+      ; Both will not affect the actual GraphicsPath.
+      res := DllCall("gdiplus\GdipGetPathWorldBounds", "Ptr", pPath, stRECTF.Ptr, &RectF, "Ptr", hMatrix, "Ptr", pPen)
+      If (!res) {
+         rData := { X: RectF.X1, Y: RectF.y1, W: RectF.X2, H: RectF.y2 }
+         Return rData
+      } Else {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return res
+      }
+   }
+
+   /**
+    * Return the bounding rectangle of a GraphicsPath in world coordinates as integers
+    * @param pPath Handle to the GraphicsPath
+    * @param pen Optional pen whose width affects the bounds (default: 0)
+    * @param matrix Optional transformation matrix (default: 0)
+    * @returns {Object} Object with X, Y, W, H properties, or GDI+ status on failure
+    */
+   Static GetPathWorldBoundsI(pPath, pen:=0, matrix := 0) {
+      res := DllCall('Gdiplus\GdipGetPathWorldBoundsI', 'ptr', pPath, stRECTI.Ptr, &RectI, 'ptr', matrix, 'ptr', pen, 'uint')
+      If (!res) {
+         rData := { X: RectI.X1, Y: RectI.y1, W: RectI.X2, H: RectI.y2 }
+         Return rData
+      } Else {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return res
+      }
+   }
+   /**
+    * Return the bounding rectangle of a region in the coordinate space of a Graphics object (float)
+    * @param pGraphics Handle to the Graphics object defining the coordinate space
+    * @param Region Handle to the region
+    * @returns {Object} Object with X, Y, W, H properties, or GDI+ status on failure
+    */
+   Static GetRegionBounds(pGraphics, Region) {
+      res := DllCall("gdiplus\GdipGetRegionBounds", "Ptr", Region, "Ptr", pGraphics, stRECTF.Ptr, &RectF)
+      If (!res) {
+         rData := { X: RectF.X1, Y: RectF.Y1, W: RectF.X2, H: RectF.y2 }
+         Return rData
+      } Else {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return res
+      }
+   }
+   /*
+   Gets a rectangle that encloses this region.
+   */
+   /**
+    * Return the bounding rectangle of a region in the coordinate space of a Graphics object (integer)
+    * @param pGraphics Handle to the Graphics object defining the coordinate space
+    * @param Region Handle to the region
+    * @returns {Object} Object with X, Y, W, H properties, or GDI+ status on failure
+    */
+   Static GetRegionBoundsI(pGraphics, Region) {
+      res := DllCall("gdiplus\GdipGetRegionBoundsI", "Ptr", Region, "Ptr", pGraphics, stRECTI.Ptr, &RectI)
+      If (!res) {
+         rData := { X: RectI.X1, Y: RectI.Y1, W: RectI.X2, H: RectI.y2 }
+      } Else {
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return res
+      }
+      Return rData
+   }
+
+   /**
+    * Lock a rectangular area of a bitmap for direct pixel access
+    * NOTE : For use in MCODE functions, those rely on full 32bit bitmaps (ARGB or PARGB), if we use a 
+    * PixelFormat32bppRGB format like we could get from a CreateBitmap this could fail
+    * @param pBitmap Handle to the GDI+ bitmap
+    * @param x Left of the lock rectangle
+    * @param y Top of the lock rectangle
+    * @param w Width of the lock rectangle
+    * @param h Height of the lock rectangle
+    * @param {VarRef} Stride Returns the stride (bytes per scan line) of the locked data
+    * @param {VarRef} Scan0 Returns pointer to the first pixel of locked data
+    * @param {VarRef} bmd Returns the BitmapData structure
+    * @param LockMode Access flags: 1=read, 2=write, 3=read+write (default)
+    * @param PixelFormat Pixel format for the locked data (default: 0x26200a = ARGB32), 
+    *                    if pixel format is different than the  pBitmap format a new buffer is created to work in
+    * @returns {Integer} GDI+ status code
+    */
+   Static LockBits(pBitmap, x, y, w, h, &Stride, &Scan0, &bmd, LockMode := 3, PixelFormat?) {
+      this.CreateRect(&_Rect, x, y, w, h)
+      if !IsSet(PixelFormat)
+         GDIp.GetImagePixelFormat(pBitmap, &PixelFormat := 0)
+      ; want to allow and match ARGB or pARGB to prevent copies, but we need one of them
+      If (NOT (PixelFormat == 0x26200A OR PixelFormat = 0x0E200B)) {
+         warning("LockBits - We don't have a full 32 bit format specified:" hex(PixelFormat))
+         PixelFormat := 0x26200A
+      }
+
+      bmd             := stBitmapData()
+      bmd.Width       := w
+      bmd.Height      := h
+      bmd.PixelFormat := PixelFormat
+
+      If (res := DllCall("Gdiplus\GdipBitmapLockBits", "Ptr", pBitmap, "Ptr", _Rect.Ptr, "UInt", LockMode, "Int", PixelFormat, "Ptr", bmd)) {
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Stride := 0
+         Scan0  := 0
+      }
+      Stride := bmd.Stride
+      Scan0  := bmd.Scan0
+      Return res
+   }
+   /**
+    * Unlock a bitmap region previously locked with LockBits
+    * @param pBitmap Handle to the GDI+ bitmap
+    * @param {VarRef} BitmapData BitmapData structure returned by LockBits
+    * @returns {Integer} GDI+ status code
+    */
+   Static UnlockBits(pBitmap, &BitmapData) {
+      if(res := DllCall("Gdiplus\GdipBitmapUnlockBits", "Ptr", pBitmap, "Ptr", BitmapData))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      Return res
+   }
+}
+;----------------------------------------------------------------------
+; 2.1 Structures used herein
+; Base Rectangle Structure
+;----------------------------------------------------------------------
+Struct baseStructure {
+   CopyTo(objTarget) {
+      ; Don't necessarly need the propery names to match, but they have to be the same size
+      if (this.Size > 0 AND objTarget.Size = this.Size) {
+         DllCall("RtlCopyMemory", IntPtr, objTarget.Ptr, IntPtr, this.Ptr, IntPtr, this.Size)
+         Return 1
+      } else  {
+         throw Error("Object Size Mismatch on " this.__Class, -1, objTarget.__Class)
+      }
+   }
+   ; Bug fix for alpha 22, Size doesn't work in nested structures
+   ; Size => ObjGetDataSize(this) ; this will fix it but shouldn't be necessary
+}
+;----------------------------------------------------------------------
+; Commonly used structures
+;----------------------------------------------------------------------
+; Provides Size/Ptr properties for commonality in DLL Calls
+/**
+ * Base rectangle class providing w, h computed properties and a shift method.
+ * for direct use in DllCall.
+ */
+Struct _clsRECT {
+   ; For speed we don't use __New for every creation
+   /**
+    * Initialize the rectangle fields
+    * @param x1 Left coordinate (default: 0)
+    * @param y1 Top coordinate (default: 0)
+    * @param x2 Right coordinate (default: 0)
+    * @param y2 Bottom coordinate (default: 0)
+    */
+   Init(x1 := 0, y1 := 0, x2 := 0, y2 := 0) {
+      this.x1 := x1
+      this.y1 := y1
+      this.x2 := x2
+      this.y2 := y2
+   }
+   /**
+    * Get or set the width (x2 - x1). Setting updates x2 to preserve x1.
+    */
+   w {
+      get => Abs(this.x2 - this.x1)
+      set {
+         this.x2 := this.x1 + Value
+      }
+   }
+   /**
+    * Get or set the height (y2 - y1). Setting updates y2 to preserve y1.
+    */
+   h {
+      get => Abs(this.y2 - this.y1)
+      set {
+         this.y2 := this.y1 + Value
+      }
+   }
+   /**
+    * Shift all four corners of the rectangle by the given delta values
+    * @param x Horizontal offset to add to x1 and x2
+    * @param y Vertical offset to add to y1 and y2
+    */
+   shift(x,y) {
+      this.x1 += x
+      this.x2 += x
+      this.y1 += y
+      this.y2 += y
+   }
+}
+;----------------------------------------------------------------------
+; Integer RECT structure
+; stRECTI.Init(x1?,y1?,x2?,y2?) to initialize
+; Returns Structure object
+;----------------------------------------------------------------------
+/**
+ * Integer rectangle structure (RECT) for use in DllCall and GDI/GDI+ operations
+ */
+Struct stRECTI extends _clsRECT {
+   x1: Int32
+   y1: Int32
+   x2: Int32
+   y2: Int32
+   ; Helper properties
+}
+;----------------------------------------------------------------------
+; Floating RECT structure
+; stRECTF.Init(x1?,y1?,x2?,y2?) to initialize
+; Returns Structure object
+;----------------------------------------------------------------------
+/**
+ * Floating-point rectangle structure (RectF) for use in GDI+ operations
+ */
+Struct stRECTF extends _clsRECT {
+   x1: Float32
+   y1: Float32
+   x2: Float32
+   y2: Float32
+}
+; https://learn.microsoft.com/en-us/previous-versions/ms534421(v=vs.85)
+/**
+ * GDI+ BitmapData structure, used with LockBits/UnlockBits to access raw pixel data
+ */
+Struct stBitmapData {
+   Width      : UInt32
+   Height     : UInt32
+   Stride     : Int32
+   PixelFormat: UInt32
+   Scan0      : IntPtr
+   Reserved   : IntPtr
+}
+; https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmap
+; // ----------------------------------------------------------
+; // 1. tagBITMAP  (the dsBm member of tagDIBSECTION)
+; //    x86 size : 24 bytes
+; //    x64 size : 32 bytes  (4 bytes padding before bmBits ptr)
+; // ----------------------------------------------------------
+; typedef struct tagBITMAP {
+;     LONG    bmType;         // +0   4 bytes  — must be 0
+;     LONG    bmWidth;        // +4   4 bytes  — width in pixels
+;     LONG    bmHeight;       // +8   4 bytes  — height in pixels
+;     LONG    bmWidthBytes;   // +12  4 bytes  — bytes per scan line (must be WORD-aligned)
+;     WORD    bmPlanes;       // +16  2 bytes  — number of colour planes
+;     WORD    bmBitsPixel;    // +18  2 bytes  — bits per pixel
+;     // 4 bytes implicit padding here on x64 to align the pointer below
+;     LPVOID  bmBits;         // +20 (x86) / +24 (x64)   — ptr to pixel data
+;                             //  4 bytes on x86,  8 bytes on x64
+; } BITMAP, *PBITMAP, *NPBITMAP, *LPBITMAP;
+/**
+ * GDI BITMAP structure, maps the tagBITMAP layout for use with GetObject
+ */
+Struct tagBITMAP {
+   bmType      : Int32 ;0
+   bmWidth     : Int32 ;4
+   bmHeight    : Int32 ;8
+   bmWidthBytes: Int32 ;12
+   bmPlanes    : Int16 ;16
+   bmBitsPixel : Int16 ; 18
+   bmBits      : IntPtr ;20 on x86, 24 on x64 (pointer aligned)
+}
+; // ----------------------------------------------------------
+; // 2. tagBITMAPINFOHEADER  (the dsBmih member of tagDIBSECTION)
+; //    size: always 40 bytes on both x86 and x64
+; //    (all fields are DWORD/LONG/WORD — no pointer members)
+; // ----------------------------------------------------------
+; typedef struct tagBITMAPINFOHEADER {
+;     DWORD   biSize;             // +0   4 bytes  — size of this struct (40)
+;     LONG    biWidth;            // +4   4 bytes  — width in pixels
+;     LONG    biHeight;           // +8   4 bytes  — height (+ve = bottom-up, -ve = top-down)
+;     WORD    biPlanes;           // +12  2 bytes  — must be 1
+;     WORD    biBitCount;         // +14  2 bytes  — bits per pixel (1/4/8/16/24/32)
+;     DWORD   biCompression;      // +16  4 bytes  — compression type (BI_RGB=0, etc.)
+;     DWORD   biSizeImage;        // +20  4 bytes  — size of pixel data in bytes
+;     LONG    biXPelsPerMeter;    // +24  4 bytes  — horizontal resolution
+;     LONG    biYPelsPerMeter;    // +28  4 bytes  — vertical resolution
+;     DWORD   biClrUsed;          // +32  4 bytes  — colours in colour table actually used
+;     DWORD   biClrImportant;     // +36  4 bytes  — colours required for display
+; } BITMAPINFOHEADER, *LPBITMAPINFOHEADER, *PBITMAPINFOHEADER;
+; sizeof(BITMAPINFOHEADER): 40 (x86 and x64)
+/**
+ * GDI BITMAPINFOHEADER structure (40 bytes, identical on x86 and x64)
+ */
+Struct tagBITMAPINFOHEADER {
+   biSize         : UInt32 := this.Size ; 4
+   biWidth        : Int32 ; 4
+   biHeight       : Int32 ; 4
+   biPlanes       : Int16 ; 2
+   biBitCount     : Int16 ; 2
+   biCompression  : UInt32 ; 4
+   biSizeImage    : UInt32 ; 4
+   biXPelsPerMeter: Int32 ; 4
+   biYPelsPerMeter: Int32 ; 4
+   biClrUsed      : UInt32 ; 4
+   biClrImportant : UInt32 ; 4
+}
+/**
+ * BITMAPV4HEADER structure
+ */
+Struct tagBITMAPV4HEADER {
+   ; BITMAPINFOHEADER (40 bytes)
+   biSize          : UInt32 := this.Size ; 4
+   biWidth         : Int32               ; 4
+   biHeight        : Int32               ; 4
+   biPlanes        : Int16               ; 2
+   biBitCount      : Int16               ; 2
+   biCompression   : UInt32              ; 4
+   biSizeImage     : UInt32              ; 4
+   biXPelsPerMeter : Int32               ; 4
+   biYPelsPerMeter : Int32               ; 4
+   biClrUsed       : UInt32              ; 4
+   biClrImportant  : UInt32              ; 4
+
+   ; Additional V4 fields (68 bytes)
+   bV4RedMask       : UInt32              ; 4
+   bV4GreenMask     : UInt32              ; 4
+   bV4BlueMask      : UInt32              ; 4
+   bV4AlphaMask     : UInt32              ; 4
+   bV4CSType        : UInt32              ; 4
+
+   ; CIEXYZTRIPLE (9 LONGs = 36 bytes)
+   bV4Endpoints     : UInt8[36]
+
+   bV4GammaRed      : UInt32              ; 4
+   bV4GammaGreen    : UInt32              ; 4
+   bV4GammaBlue     : UInt32              ; 4
+}
+/**
+ * BITMAPV5HEADER structure
+ */
+Struct tagBITMAPV5HEADER {
+   ; BITMAPINFOHEADER (40 bytes)
+   biSize          : UInt32 := this.Size ; 4
+   biWidth         : Int32               ; 4
+   biHeight        : Int32               ; 4
+   biPlanes        : Int16               ; 2
+   biBitCount      : Int16               ; 2
+   biCompression   : UInt32              ; 4
+   biSizeImage     : UInt32              ; 4
+   biXPelsPerMeter : Int32               ; 4
+   biYPelsPerMeter : Int32               ; 4
+   biClrUsed       : UInt32              ; 4
+   biClrImportant  : UInt32              ; 4
+
+   ; V4 additions (68 bytes)
+   bV5RedMask       : UInt32              ; 4
+   bV5GreenMask     : UInt32              ; 4
+   bV5BlueMask      : UInt32              ; 4
+   bV5AlphaMask     : UInt32              ; 4
+   bV5CSType        : UInt32              ; 4
+
+   ; CIEXYZTRIPLE (9 LONGs = 36 bytes)
+   bV5Endpoints     : UInt8[36]
+
+   bV5GammaRed      : UInt32              ; 4
+   bV5GammaGreen    : UInt32              ; 4
+   bV5GammaBlue     : UInt32              ; 4
+
+   ; V5 additions (16 bytes)
+   bV5Intent        : UInt32              ; 4
+   bV5ProfileData   : UInt32              ; 4
+   bV5ProfileSize   : UInt32              ; 4
+   bV5Reserved      : UInt32              ; 4
+}
+/**
+ * Simple RGB channel structure holding three 32-bit unsigned values (R, G, B)
+ */
+Struct stRGB {
+   R         : UInt32
+   G         : UInt32
+   B         : UInt32
+}
+; ----------------------------------------------------------
+; 3. tagDIBSECTION  (the top-level structure)
+;
+;  x86 memory layout (sizeof = 84):
+;    +0   dsBm        BITMAP             24 bytes
+;    +24  dsBmih      BITMAPINFOHEADER   40 bytes
+;    +64  dsBitfields DWORD[3]           12 bytes
+;    +76  dshSection  HANDLE              4 bytes
+;    +80  dsOffset    DWORD               4 bytes
+;
+;  x64 memory layout (sizeof = 104):
+;    +0   dsBm        BITMAP             32 bytes
+;    +32  dsBmih      BITMAPINFOHEADER   40 bytes
+;    +72  dsBitfields DWORD[3]           12 bytes
+;    +84  dshSection  HANDLE              8 bytes
+;    +92  dsOffset    DWORD               4 bytes
+;         (4 bytes trailing pad)
+; ----------------------------------------------------------
+/**
+ * GDI DIBSECTION structure combining BITMAP, BITMAPINFOHEADER, color masks, section handle and offset
+ */
+Struct tagDIBSECTION {
+   dsBm       : tagBITMAP
+   dsBmih     : tagBITMAPINFOHEADER
+   dsBitfields: stRGB
+   dshSection : IntPtr
+   dsOffset   : UInt32
+}
+
+/**
+ * Integer 2D point structure with Init helper and Int32 X/Y fields
+ */
+Struct stPointI {
+   /**
+    * Initialize the point coordinates
+    * @param X X coordinate (default: 0)
+    * @param Y Y coordinate (default: 0)
+    */
+   Init(X := 0, Y := 0) {
+      this.X := X
+      this.Y := Y
+   }
+   X: Int32
+   Y: Int32
+}
+/**
+ * Floating-point 2D point structure with Init helper and Float32 X/Y fields
+ */
+Struct stPointF {
+   /**
+    * Initialize the point coordinates
+    * @param X X coordinate (default: 0)
+    * @param Y Y coordinate (default: 0)
+    */
+   Init(X := 0, Y := 0) {
+      this.X := X
+      this.Y := Y
+   }
+   X: Float32
+   Y: Float32
+}
+; https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-blendfunction
+/**
+ * BLENDFUNCTION for UpdateLayeredWindow and AlphaBlend (4 bytes)
+ */
+Struct stBLENDFUNCTION {
+   BlendOp             : UInt8   ; AC_SRC_OVER = 0
+   BlendFlags          : UInt8   ; must be 0
+   SourceConstantAlpha : UInt8   ; whole-window alpha 0-255
+   AlphaFormat         : UInt8   ; AC_SRC_ALPHA = 1: per-pixel (premultiplied) alpha
+}
+; https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-updatelayeredwindowinfo
+/**
+ * UPDATELAYEREDWINDOWINFO for UpdateLayeredWindowIndirect. The pointer fields take a
+ * structure's .Ptr (stPointI for POINT and SIZE, stBLENDFUNCTION, stRECTI) or 0.
+ * x86 40 bytes, x64 80 bytes
+ */
+Struct tagUPDATELAYEREDWINDOWINFO {
+   cbSize   : UInt32 := ObjGetDataSize(this)
+   hdcDst   : IntPtr   ; screen DC, 0 = default palette
+   pptDst   : IntPtr   ; POINT* new window position, 0 = unchanged
+   psize    : IntPtr   ; SIZE* window size
+   hdcSrc   : IntPtr   ; DC holding the bitmap
+   pptSrc   : IntPtr   ; POINT* where in the bitmap the window starts
+   crKey    : UInt32   ; color key (ULW_COLORKEY only)
+   pblend   : IntPtr   ; BLENDFUNCTION*
+   dwFlags  : UInt32   ; ULW_ALPHA = 2
+   prcDirty : IntPtr   ; RECT* the part of the bitmap to copy, 0 = all of it
+}
+/**
+ * MONITORINFOEX structure for use with GetMonitorInfo, including the monitor name string
+ */
+Struct stMONITORINFOEX {
+   cbSize   : Int32 := ObjGetDataSize(this)
+   rcMonitor: stRECTI
+   rcWork   : stRECTI
+   dwFlags  : Int32
+   _name    : Uint8[64]
+   /**
+    * Return the monitor device name as a string from the raw _name field
+    */
+   name => StrGet(this._name, 32)   ; szDevice is WCHAR[32] = 64 bytes
+}

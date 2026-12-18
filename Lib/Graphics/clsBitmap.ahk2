@@ -1,0 +1,2439 @@
+/************************************************************************
+ * @description Bitmap Class - Contains bitmap related functions
+ *              Uses both pBitmaps (GDI+) and hBitmaps (GDI)
+ * @file clsBitmap.ahk2
+ * @author Tom Wilkason - cobbled from GDIP and Snipper functions
+ * @date 2024/04/19
+ * @version 1.0.0
+ ***********************************************************************/
+
+;----------------------------------------------------------------------
+; BIT Map Related Functions
+;----------------------------------------------------------------------
+#Requires AutoHotkey v2
+#Include clsGDIp.ahk2
+#Include ..\Core\libMisc.ahk2
+#Include clsMCode.ahk2
+Class BitMap {
+
+
+   /**
+    * Rotate a pBitmap in place
+    * @param pBitmap bitmap to rotate/flip in place
+    * @param angle +/- in 90 deg increments
+    * @returns {Integer} pBitmap on sucess, 0 on failure
+    */
+   Static Rotate(pBitmap, angle) {
+      angle := Mod(angle, 360)
+      If (angle < 0)
+         angle += 360
+
+      ; Map angle to RotateFlipType
+      ; 0 = RotateNoneFlipNone (no rotation)
+      ; 1 = Rotate90FlipNone (90° clockwise)
+      ; 2 = Rotate180FlipNone (180°)
+      ; 3 = Rotate270FlipNone (270° clockwise / 90° counter-clockwise)
+
+      rotateType := 0
+      Switch angle {
+         Case 0:
+            rotateType := 0
+         Case 90:
+            rotateType := 1
+         Case 180:
+            rotateType := 2
+         Case 270:
+            rotateType := 3
+         default:
+            Return 0  ; Invalid angle
+      }
+      If (res := DllCall("gdiplus\GdipImageRotateFlip", "Ptr", pBitmap, "Int", rotateType)) {
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         Return 0
+      }
+      return pBitmap
+   }
+
+   /**
+    * Rotate a pBitmap by any angle into a new bitmap that holds the whole turned picture
+    * (it grows to the rotated bounding box; the corners it adds are transparent).
+    * Source and result are premultiplied (PARGB) so the resampled edges blend cleanly.
+    * @param pBitmap source bitmap, not changed or freed
+    * @param angle degrees, + = clockwise
+    * @returns {Integer} new pBitmap (caller disposes it), 0 on failure
+    */
+   Static RotateAny(pBitmap, angle) {
+      GDIp.GetImageDimensions(pBitmap, &W, &H)
+      If (W < 1 OR H < 1)
+         Return 0
+      rad  := angle * ATan(1) / 45
+      c    := Abs(Cos(rad)), s := Abs(Sin(rad))
+      ; Round off float noise first (45 deg on a 100 x 100 picture must not give 142)
+      newW := Ceil(Round(W * c + H * s, 3)), newH := Ceil(Round(W * s + H * c, 3))
+      If NOT (pNew := GDIp.CreateBitmap(newW, newH, 0xE200B))   ; PARGB, starts transparent
+         Return 0
+      G := GDIp.GraphicsFromImage(pNew)
+      GDIp.SetInterpolationMode(G, 7)   ; high quality bicubic
+      GDIp.SetPixelOffsetMode(G, 2)     ; half pixel: no shift of the picture
+      ; Turn about the new canvas centre, picture drawn centred on it
+      GDIp.TranslateWorldTransform(G, newW / 2, newH / 2)
+      GDIp.RotateWorldTransform(G, angle)
+      GDIp.DrawImage(G, pBitmap, -W / 2, -H / 2, W, H, 0, 0, W, H)
+      GDIp.DeleteGraphics(G)
+      Return pNew
+   }
+
+   /**
+    * Flip a pBitmap in place
+    * @param pBitmap bitmap to flip in place
+    * @param flipType 1 = flip top/bottom (vertical), 2 = flip left/right (horizontal)
+    * @returns {Integer} pBitmap on sucess, 0 on failure
+    */
+   Static Flip(pBitmap, flipType) {
+      ; Map flipType to RotateFlipType
+      ; 4 = RotateNoneFlipX (flip horizontal/left-right)
+      ; 6 = RotateNoneFlipY (flip vertical/top-bottom)
+
+      rotateFlipType := 0
+      Switch flipType {
+         Case 1:  ; Top/Bottom (vertical flip)
+            rotateFlipType := 6  ; RotateNoneFlipY
+         Case 2:  ; Left/Right (horizontal flip)
+            rotateFlipType := 4  ; RotateNoneFlipX
+         default:
+            Return 0  ; Invalid flip type
+      }
+
+      ; Perform the flip
+      If (res := DllCall("gdiplus\GdipImageRotateFlip", "Ptr", pBitmap, "Int", rotateFlipType)) {
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+         return 0
+      }
+      Return pBitmap
+   }
+
+   /**
+    * Crop an hBitmap using GDI only.
+    * NOTE - this would also work for enlarging as well
+    * @param {Integer} hBitmap Handle to the bitmap to crop
+    * @param {Integer} X X offset
+    * @param {Integer} Y Y offset
+    * @param {Integer} nW New width
+    * @param {Integer} nH New height
+    * @param {Integer} keepBitmap 0 to discard incoming bitmap when done
+    * @returns {Integer} hBitmap handle to the new cropped bitmap
+    */
+   Static CropHBITMAP(hBitmap, X, Y, nW, nH, keepBitmap := 0) {
+      hdcSrc   := GDI.CreateCompatibleDC(0)
+      obmSrc   := BitMap._SelectSource(hdcSrc, hBitmap, &hCopy)
+      hdcClone := GDI.CreateCompatibleDC(0)
+      hClone   := GDI.CreateDIBSection(nW, nH, hdcClone)
+      obmClone := GDI.SelectObject(hdcClone, hClone)
+
+      GDI.BitBlt(hdcClone, 0, 0, nW, nH, hdcSrc, X, Y)
+      ; clean up, user has to handle the target bitmap
+      GDI.SelectObject(hdcSrc, obmSrc)
+      GDI.SelectObject(hdcClone, obmClone)
+
+      GDI.DeleteDC(hdcSrc)
+      GDI.DeleteDC(hdcClone)
+      If (hCopy)
+         GDI.DeleteObject(hCopy)
+      If NOT keepBitmap
+         GDI.DeleteObject(hBitmap)
+      ; User needs to delete object
+
+      Return hClone
+   }
+   /**
+    * Select a bitmap into a memory DC to read it (BitBlt source). BitBlt only reads, so
+    * the bitmap is selected as is, with no copy of the whole picture. A bitmap already
+    * selected into another DC can't be: then a copy is selected instead.
+    * @param {Integer} hdc - memory DC
+    * @param {Integer} hBitmap - the source bitmap
+    * @param {VarRef} hCopy - the copy made (the caller deletes it after deselecting), or 0
+    * @returns {Integer} the DC's previous bitmap, to select back
+    */
+   Static _SelectSource(hdc, hBitmap, &hCopy) {
+      hCopy := 0
+      If (obm := GDI.SelectObject(hdc, hBitmap))
+         Return obm
+      hCopy := GDI.CopyImage(hBitmap)
+      Return GDI.SelectObject(hdc, hCopy)
+   }
+
+   /**
+    * Slice an hBitmap using GDI only.
+    * Extends w/h depending on which is larger.
+    * Input coordinates will span picture one X or Y.
+    * @param {Integer} hBitmap Handle to the bitmap to slice
+    * @param {Integer} nX X offset (snip border offset)
+    * @param {Integer} nY Y offset (snip border offset)
+    * @param {Integer} nW New width
+    * @param {Integer} nH New height
+    * @param {Integer} keepBitmap 0 to discard incoming bitmap when done
+    * @returns {Integer} hBitmap handle to the new sliced bitmap
+    */
+   Static SliceHBITMAP(hBitmap, nX, nY, nW, nH, keepBitmap := 0) {
+      GDI.GetHBitmapDimensions(hBitmap, &ogW:=0, &ogH:=0)
+      ; Determine slice based on orientation
+      hdcSrc   := GDI.CreateCompatibleDC(0)
+      hdcClone := GDI.CreateCompatibleDC(0)
+
+      obmSrc   := BitMap._SelectSource(hdcSrc, hBitmap, &hCopy)
+      hClone   := GDI.CreateDIBSection(ogW - (ogW = nW ? 0 : nW), ogH - (ogH = nH ? 0 : nH), hdcClone)
+      obmClone := GDI.SelectObject(hdcClone, hClone)
+      ; DestDC, Dest X, Dest Y, Dest Width, Dest Height, srcDC, Source X, Source Y
+      If (ogH = nH) {
+         ; Remove inner vertical section
+         GDI.BitBlt(hdcClone, 0, 0, nX, ogH, hdcSrc) ;left
+         GDI.BitBlt(hdcClone, nX, 0, ogW - nW - nX, ogH, hdcSrc, nX + nW, 0) ;right
+      } Else {
+         ; Remove inner horizontal section
+         GDI.BitBlt(hdcClone, 0, 0, ogW, nY, hdcSrc) ; top
+         GDI.BitBlt(hdcClone, 0, nY, ogW, ogH - nH - nY, hdcSrc, 0, nY + nH) ; bottom
+      }
+      ; clean up, user has to handle the target bitmap
+      GDI.SelectObject(hdcSrc, obmSrc)
+      GDI.SelectObject(hdcClone, obmClone)
+
+      GDI.DeleteDC(hdcSrc)
+      GDI.DeleteDC(hdcClone)
+      If (hCopy)
+         GDI.DeleteObject(hCopy)
+      If NOT keepBitmap
+         GDI.DeleteObject(hBitmap)
+
+      Return hClone
+   }
+
+   /**
+    * Extend an hBitmap externally using GDI only, adding a border of background color.
+    * @param {Integer} hBitmap Handle to the bitmap to extend
+    * @param {Integer} bgColor Background color to use for fill
+    * @param {Integer} l Amount to expand to the left (or 0)
+    * @param {Integer} t Amount to expand to the top (or 0)
+    * @param {Integer} r Amount to expand to the right (or 0)
+    * @param {Integer} b Amount to expand to the bottom (or 0)
+    * @param {Integer} keepBitmap 0 to discard incoming bitmap when done
+    * @returns {Integer} hBitmap handle to the new extended bitmap
+    */
+   Static ExtendBITMAP(hBitmap, bgColor, l, t, r, b, keepBitmap := 0) {
+      GDI.GetHBitmapDimensions(hBitmap, &ogW:=0, &ogH:=0)
+
+      ; Create the larger DIB
+      hdcSrc   := GDI.CreateCompatibleDC(0)
+      hdcClone := GDI.CreateCompatibleDC(0)
+      obmSrc   := BitMap._SelectSource(hdcSrc, hBitmap, &hCopy)
+      hClone   := GDI.CreateDIBSection(ogW + l + r, ogH + t + b, hdcClone)
+      obmClone := GDI.SelectObject(hdcClone, hClone)
+
+      ; Background color only around the picture (GDI+: opaque alpha, GDI fills leave 0)
+      G := GDIp.GraphicsFromHDC(hdcClone)
+      GDIp.SetClipRect(G, l, t, ogW, ogH, 4)   ; 4 = exclude the picture's area
+      GDIp.GraphicsClear(G, (0xFF000000 | bgColor))
+      GDIp.DeleteGraphics(G)
+
+      ; The original picture in its place
+      GDI.BitBlt(hdcClone, l, t, ogW, ogH, hdcSrc)
+
+      ; clean up, user has to handle the target bitmap
+      GDI.SelectObject(hdcSrc, obmSrc)
+      GDI.SelectObject(hdcClone, obmClone)
+
+      GDI.DeleteDC(hdcSrc)
+      GDI.DeleteDC(hdcClone)
+      If (hCopy)
+         GDI.DeleteObject(hCopy)
+      If NOT keepBitmap
+         GDI.DeleteObject(hBitmap)
+
+      Return hClone
+   }
+
+   /**
+    * Expand an hBitmap internally using GDI only, inserting a gap filled with background color.
+    * Extends w/h depending on which is larger.
+    * Input coordinates will span picture one X or Y.
+    * @param {Integer} hBitmap Handle to the bitmap to expand
+    * @param {Integer} bgColor Background color to use for fill
+    * @param {Integer} l Start of insert point left (or 0)
+    * @param {Integer} t Start of insert point top (or 0)
+    * @param {Integer} r End of insert point right (or 0)
+    * @param {Integer} b End of insert point bottom (or 0)
+    * @param {Integer} keepBitmap 0 to discard incoming bitmap when done
+    * @returns {Integer} hBitmap handle to the new expanded bitmap
+    */
+   Static ExpandBITMAP(hBitmap, bgColor, l, t, r, b, keepBitmap := 0) {
+      GDI.GetHBitmapDimensions(hBitmap, &ogW:=0, &ogH:=0)
+
+      ; Create the larger DIB
+      w := abs(r-l), h := abs(b-t)
+      vertical := (t = 0 AND b = 0)
+      hdcSrc   := GDI.CreateCompatibleDC(0)
+      hdcClone := GDI.CreateCompatibleDC(0)
+      obmSrc   := BitMap._SelectSource(hdcSrc, hBitmap, &hCopy)
+      hClone   := GDI.CreateDIBSection(ogW + w, ogH + h, hdcClone)
+      obmClone := GDI.SelectObject(hdcClone, hClone)
+
+      ; Background color only in the gap (GDI+: opaque alpha, GDI fills leave 0)
+      G := GDIp.GraphicsFromHDC(hdcClone)
+      If (vertical)
+         GDIp.SetClipRect(G, l, 0, w, ogH)
+      Else
+         GDIp.SetClipRect(G, 0, t, ogW, h)
+      GDIp.GraphicsClear(G, (0xFF000000 | bgColor))
+      GDIp.DeleteGraphics(G)
+      ; Two step copy leaving a gap: what is after the insert point moves past it
+      If (vertical) {
+         GDI.BitBlt(hdcClone, 0, 0, l, ogH, hdcSrc) ; left hand piece
+         GDI.BitBlt(hdcClone, r, 0, ogW - l, ogH, hdcSrc, l, 0) ; right hand piece
+      } Else {
+         GDI.BitBlt(hdcClone, 0, 0, ogW, t, hdcSrc) ; top piece
+         GDI.BitBlt(hdcClone, 0, b, ogW, ogH - t, hdcSrc, 0, t) ; bottom piece
+      }
+
+      ; clean up, user has to handle the target bitmap
+      GDI.SelectObject(hdcSrc, obmSrc)
+      GDI.SelectObject(hdcClone, obmClone)
+
+      GDI.DeleteDC(hdcSrc)
+      GDI.DeleteDC(hdcClone)
+      If (hCopy)
+         GDI.DeleteObject(hCopy)
+
+      If NOT keepBitmap
+         GDI.DeleteObject(hBitmap)
+
+      Return hClone
+   }
+
+   /**
+    * Put a solid border around a 32bpp premultiplied picture (export "Border" edge).
+    * The border follows the picture's rounded corners: a corner with a radius gets an
+    * outer radius of radius + width, and only the ring between the two outlines is
+    * filled, so transparent corners and see-through pixels of the picture stay as they are.
+    * @param {Integer} hBitmap - 32bpp DIB section (bottom up, PARGB); deleted unless keepBitmap
+    * @param {Integer} ARGB - border color
+    * @param {Integer} width - border width in pixels
+    * @param {Array} [radii] - corner radii [TL, TR, BR, BL] of the picture, 0 = square
+    * @param {Integer} [keepBitmap=0] - 1 to leave hBitmap alone
+    * @returns {Integer} new hBitmap (caller owns), width larger on each side
+    */
+   Static AddBorder(hBitmap, ARGB, width, radii := [0, 0, 0, 0], keepBitmap := 0) {
+      GDI.GetHBitmapDimensions(hBitmap, &W := 0, &H := 0)
+      b  := Max(1, Round(width))
+      cW := W + 2 * b, cH := H + 2 * b
+      hdc  := GDI.CreateCompatibleDC(0)
+      hOut := GDI.CreateDIBSection(cW, cH, hdc)   ; zero filled = transparent
+      ; The ring, drawn with GDI+ straight into the DIB's pixels
+      pOut := GDIp.WrapARGBBitmapFromHBITMAP(hOut, true, 0xE200B)
+      G    := GDIp.GraphicsFromImage(pOut)
+      GDIp.SetSmoothingMode(G, 4)
+      GDIp.SetPixelOffsetMode(G, 2)   ; pixel edges on whole numbers: straight sides stay crisp
+      outer := []
+      For r in radii
+         outer.Push(r > 0 ? r + b : 0)
+      path := GDIp.CreatePath(0)      ; alternate fill: the inner outline cuts a hole
+      this._AddRoundRectFigure(path, 0, 0, cW, cH, outer)
+      this._AddRoundRectFigure(path, b, b, W, H, radii)
+      brush := GDIp.BrushCreateSolid(ARGB)
+      GDIp.FillPath(G, brush, path)
+      GDIp.DeleteBrush(brush)
+      GDIp.DeletePath(path)
+      GDIp.DeleteGraphics(G)
+      GDIp.DisposeImage(pOut)
+      ; The picture inside it, exactly (AlphaBlend, premultiplied)
+      this._BlendInto(hdc, hOut, hBitmap, b, b, W, H)
+      GDI.DeleteDC(hdc)
+      If NOT keepBitmap
+         GDI.DeleteObject(hBitmap)
+      Return hOut
+   }
+
+   /**
+    * Put a soft drop shadow under a 32bpp premultiplied picture (export "Shadow" edge).
+    * The shadow is made from the picture's own alpha (black, scaled by opacity, moved
+    * down, blurred), so it follows whatever outline the picture has: rounded corners,
+    * transparent edges, a see-through snip.
+    * Blur means what it does in a CSS box-shadow (about a Gaussian with sigma = blur / 2):
+    * the shadow fades out within about 1.5 x blur, which is the margin: m on the left and
+    * right, m - offset on top, m + offset below.
+    * @param {Integer} hBitmap - 32bpp DIB section (bottom up, PARGB); deleted unless keepBitmap
+    * @param {Integer} blur - blur in pixels as in CSS (0 = hard shadow)
+    * @param {Integer} opacity - shadow alpha 0-255 where the picture is opaque
+    * @param {Integer} offset - how far down the shadow is moved, in pixels
+    * @param {String|Integer} [bgRGB=""] - "" leaves the margin transparent; an RGB color
+    *                                      fills it (for apps that ignore transparency)
+    * @param {Integer} [keepBitmap=0] - 1 to leave hBitmap alone
+    * @returns {Integer} new hBitmap (caller owns)
+    */
+   Static AddShadow(hBitmap, blur, opacity, offset, bgRGB := "", keepBitmap := 0) {
+      GDI.GetHBitmapDimensions(hBitmap, &W := 0, &H := 0)
+      blur   := Max(0, Round(blur))
+      offset := Max(0, Round(offset))
+      opacity := Min(Max(Round(opacity), 0), 255)
+      p  := this.ShadowPads(blur, offset)
+      m  := p.L                ; margin the blur fades out in
+      L  := p.L, T := p.T
+      cW := W + p.L + p.R, cH := H + p.T + p.B
+      hdc := GDI.CreateCompatibleDC(0)
+      ; Shadow layer: the picture drawn black with its alpha scaled, then blurred
+      pShadow := GDIp.CreateBitmap(cW, cH, 0xE200B)   ; transparent
+      pSrc    := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap, true, 0xE200B)
+      G       := GDIp.GraphicsFromImage(pShadow)
+      GDIp.DrawImage(G, pSrc, L, T + offset, W, H, 0, 0, W, H
+         , "0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|" Round(opacity / 255, 4) "|0|0|0|0|0|1")
+      GDIp.DeleteGraphics(G)
+      GDIp.DisposeImage(pSrc)
+      ; Three box blur passes (about a Gaussian) across and down, box radius ~ sigma
+      ; (blur / 2): it fades out within ~3 sigma, the margin. Not GaussianBlur: the GDI+
+      ; blur effect blurred only across here (the shadow's top and bottom stayed hard).
+      ; The shadow is pure black, so premultiplied or not makes no difference
+      If (blur > 1)
+         pShadow := this.BoxBlurMultiPass(pShadow, 2 * (Max(1, Round(blur / 2)) + 1), 3, 0)
+      ; Output: background (transparent or the color), then the shadow over it
+      hOut := GDI.CreateDIBSection(cW, cH, hdc)          ; zero filled = transparent
+      pOut := GDIp.WrapARGBBitmapFromHBITMAP(hOut, true, 0xE200B)
+      G    := GDIp.GraphicsFromImage(pOut)
+      If (bgRGB != "")
+         GDIp.GraphicsClear(G, 0xFF000000 | (bgRGB & 0xFFFFFF))
+      GDIp.SetInterpolationMode(G, 5)   ; nearest neighbor: a 1:1 copy, nothing resampled
+      GDIp.SetPixelOffsetMode(G, 2)
+      GDIp.DrawImage(G, pShadow, 0, 0, cW, cH, 0, 0, cW, cH)
+      GDIp.DeleteGraphics(G)
+      GDIp.DisposeImage(pOut)
+      GDIp.DisposeImage(pShadow)
+      ; The picture on top, exactly (AlphaBlend, premultiplied)
+      this._BlendInto(hdc, hOut, hBitmap, L, T, W, H)
+      GDI.DeleteDC(hdc)
+      If NOT keepBitmap
+         GDI.DeleteObject(hBitmap)
+      Return hOut
+   }
+
+   /**
+    * How much AddShadow adds on each side of a picture
+    * @param {Number} blur - as AddShadow
+    * @param {Number} offset - as AddShadow
+    * @returns {Object} {L, T, R, B} in pixels
+    */
+   Static ShadowPads(blur, offset) {
+      blur   := Max(0, Round(blur))
+      offset := Max(0, Round(offset))
+      m := Ceil(blur * 1.5)
+      Return { L: m, T: Max(m - offset, 0), R: m, B: offset + m }
+   }
+
+   /**
+    * AlphaBlend (premultiplied, 1:1) all of hSrc onto hDst at x, y
+    * @param {Integer} hdc - a memory DC to hold hDst (left with nothing selected)
+    */
+   Static _BlendInto(hdc, hDst, hSrc, x, y, w, h) {
+      obm    := GDI.SelectObject(hdc, hDst)
+      hdcSrc := GDI.CreateCompatibleDC(0)
+      obmSrc := GDI.SelectObject(hdcSrc, hSrc)
+      GDI.AlphaBlend(hdc, x, y, w, h, hdcSrc)
+      GDI.SelectObject(hdcSrc, obmSrc)
+      GDI.DeleteDC(hdcSrc)
+      GDI.SelectObject(hdc, obm)
+   }
+
+   /**
+    * Add a closed rounded rectangle figure to a path, each corner with its own radius
+    * @param {Array} radii - [TL, TR, BR, BL], 0 = square corner
+    */
+   Static _AddRoundRectFigure(path, x, y, w, h, radii) {
+      ; A radius can't be more than half of either side
+      lim := Min(w, h) / 2
+      tl := Min(radii[1], lim), tr := Min(radii[2], lim)
+      br := Min(radii[3], lim), bl := Min(radii[4], lim)
+      GDIp.StartPathFigure(path)
+      If (tl > 0)
+         GDIp.AddPathArc(path, x, y, 2 * tl, 2 * tl, 180, 90)
+      GDIp.AddPathLine(path, x + tl, y, x + w - tr, y)
+      If (tr > 0)
+         GDIp.AddPathArc(path, x + w - 2 * tr, y, 2 * tr, 2 * tr, 270, 90)
+      GDIp.AddPathLine(path, x + w, y + tr, x + w, y + h - br)
+      If (br > 0)
+         GDIp.AddPathArc(path, x + w - 2 * br, y + h - 2 * br, 2 * br, 2 * br, 0, 90)
+      GDIp.AddPathLine(path, x + w - br, y + h, x + bl, y + h)
+      If (bl > 0)
+         GDIp.AddPathArc(path, x, y + h - 2 * bl, 2 * bl, 2 * bl, 90, 90)
+      GDIp.AddPathLine(path, x, y + h - bl, x, y + tl)
+      GDIp.ClosePathFigure(path)
+   }
+
+   ; /**
+   ;  * Clone an hBitmap and crop a uniform border off all sides.
+   ;  * Caller is responsible for managing the returned bitmap.
+   ;  * @param {Integer} hBitmap Handle to the source bitmap
+   ;  * @param {Integer} BW Border width in pixels to remove from each side
+   ;  * @returns {Integer} hBitmap handle to the new border-cropped bitmap
+   ;  */
+   ; Static CropHBitmapBorder(hBitmap, BW) {
+   ;    GDI.GetHBitmapDimensions(hBitmap, &Width, &Height)
+   ;    Return this.CropHBITMAP(hBitmap, BW, BW, Width - 2 * BW, Height - 2 * BW)
+   ; }
+
+   /**
+    * Return a pBitmap of the specified window's contents, independent of any windows above it,
+    * with an optional uniform border crop applied.
+    * @param {Integer} hWnd Handle to the target window
+    * @param {Integer} clientOnly 1 to capture client area only
+    * @param {Integer} BW Border width in pixels to crop from each side (0 = no crop)
+    * @returns {Integer} pBitmap handle to the captured (and optionally cropped) bitmap
+    */
+   Static pBitmapCropFromHWND(hWnd, clientOnly := 1, BW := 0) {
+      hBitmap := this.HBitmapFromHWND(hWnd, clientOnly, BW)
+      pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap)
+      GDI.DeleteObject(hBitmap)
+      Return pBitmap
+   }
+
+   ; /**
+   ;  * Return a portion of a window as an hBitmap, with an optional uniform border crop.
+   ;  * @param {Integer} hWnd Window handle
+   ;  * @param {Integer} clientOnly 1 to capture client area only
+   ;  * @param {Integer} BW Border width in pixels to crop from each side (0 = no crop)
+   ;  * @returns {Integer} hBitmap handle to the captured (and optionally cropped) bitmap
+   ;  */
+   ; Static hBitmapCropFromHWND(hWnd, clientOnly := 1, BW := 0) {
+   ;    Return this.HBitmapFromHWND(hWnd, clientOnly, BW)
+   ; }
+
+   ; /**
+   ;  * Clone a pBitmap and crop a uniform border off all sides, retaining the original pixel format.
+   ;  * Caller is responsible for managing both the passed-in and returned bitmaps.
+   ;  * @param {Integer} pBitmap Handle to the source pBitmap
+   ;  * @param {Integer} BW Border width in pixels to remove from each side
+   ;  * @returns {Integer} pBitmap handle to the new border-cropped bitmap
+   ;  */
+   ; Static CropPBitmapBorder(pBitmap, BW) {
+   ;    ; Retain the current PixelFormat, unlike GdipCloneImage.
+   ;    DllCall("gdiplus\GdipGetImageWidth", "ptr", pBitmap, "uint*", &width := 0)
+   ;    DllCall("gdiplus\GdipGetImageHeight", "ptr", pBitmap, "uint*", &height := 0)
+   ;    DllCall("gdiplus\GdipGetImagePixelFormat", "ptr", pBitmap, "int*", &pformat := 0)
+   ;    res := DllCall("gdiplus\GdipCloneBitmapAreaI"
+   ;       , "int", BW
+   ;       , "int", BW
+   ;       , "int", width - BW * 2
+   ;       , "int", height - BW * 2
+   ;       , "int", pformat
+   ;       , "ptr", pBitmap
+   ;       , "ptr*", &pBitmapCrop := 0)
+   ;    If (res)
+   ;       warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+   ;    Return pBitmapCrop
+   ; }
+
+   /**
+    * Clone a pBitmap and crop it to the specified rectangle, retaining the original pixel format.
+    * Caller is responsible for managing both the passed-in and returned bitmaps, and for boundary checking.
+    * @param {Integer} pBitmap Handle to the source pBitmap
+    * @param {Integer} X Left edge of the crop rectangle
+    * @param {Integer} Y Top edge of the crop rectangle
+    * @param {Integer} W Width of the crop rectangle
+    * @param {Integer} H Height of the crop rectangle
+    * @returns {Integer} pBitmap handle to the new cropped bitmap
+    */
+   Static CropPBitmap(pBitmap, X, Y, W, H) {
+      ; Retain the current PixelFormat, unlike GdipCloneImage.
+      DllCall("gdiplus\GdipGetImageWidth", "ptr", pBitmap, "uint*", &width := 0)
+      DllCall("gdiplus\GdipGetImageHeight", "ptr", pBitmap, "uint*", &height := 0)
+      DllCall("gdiplus\GdipGetImagePixelFormat", "ptr", pBitmap, "int*", &pformat := 0)
+      ; Clamp the crop rectangle to the image, GdipCloneBitmapAreaI fails if it extends outside
+      X := Max(0, X), Y := Max(0, Y)
+      W := Min(W, width - X), H := Min(H, height - Y)
+      If (W <= 0 || H <= 0) {
+         warning("CropPBitmap: crop area outside image")
+         Return 0
+      }
+      res := DllCall("gdiplus\GdipCloneBitmapAreaI"
+         , "int", X
+         , "int", Y
+         , "int", W
+         , "int", H
+         , "int", pformat ;139273
+         , "ptr", pBitmap
+         , "ptr*", &pBitmapCrop := 0)
+      If (res)
+         warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+
+      Return pBitmapCrop
+   }
+
+   /**
+    * Capture a window's screen contents as an hBitmap.
+    * Uses WinGetPosEx for top-level windows to exclude extended borders, or WinGetPos for child windows.
+    * @param {Integer} hWnd Handle to the target window
+    * @param {Integer} NoExtendedBorder 1 to exclude the extended (DWM) border (default), 0 to include it
+    * @returns {Integer} hBitmap handle to the captured bitmap, or 0 on failure
+    */
+   Static HBitmapFromHWND(hWnd, NoExtendedBorder := 1, BW := 0) {
+      If ((GetParent(hWnd) != hWnd) OR NOT NoExtendedBorder)
+         WinGetPos(&X := 0, &Y := 0, &W := 0, &H := 0, hWnd)
+      Else
+         WinGetPosEx(&X := 0, &Y := 0, &W := 0, &H := 0, hWnd)
+      If (W > 0 AND H > 0) {
+         Area := { X: X + BW, Y: Y + BW, X2: X + W - BW, Y2: Y + H - BW, W: W - 2 * BW, H: H - 2 * BW }
+         Return this.HBitmapFromScreen(Area)
+      } Else {
+         warning("Failed to retrive window position for " hex(hWnd))
+         Return 0
+      }
+   }
+
+   /**
+    * Capture a window's contents as an hBitmap using PrintWindow.
+    * Works for windows with DPI support. Falls back to HBitmapFromScreen for
+    * legacy windows where the window DPI differs from the monitor DPI.
+    * @param {Integer} hWnd Handle to the target window
+    * @param {Integer} skipBorders 1 to use WinGetPosEx (exclude extended borders)
+    * @returns {Integer} hBitmap handle to the captured bitmap, or 0 on failure
+    */
+   Static HBitmapFromHWNDPW(hWnd, skipBorders := 1) {
+      Static PW_RENDERFULLCONTENT := 0x2
+
+      hWndDpi := WinDPI(hWnd)
+      monDpi := MonDPIunderWindow(hWnd)
+      ; Windows that DWM stretches (DPI-unaware, or system-aware on another monitor)
+      ; render at their own smaller DPI under PrintWindow, so copy them from the
+      ; screen instead: that is what the user sees. Anything on top is captured too.
+      WinGetPosEx(&X, &Y, &W, &H, hWnd)
+      If (hWndDpi != monDpi) {
+         If (W > 0 AND H > 0) {
+            Area := { X: X, Y: Y, X2: X + W, Y2: Y + H, W: W, H: H }
+            debug("DPI Different, using HBitmapFromScreen " hWndDpi " vs " monDpi)
+            Return this.HBitmapFromScreen(Area)
+         } Else {
+            warning("Failed to retrive window position for " hex(hWnd))
+            Return 0
+         }
+      }
+      ; PrintWindow draws the full window rect (GetWindowRect), which includes the
+      ; invisible resize borders (about 7 px at 100%, 9 px at 150%). Print the full
+      ; rect, then crop to the visible frame (X/Y/W/H from WinGetPosEx). The script
+      ; is per-monitor-v2 aware, so both rects are in physical pixels.
+      If !WinGetRect(&wX, &wY, &wW, &wH, hWnd) || wW <= 0 || wH <= 0 || W <= 0 || H <= 0 {
+         warning("Failed to retrive window position for " hex(hWnd))
+         Return 0
+      }
+      hdc     := GDI.GetDC(hWnd)
+      hdcMem  := GDI.CreateCompatibleDC(hdc) ; or 0 both fail
+      hFull   := GDI.CreateDIBSection(wW, wH, hdcMem)
+      obm     := GDI.SelectObject(hdcMem, hFull)
+      DllCall("PatBlt", "Ptr", hdcMem, "Int", 0, "Int", 0, "Int", wW, "Int", wH, "UInt", 0x00F00021) ; PATCOPY (white)
+
+      ; PW_CLIENTONLY (0x1) would exclude the caption; we want the whole window
+      success := this.PrintWindow(hWnd, hdcMem, PW_RENDERFULLCONTENT)
+      GDI.SelectObject(hdcMem, obm)
+      GDI.DeleteDC(hdcMem)
+      GDI.ReleaseDC(hdc, hWnd)   ; must pass the hWnd used with GetDC
+      If ( NOT success) {
+         GDI.DeleteObject(hFull)
+         MsgBox("Failed to Print Window Properly")
+         Return 0
+      }
+      ; Crop off the invisible borders (frees hFull)
+      hBitmap := this.CropHBITMAP(hFull, X - wX, Y - wY, W, H)
+      If (!hBitmap) {
+         warning("Failed to crop window capture for " hex(hWnd))
+         Return 0
+      }
+      Return hBitmap
+   }
+
+   /**
+    * Copy the contents of a window into a specified HDC using the PrintWindow API.
+    * @param {Integer} hwnd Handle to the window to print
+    * @param {Integer} hdc Handle to the destination device context
+    * @param {Integer} Flags PrintWindow flags (default: 2 = PW_RENDERFULLCONTENT)
+    * @returns {Integer} Non-zero on success, 0 on failure
+    */
+   Static PrintWindow(hwnd, hdc, Flags := 2) => DllCall("User32\PrintWindow", "Ptr", hwnd, "Ptr", hdc, "uint", Flags)
+
+   ;====================== BACKGROUND STUFF ===========================
+   /**
+    * Swap one exact pixel value for another (in place), e.g. clear pixels (0x00000000) to
+    * alpha 1 (0x01000000) so a picture can be clicked through its transparent areas, and back.
+    * @param uBitmap hBitmap or pBitmap
+    * @param fromARGB the full 32 bit value to find
+    * @param toARGB the full 32 bit value it becomes
+    * @returns {Integer} number of pixels changed
+    */
+   Static SwapPixelValue(uBitmap, fromARGB, toARGB) {
+      Return BitMap.ReplaceBitmapColor(uBitmap, fromARGB, toARGB, 1)
+   }
+   /**
+    * Make a color transparent (in place) in a premultiplied picture: pixels whose color, with
+    * their opacity taken out, is within threshold of fromRGB on each channel become exactly
+    * toARGB, partly see-through pixels included. The default 0x01000000 is see-through but
+    * still catches clicks. The anti-aliased edges next to them are unmixed: an edge pixel
+    * that is part background and part foreground keeps only its foreground share, as a
+    * partly see-through pixel, so no halo of the old background is left (see ColorToAlpha).
+    * @param uBitmap hBitmap or pBitmap
+    * @param fromRGB the color to make transparent (any alpha bits are ignored)
+    * @param {Integer} [threshold=5] per-channel tolerance (0 = exact)
+    * @param {Integer} [toARGB=0x01000000] premultiplied value for the matched pixels
+    * @param {Integer} [radius=2] edge width in pixels to unmix (0-3; 0 = background only)
+    * @param {Integer} [seedX=-1] a pixel of the picture: only the background connected to it
+    *   changes (contiguous), so the same color inside the foreground is kept; -1 = global
+    * @param {Integer} [seedY=-1]
+    * @param {Integer} [localTh=4] contiguous only: per-channel step limit between neighboring
+    *   background pixels, so the area follows gradients but stops at edges (threshold is then
+    *   the overall limit and can be looser)
+    * @param {Integer} [flatTh=-1] contiguous only: if the grown area is flat (at most 1% of it
+    *   further than flatTh from fromRGB), every pixel within flatTh of fromRGB goes too, so
+    *   holes in letters are cleared as in global mode; -1 = off
+    * @returns {Integer} number of pixels changed (pixels already equal to toARGB aren't counted)
+    */
+   Static MakeColorTransparent(uBitmap, fromRGB, threshold := 5, toARGB := 0x01000000, radius := 2, seedX := -1, seedY := -1, localTh := 4, flatTh := -1) {
+      Return BitMap.ColorToAlpha(uBitmap, fromRGB, threshold, toARGB, radius, -1, seedX, seedY, localTh, flatTh)
+   }
+   /**
+    * Replace a background color (in place) in a premultiplied picture. Pixels within threshold
+    * of fromRGB (straight color, each channel) become toRGB at their own alpha, keeping their
+    * offset from fromRGB (toRGB + (pixel - fromRGB)), so shading and noise carry over: with
+    * radius 0 this is exactly RecolorColor's RGB mode. The anti-aliased edges next to them
+    * keep their foreground share, and their background share becomes toRGB, so text and
+    * lines blend into the new color with no fringe of the old one. Light areas that are not
+    * edges are left alone (see ColorToAlpha). RecolorColor's hue mode is still the one for
+    * every shade of a color, or thin lines with no pixel close to it.
+    * @param uBitmap hBitmap or pBitmap
+    * @param fromRGB the background color (any alpha bits are ignored)
+    * @param toRGB the new background color (any alpha bits are ignored)
+    * @param {Integer} [threshold=8] per-channel tolerance (0 = exact)
+    * @param {Integer} [radius=2] edge width in pixels to unmix (0-3; 0 = background only)
+    * @param {Integer} [seedX=-1] a pixel of the picture: only the background connected to it
+    *   changes (contiguous), so the same color inside the foreground is kept; -1 = global
+    * @param {Integer} [seedY=-1]
+    * @param {Integer} [localTh=4] contiguous only: per-channel step limit between neighboring
+    *   background pixels, so the area follows gradients but stops at edges (threshold is then
+    *   the overall limit and can be looser)
+    * @param {Integer} [flatTh=-1] contiguous only: if the grown area is flat (at most 1% of it
+    *   further than flatTh from fromRGB), every pixel within flatTh of fromRGB changes too, so
+    *   holes in letters are filled as in global mode; -1 = off
+    * @returns {Integer} number of pixels changed
+    */
+   Static ReplaceBackgroundColor(uBitmap, fromRGB, toRGB, threshold := 8, radius := 2, seedX := -1, seedY := -1, localTh := 4, flatTh := -1) {
+      Return BitMap.ColorToAlpha(uBitmap, fromRGB, threshold, 0x01000000, radius, Integer(toRGB) & 0xFFFFFF, seedX, seedY, localTh, flatTh)
+   }
+   /**
+    * Recolor one color (in place) in a premultiplied picture. Pixels of any opacity match, and
+    * each keeps its own opacity; lighter, darker and anti-aliased shades of fromRGB become the
+    * same shades of toRGB.
+    * @param uBitmap hBitmap or pBitmap
+    * @param fromRGB the color to replace (any alpha bits are ignored)
+    * @param toRGB the new color (any alpha bits are ignored)
+    * @param {Integer} [threshold=8] hue: degrees (1-180) around fromRGB's hue; otherwise, or when
+    *   fromRGB is (nearly) gray and has no hue, a per-channel tolerance on the color with its
+    *   opacity taken out (0 = exact)
+    * @param {Integer} [hue=true] match by hue; grays never match by hue
+    * @returns {Integer} number of pixels changed
+    */
+   Static RecolorColor(uBitmap, fromRGB, toRGB, threshold := 8, hue := false) {
+      Return BitMap.ReplaceBitmapColor(uBitmap, fromRGB, toRGB, 2, threshold, hue)
+   }
+   /**
+    * Corner radius in pixels that DWM uses for a top-level window on Windows 11:
+    * 8 px (4 px for DWMWCP_ROUNDSMALL) at 96 DPI, scaled to the window's monitor.
+    * Returns 0 (square) on Windows 10, for maximized windows, and for
+    * DWMWCP_DONOTROUND. Snapped windows are also square but are not detected.
+    * @param {Integer} hWnd Window handle
+    * @returns {Integer} Radius in physical pixels
+    */
+   Static WindowCornerRadius(hWnd) {
+      Static DWMWA_WINDOW_CORNER_PREFERENCE := 33
+      If (StrSplit(A_OSVersion, ".")[3] < 22000)
+         Return 0
+      Try {
+         If (WinGetMinMax(hWnd) = 1)
+            Return 0
+      } Catch
+         Return 0
+      pref := 0 ; DWMWCP_DEFAULT if the query fails
+      DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hWnd, "UInt", DWMWA_WINDOW_CORNER_PREFERENCE
+         , "Int*", &pref, "UInt", 4)
+      Switch pref {
+         Case 1:  Return 0      ; DWMWCP_DONOTROUND
+         Case 3:  base := 4     ; DWMWCP_ROUNDSMALL
+         Default: base := 8     ; DWMWCP_DEFAULT / DWMWCP_ROUND
+      }
+      Return Round(base * MonDPIunderWindow(hWnd) / 96)
+   }
+   /**
+    * Make a picture entering a snip ready for layered display: if it has no alpha at
+    * all (every A = 0, e.g. a plain BitBlt copy or some clipboard sources) make it
+    * opaque; otherwise premultiply its straight alpha. Only 32bpp DIB sections are
+    * touched; other bit depths are left as they are.
+    * Call ONCE where a new picture enters (screen capture, clipboard, file), never on
+    * a picture that is already premultiplied.
+    * @param {Integer} hBitmap DIB section, modified in place
+    * @returns {Integer} Pixels changed, 0 if not a 32bpp DIB section
+    */
+   Static NormalizePictureAlpha(hBitmap) {
+      ds := tagDIBSECTION()
+      If (!hBitmap || !GDI.GetObject(hBitmap, ds.size, ds.ptr) || !ds.dsBm.bmBits || ds.dsBm.bmBitsPixel != 32)
+         Return 0
+      Return BitMap.PreMultiplyBitmap(hBitmap, -2)
+   }
+
+   ;====================== DONE BACKGROUND STUFF ===========================
+
+   /**
+    * Capture a rectangular screen area as an hBitmap using GDI BitBlt with CAPTUREBLT.
+    * @param {Object} Area Object with X, Y, W, H properties defining the screen region
+    * @param {Integer} [hInto=0] A DIB section of Area's size to copy into (reused, e.g. by a
+    *   poll timer: no allocation per capture); 0 = make a new one
+    * @returns {Integer} hBitmap handle to the captured screen bitmap (hInto when given)
+    */
+   Static HBitmapFromScreen(Area, hInto := 0) {
+      hdcScreen := GDI.GetDC(0) ; 0 makes no difference than GetDesktopWindow
+      ; Using either a DIB or Compatible bitmap is about the same, 60ms on fast computer
+      hdcMem := GDI.CreateCompatibleDC(hdcScreen)
+      hBitmap := hInto ? hInto : GDI.CreateDIBSection(Area.W, Area.H, hdcMem)
+      ogBM := GDI.SelectObject(hdcMem, hBitmap)
+      ; Copy over screen bits to memdc (all of the time is here) (get any layers as well)
+      ; 4k monitor takes 60ms which is really slow
+      ; 70 ms on orka
+      GDI.BitBlt(hdcMem, 0, 0, Area.W, Area.H, hdcScreen, Area.X, Area.Y, 0x40CC0020) ; CAPTUREBLT | SRCCOPY
+      GDI.SelectObject(hdcMem, ogBM)
+      GDI.ReleaseDC(hdcScreen)
+      GDI.DeleteDC(hdcMem)
+      Return hBitmap
+   }
+
+   /**
+    * Capture a screen area as an hBitmap and paint it into a layered window.
+    * Optionally captures from the active window instead of the screen region.
+    * @param {Object} Area Object with X, Y, W, H properties defining the region
+    * @param {Integer} hWnd Handle to the layered window to update
+    * @param {Integer} getWin 0 to capture from screen (default), 1 to capture from the active window
+    */
+   Static OverlayToLayeredWindow(Area, hWnd, getWin := 0) {
+      ;HBitmapToLayeredWindow Grab the Screen
+      hBitmap := getWin ? this.HBitmapFromHWND(WinActive("A"), 0) : this.HBitmapFromScreen(Area)
+      ; Create a new DC based on hBitmap and display it
+      hdcMem := GDI.CreateCompatibleDC()
+      ogBM := GDI.SelectObject(hdcMem, hBitmap)
+      GDI.UpdateLayeredWindow(hWnd, hdcMem, Area.X, Area.Y, Area.W, Area.H)
+      ; clean up
+      GDI.SelectObject(hdcMem, ogBM)
+      GDI.DeleteDC(hdcMem)
+      ; Release the hBitmap as well
+      GDI.DeleteObject(hBitmap)
+      Return
+   }
+
+   /**
+    * Save a pBitmap to a file or return it as a Base64-encoded string.
+    * Supports BMP, DIB, RLE, JPG/JPEG/JPE/JFIF, GIF, TIF/TIFF, and PNG formats.
+    * @param {Integer} pBitmap Handle to the source pBitmap
+    * @param {String} sOutput Destination file path including extension
+    * @param {Integer} Quality JPEG quality level 0–100 (default: 75)
+    * @param {Integer} toBase64 1 to return a Base64 string instead of writing a file (default: 0), 2 to return the binary buffer itself
+    * @returns {Integer|String|Buffer} 0 on success, a Base64 string when toBase64=1, the Buffer when toBase64=2,
+    *                           or a negative error code on failure:
+    *                           -1 unsupported extension, -2 no encoders found,
+    *                           -3 codec not found, -5 save failed,
+    *                           -6/-7 Base64 encoding error
+    */
+   Static SaveBitmapToFile(pBitmap, sOutput, Quality := 75, toBase64 := 0) {
+      _p := 0
+
+      SplitPath sOutput, , , &Extension
+      If !RegExMatch(Extension, "^(?i:BMP|DIB|RLE|JPG|JPEG|JPE|JFIF|GIF|TIF|TIFF|PNG)$")
+         Return -1
+
+      Extension := "." Extension
+      DllCall("gdiplus\GdipGetImageEncodersSize", "uint*", &nCount := 0, "uint*", &nSize := 0)
+      ci := Buffer(nSize)
+      DllCall("gdiplus\GdipGetImageEncoders", "uint", nCount, "uint", nSize, "Ptr", ci.ptr)
+      If !(nCount && nSize)
+         Return -2
+
+      pCodec := 0
+      Loop nCount {
+         sString := StrGet(NumGet(ci, (idx := (48 + 7 * A_PtrSize) * (A_Index - 1)) + 32 + 3 * A_PtrSize, "Ptr"), "UTF-16")
+         If !InStr(sString, "*" Extension)
+            Continue
+
+         pCodec := ci.ptr + idx
+         Break
+      }
+
+      If !pCodec
+         Return -3
+
+      If (Quality != 75) {
+         Quality := (Quality < 0) ? 0 : (Quality > 100) ? 100 : Quality
+         If (Quality > 90 && toBase64 = 1)
+            Quality := 90
+
+         If RegExMatch(Extension, "^\.(?i:JPG|JPEG|JPE|JFIF)$") {
+            DllCall("gdiplus\GdipGetEncoderParameterListSize", "Ptr", pBitmap, "Ptr", pCodec, "uint*", &nSize)
+            EncoderParameters := Buffer(nSize, 0)
+            DllCall("gdiplus\GdipGetEncoderParameterList", "Ptr", pBitmap, "Ptr", pCodec, "uint", nSize, "Ptr", EncoderParameters.ptr)
+            nCount := NumGet(EncoderParameters, "UInt")
+            Loop nCount {
+               elem := (24 + A_PtrSize) * (A_Index - 1) + 4 + (pad := (A_PtrSize = 8) ? 4 : 0)
+               If (NumGet(EncoderParameters, elem + 16, "UInt") = 1) && (NumGet(EncoderParameters, elem + 20, "UInt") = 6) {
+                  _p := elem + EncoderParameters.ptr - pad - 4
+                  NumPut("UInt", Quality, NumGet(NumPut("UInt", 4, NumPut("Ptr", 1, _p + 0) + 20), "Ptr"))
+                  Break
+               }
+            }
+         }
+      }
+      ; If user wants buffers only, handle that here vs saving to a file
+      If (toBase64 >= 1) {
+         ; part of the function extracted from ImagePut by iseahound
+         ; https://www.autohotkey.com/boards/viewtopic.php?f=6&t=76301&sid=bfb7c648736849c3c53f08ea6b0b1309
+         ; fDeleteOnRelease=true: releasing the stream frees hData, never GlobalFree it ourselves
+         If DllCall("ole32\CreateStreamOnHGlobal", "Ptr", 0, "int", true, "Ptr*", &pStream := 0) || !pStream
+            Return -6
+         If (_E := DllCall("gdiplus\GdipSaveImageToStream", "Ptr", pBitmap, "Ptr", pStream, "Ptr", pCodec, "Ptr", _p)) {
+            ObjRelease(pStream)
+            Return -6
+         }
+         ; Seek to end (STREAM_SEEK_END = 2) for the bytes actually written,
+         ; GlobalSize would report the larger allocated block size
+         ComCall(5, pStream, "Int64", 0, "UInt", 2, "UInt64*", &nSize := 0)
+         If DllCall("ole32\GetHGlobalFromStream", "Ptr", pStream, "Ptr*", &hData := 0) || !nSize {
+            ObjRelease(pStream)
+            Return -6
+         }
+         pData := DllCall("GlobalLock", "Ptr", hData, "Ptr")
+         bin := Buffer(nSize, 0)
+         DllCall("RtlMoveMemory", "Ptr", bin.ptr, "Ptr", pData, "Ptr", nSize)
+         DllCall("GlobalUnlock", "Ptr", hData)
+         ObjRelease(pStream)
+
+         If (toBase64 = 2) {
+            ; Just return the binary data
+            ; raw binary Buffer — .Ptr / .Size ready for PngMeta.WriteChunks
+            Return bin
+         } Else {
+            ; Using CryptBinaryToStringA saves about 2MB in memory.
+            Return BitMap.BinaryToBase64(bin, bin.Size)
+         }
+      }
+
+      _E := DllCall("gdiplus\GdipSaveImageToFile", "Ptr", pBitmap, "WStr", sOutput, "Ptr", pCodec, "Ptr", _p)
+      Return _E ? -5 : 0
+   }
+   /**
+    * Encode a raw memory block to an ASCII base64 string.
+    * @param ptr Pointer to the raw binary data
+    * @param size Size in bytes of the data at ptr
+    * @param flags CryptBinaryToString flags (default: CRYPT_STRING_BASE64 | no CRYPT_STRING_NOCRLF)
+    * @returns {String | Integer} base64 string, or negative error code
+    */
+   Static BinaryToBase64(ptr, size, flags := 0x40000001) {
+      if (NOT size)
+         return ""
+      ; Get buffer size
+      If !DllCall("Crypt32.dll\CryptBinaryToStringA"
+         , "Ptr", ptr
+         , "uint", size
+         , "uint", flags
+         , "Ptr", 0
+         , "uint*", &base64Length := 0)
+         Return -1
+
+      If (NOT base64Length)
+         Return -1
+      ; do the conversion
+      out := Buffer(base64Length, 0)
+      If !DllCall("Crypt32.dll\CryptBinaryToStringA"
+         , "Ptr", ptr
+         , "uint", size
+         , "uint", flags
+         , "Ptr", out.Ptr
+         , "uint*", &base64Length)
+         Return -2
+
+      Return StrGet(out.Ptr, base64Length, "CP0")
+   }
+   /**
+    * Decode a base64 string to a raw Buffer.
+    * @param base64Str Base64-encoded string (native AHK string, UTF-16)
+    * @param flags CryptStringToBinary flags (default: CRYPT_STRING_BASE64)
+    * @returns {Buffer} Buffer of decoded bytes, or empty if failed
+    */
+   Static Base64ToBinary(base64Str, flags := 0x00000001) {
+      If (NOT StrLen(base64Str))
+         Return Buffer(0)
+
+      If !DllCall("Crypt32.dll\CryptStringToBinaryW"
+         , "Ptr", StrPtr(base64Str)
+         , "uint", 0
+         , "uint", flags
+         , "Ptr", 0
+         , "uint*", &nSize := 0
+         , "Ptr", 0
+         , "Ptr", 0)
+         Return -1
+
+      If (NOT nSize)
+         Return -2
+
+      buf := Buffer(nSize, 0)
+      If !DllCall("Crypt32.dll\CryptStringToBinaryW"
+         , "Ptr", StrPtr(base64Str)
+         , "uint", 0
+         , "uint", flags
+         , "Ptr", buf.Ptr
+         , "uint*", &nSize
+         , "Ptr", 0
+         , "Ptr", 0)
+         Return -3
+
+      Return buf
+   }   
+   /**
+    * Convert a raw PNG base64 string back into a pBitmap (Untested)
+    * @param base64Str Encoded string (same as calling SaveBitmapToFile with toBase64 set to 1)
+    * @returns GDI+ pBitmap, delete when done 
+    */
+   Static LoadBitmapFromBase64(base64Str) {
+      ; get required buffer size first
+      bin := BitMap.Base64ToBinary(base64Str)
+      If (NOT IsObject(bin))
+         Return bin
+
+      if (NOT bin.size)
+         Return -5
+
+      pStream := DllCall("Shlwapi\SHCreateMemStream", "Ptr", bin.ptr, "uint", bin.Size, "Ptr")
+      If !pStream
+         Return -6
+
+      _E := DllCall("gdiplus\GdipCreateBitmapFromStream", "Ptr", pStream, "Ptr*", &pBitmap := 0)
+      ObjRelease(pStream)
+
+      If (_E || !pBitmap)
+         Return -7
+
+      Return pBitmap
+   }
+   /**
+    * Scale a pBitmap to a new size using highest-quality GDI+ settings (HighQualityBicubic).
+    * The input pBitmap is disposed after scaling.
+    * Based on iseahound's ImagePut library.
+    * @param {Integer} TpBitmap Handle to the source pBitmap (disposed on return)
+    * @param {Float|Array} scale Numeric scale factor (e.g. 0.5, 2.0), or a two-element array
+    *                            [width, height] where one element may be 0 to compute proportionally
+    * @param {Integer} direction 0 = scale always (default), >0 = upscale only, <0 = downscale only
+    * @returns {Integer} pBitmap handle to the new scaled bitmap, or the original if no scaling occurred
+    */
+   Static BitmapScale(TpBitmap, scale, direction := 0) {
+      If not (IsObject(scale) && ((scale[1] ~= "^\d+$") || (scale[2] ~= "^\d+$")) || (scale ~= "^\d+(\.\d+)?$"))
+         Throw Error("Invalid scale.")
+
+      ; Get Bitmap width, height, and format.
+      GDIp.GetImageDimensions(TpBitmap, &width, &height)
+      GDIp.GetImagePixelFormat(TpBitmap, &pformat)
+
+      If IsObject(scale) {
+         safe_w := (scale[1] > 0) ? scale[1] : Ceil(width / height * scale[2])
+         safe_h := (scale[2] > 0) ? scale[2] : Ceil(height / width * scale[1])
+      } Else {
+         safe_w := Ceil(width * scale)
+         safe_h := Ceil(height * scale)
+      }
+
+      ; Avoid drawing if scale is 0.
+      If (safe_w = 0 OR safe_h = 0)
+         Return TpBitmap
+
+      ; Avoid drawing if no changes detected.
+      If (safe_w = width AND safe_h = height)
+         Return TpBitmap
+
+      ; Force upscaling.
+      If (direction > 0 and (safe_w < width AND safe_h < height))
+         Return TpBitmap
+
+      ; Force downscaling.
+      If (direction < 0 and (safe_w > width AND safe_h > height))
+         Return TpBitmap
+
+      ; Create a new bitmap and get the graphics context.
+      DllCall("gdiplus\GdipCreateBitmapFromScan0"
+         , "int", safe_w, "int", safe_h, "int", 0, "int", pformat, "ptr", 0, "ptr*", &pBitmapScale := 0)
+      pGraphics := GDIp.GraphicsFromImage(pBitmapScale)
+
+      ; Set settings in graphics context.
+      ; https://photosauce.net/blog/post/image-scaling-with-gdi-part-3-drawimage-and-the-settings-that-affect-it
+      GDIp.SetPixelOffsetMode(pGraphics,2) ; High Quallity.
+      GDIp.SetCompositingMode(pGraphics,1) ; Overwrite/SourceCopy, skip blending.
+      GDIp.SetInterpolationMode(pGraphics, 7)
+
+      ; Draw Image.
+      ImageAttr := GDIp.CreateImageAttributes()
+      GDIp.SetImageAttributesWrapMode(ImageAttr, 3) ; WrapModeTileFlipXY
+
+      DllCall("gdiplus\GdipDrawImageRectRectI"
+         , "ptr", pGraphics
+         , "ptr", TpBitmap
+         , "int", 0, "int", 0, "int", safe_w, "int", safe_h ; destination rectangle
+         , "int", 0, "int", 0, "int", width, "int", height ; source rectangle
+         , "int", 2
+         , "ptr", ImageAttr
+         , "ptr", 0
+         , "ptr", 0)
+      GDIp.DisposeImageAttributes(ImageAttr)
+
+      ; Clean up the graphics context.
+      GDIp.DeleteGraphics(pGraphics)
+      GDIp.DisposeImage(TpBitmap)
+
+      Return pBitmapScale
+   }
+
+   /**
+    * Blur a pBitmap by two-step reduction and enlargement using GDI+.
+    * The input pBitmap is disposed after blurring.
+    * Fixed to use TileFlipXY wrap mode to prevent phantom border artifacts.
+    * Based on Marius Șucan's GDIP_ALL library.
+    * @param {Integer} TpInputBitmap Handle to the source pBitmap (disposed on return)
+    * @param {Integer} BlurAmount Blur intensity from 1 (least) to 100 (most)
+    * @param {Integer} usePARGB 1 to use pre-multiplied ARGB pixel format (default: 0)
+    * @returns {Integer} pBitmap handle to the new blurred bitmap, or the original if blurring was skipped
+   ; Marius Șucan - GDIP_ALL library
+   ; Fixed to force XYWrap mode to prevent the drawing of a phantom border
+   ; https://photosauce.net/blog/post/image-scaling-with-gdi-part-3-drawimage-and-the-settings-that-affect-it
+   ; https://stackoverflow.com/questions/1890605/ghost-borders-ringing-when-resizing-in-gdi    */
+   Static BlurBitmap(TpInputBitmap, BlurAmount) {
+      Static TileFlipXY := 3
+      BlurAmount := Round(BlurAmount)
+      If (BlurAmount > 100) || (BlurAmount < 1) {
+         warning("Blur Value outside of range 1-100" BlurAmount)
+         Return TpInputBitmap
+      }
+      ; Poor mans Blur
+      ; Two Step reduce/enlarge back to blur it
+      GDIp.GetImagePixelFormat(TpInputBitmap, &PixelFormat := 0)
+      GDIp.GetImageDimensions(TpInputBitmap, &sWidth := 0, &sHeight := 0)
+      If (sWidth = 0 OR sHeight = 0) {
+         warning("Failed to get bitmap dimensions" sWidth " " sHeight)
+         Return TpInputBitmap
+      }
+      ; Make blurring somewhat adaptive for smaller input sizes
+      dWidth := dHeight := 0
+      While BlurAmount > 1 AND (dHeight <= 6 OR dWidth <= 6) {
+         dWidth := sWidth // BlurAmount
+         dHeight := sHeight // BlurAmount
+         BlurAmount--
+      }
+      If (dHeight < 2 AND dWidth < 2)
+         Return TpInputBitmap
+
+      ; TFW When we resize don't bunch up at the border
+      attrib := GDIp.CreateImageAttributes()
+      GDIp.SetImageAttributesWrapMode(attrib, TileFlipXY)
+
+      ;Intermediate smaller bitmap
+      pTinyBitmap := GDIp.CreateBitmap(dWidth, dHeight, PixelFormat)
+      gTiny       := GDIp.GraphicsFromImage(pTinyBitmap)
+      ; Added these per web site recommendations
+      GDIp.SetPixelOffsetMode(gTiny, 2)    ; Half pixel offset.
+      GDIp.SetCompositingMode(gTiny, 1)   ; Overwrite/SourceCopy.
+      GDIp.SetInterpolationMode(gTiny, 6) ; InterpolationModeHighQualityLinear (was bicubic but had artifacts in blur)
+      ; Make larger image into smaller image
+      GDIp.DrawImage(gTiny, TpInputBitmap, 0, 0, dWidth, dHeight, 0, 0, sWidth, sHeight, , , attrib)
+      GDIp.DeleteGraphics(gTiny)
+
+      ; Resulting larger bitmap (same as input)
+      pResultBitmap := GDIp.CreateBitmap(sWidth, sHeight, PixelFormat)
+      gFull := GDIp.GraphicsFromImage(pResultBitmap)
+      GDIp.SetPixelOffsetMode(gFull, 2)
+      GDIp.SetCompositingMode(gFull, 1)
+      GDIp.SetInterpolationMode(gFull, 6)
+      ; Map smaller image back into larger image, will be blured
+      GDIp.DrawImage(gFull, pTinyBitmap, 0, 0, sWidth, sHeight, 0, 0, dWidth, dHeight, , , attrib)
+      GDIp.DeleteGraphics(gFull)
+
+      ; Clean up input and resulting bitmaps and attribute
+      GDIp.DisposeImage(pTinyBitmap)
+      GDIp.DisposeImage(TpInputBitmap)
+      GDIp.DisposeImageAttributes(attrib)
+      Return pResultBitmap
+   }
+
+   /**
+    * Apply a Gaussian blur effect to a pBitmap in place using GdipBitmapApplyEffect.
+    * @param {Integer} pBitmap Handle to the pBitmap to blur (modified in place)
+    * @param {Float} Radius Convolution kernel blur radius (0–255)
+    * @param {Integer} paramB 0 for clean edges (default), 1 to expand edges
+    * @returns {Integer} pBitmap on success, or a negative GDI+ error code on failure
+    */
+   Static GaussianBlur(pBitmap, Radius, paramB := 0) => this.ApplyEffect(1, pBitmap, Radius, paramB)
+
+   /**
+    * Sharpen a pBitmap in place using GdipBitmapApplyEffect.
+    * @param {Integer} pBitmap Handle to the pBitmap to sharpen (modified in place)
+    * @param {Float} Radius Sharpen kernel radius (0–255)
+    * @param {Float} Amount Sharpen amount (0–100, default: 0)
+    * @returns {Integer} pBitmap on success, or a negative GDI+ error code on failure
+    */
+   Static Sharpen(pBitmap, Radius, Amount := 0) => this.ApplyEffect(2, pBitmap, Radius, Amount)
+
+   /**
+    * Convert a pBitmap to greyscale in place using GdipBitmapApplyEffect.
+    * @param {Integer} pBitmap Handle to the pBitmap to convert (modified in place)
+    * @returns {Integer} pBitmap on success, or a negative GDI+ error code on failure
+    */
+   Static GreyScale(pBitmap) => this.ApplyEffect(6, pBitmap, 0, -100, 0)
+
+   /**
+    * Adjust the contrast of a pBitmap in place using GdipBitmapApplyEffect.
+    * @param {Integer} pBitmap Handle to the pBitmap to adjust (modified in place)
+    * @param {Integer} Amount Contrast adjustment amount (-100 to 100)
+    * @returns {Integer} pBitmap on success, or a negative GDI+ error code on failure
+    */
+   Static Contrast(pBitmap, Amount) => this.ApplyEffect(5, pBitmap, 0, Amount)
+
+   /*
+   From: Marius Șucan: https://github.com/marius-sucan/AHK-GDIp-Library-Compilation
+   whichFX options:
+   1 - Blur
+          paramA - radius [0, 255]
+          paramB - bool [0, 1]
+   2 - Sharpen
+          paramA - radius [0, 255]
+          paramB - amount [0, 100]
+   3 - ! ColorMatrix
+   4 - ! ColorLUT
+   5 - BrightnessContrast
+          paramA - brightness [-255, 255]
+          paramB - contrast [-100, 100]
+   6 - HueSaturationLightness
+          paramA - hue [-180, 180]
+          paramB - saturation [-100, 100]
+          paramC - light [-100, 100]
+   7 - LevelsAdjust
+          paramA - highlights [0, 100]
+          paramB - midtones [-100, 100]
+          paramC - shadows [0, 100]
+   8 - Tint
+          paramA - hue [-180, 180]
+          paramB - amount [0, 100]
+   9 - ColorBalance
+          paramA - Cyan / Red [-100, 100]
+          paramB - Magenta / Green [-100, 100]
+          paramC - Yellow / Blue [-100, 100]
+   10 - ! RedEyeCorrection
+   11 - ColorCurve
+          paramA - Type of adjustments [0, 7]
+                   0 - AdjustExposure         [-255, 255]
+                   1 - AdjustDensity          [-255, 255]
+                   2 - AdjustContrast         [-100, 100]
+                   3 - AdjustHighlight        [-100, 100]
+                   4 - AdjustShadow           [-100, 100]
+                   5 - AdjustMidtone          [-100, 100]
+                   6 - AdjustWhiteSaturation  [0, 255]
+                   7 - AdjustBlackSaturation  [0, 255]
+   
+         paramB - Apply ColorCurve on channels [1, 4]
+                   1 - Red
+                   2 - Green
+                   3 - Blue
+                   4 - All channels
+   
+         paramC - An adjust value within range according to paramA
+   
+   Effects marked with "!" are not yet implemented.
+   Through ParamA, ParamB and ParamC, the effects can be controlled.
+   Function written by Marius Șucan. Many thanks to Drugwash for the help provided,
+   */
+   /**
+    * Create, apply, and dispose of a GDI+ effect on a pBitmap in place.
+    * Supports Blur, Sharpen, BrightnessContrast, HueSaturationLightness,
+    * LevelsAdjust, Tint, ColorBalance, and ColorCurve effects.
+    * Based on Marius Șucan's GDIp library.
+    * @param {Integer} Effect Effect index (1–11; see the whichFX table above for details)
+    * @param {Integer} pBitmap Handle to the pBitmap to modify (modified in place)
+    * @param {Number} param1 Primary effect parameter (interpretation depends on Effect)
+    * @param {Number} param2 Secondary effect parameter (interpretation depends on Effect)
+    * @param {Number} param3 Tertiary effect parameter for effects that require it (default: 0)
+    * @returns {Integer} pBitmap on success, or a negative GDI+ error code on failure
+    */
+   Static ApplyEffect(Effect, pBitmap, param1, param2, param3 := 0) {
+      Static strCLIS := [
+         "{633C80A4-1843-482b-9EF2-BE2834C5FDD4}",
+         "{63CBF3EE-C526-402c-8F71-62C540BF5142}",
+         "{718F2615-7933-40e3-A511-5F68FE14DD74}",
+         "{A7CE72A9-0F7F-40d7-B3CC-D0C02D5C3212}",
+         "{D3A1DBE1-8EC4-4c17-9F4C-EA97AD1C343D}",
+         "{8B2DD6C3-EB07-4d87-A5F0-7108E26A9C5F}",
+         "{99C354EC-2A31-4f3a-8C34-17A803B33A25}",
+         "{1077AF00-2848-4441-9489-44AD4C2D7A2C}",
+         "{537E597D-251E-48da-9664-29CA496B70F8}",
+         "{74D29D05-69A4-4266-9549-3CC52836B632}",
+         "{DD6A0022-58E4-4a67-9D9B-D48EB881A53D}"]
+
+      If (strEffect := strCLIS.Get(Effect, 0)) {
+         eFXguid := this.CLSIDFromString(strEffect)
+         passes := 1
+         ; 64 bit only
+         If (E := DllCall("gdiplus\GdipCreateEffect", "Ptr", eFXguid.Ptr, "Ptr*", &pEffect := 0)) {
+            warning("Error " E " in GdipCreateEffect")
+            Return -E
+         }
+         FXparams := Buffer(16, 0)
+         Switch Effect {
+            Case 1:  ; Gaussian Blur @20 blue changes
+               ; NOTE - convolution kernal jumps at 20, so keep below 20 and run multiple passes
+               passes := (param1 // 19 + 1)
+               param1 := param1 / passes
+               NumPut("Float", param1, "Int", param2, FXparams)   ; BlurParams {float radius; BOOL expandEdge}
+            Case 2:  ; Sharpen
+               NumPut("Float", param1, "Float", param2, FXparams)
+            Case 5, 8:
+               NumPut("Int", param1, "Int", param2, FXparams)
+            Case 6, 7, 9, 11: ; color change
+               NumPut("Int", param1, "Int", param2, "Int", param3, FXparams)
+            Default:
+               GDIp.DisposeEffect(pEffect)
+               warning("Unimplemented Effect " Effect)
+               Return -1
+         }
+         DllCall("gdiplus\GdipGetEffectParameterSize", "Ptr", pEffect, "Uint*", &FXsize := 0)
+         If (E := DllCall("gdiplus\GdipSetEffectParameters", "Ptr", pEffect, "Ptr", FXparams.Ptr, "UInt", FXsize)) {
+            warning("Error " E " in GdipSetEffectParameters")
+            GDIp.DisposeEffect(pEffect)
+            Return -E
+         }
+         ; Area to be modified is entire image (RectF)
+         ; GDIp.GetImageDimensions(pBitmap, &Width, &Height)
+         ; GDIp.CreateRectF(&RectF := 0, 0, 0, Width, Height)
+         ; Apply in-place
+         Loop passes {
+            E := DllCall("gdiplus\GdipBitmapApplyEffect"
+               , "Ptr", pBitmap
+               , "Ptr", pEffect
+               , "Ptr", 0 ; RectF.Ptr ; Can also use 0 for entire image
+               , "Ptr", 0
+               , "Ptr", 0
+               , "Ptr", 0)
+            If E   ; stop on the first failing pass so the error isn't overwritten
+               Break
+         }
+         GDIp.DisposeEffect(pEffect)
+         If E {
+            warning("Error " E " in GdipBitmapApplyEffect")
+            Return -E
+         }
+         Return pBitmap
+      } Else {
+         warning("Invalid Effect " Effect)
+         Return -1
+      }
+   }
+
+   /**
+    * Apply a color matrix transformation to a pBitmap in place using GdipBitmapApplyEffect.
+    * @param {Integer} pBitmap Handle to the pBitmap to transform (modified in place)
+    * @param {Integer} numEffect Transformation type:
+    *                            1 = Invert (default; premultiplied pixels: A - C),
+    *                            2 = Greyscale (perceptual weights),
+    *                            3 = B&W high contrast
+    * @returns {Integer} pBitmap on success, or a negative GDI+ error code on failure
+    */
+   Static TransformBitmap(pBitmap, numEffect) {
+      Static ColorMatrixEffectGuid := "{718F2615-7933-40e3-A511-5F68FE14DD74}"
+      Static eFXguid := this.CLSIDFromString(ColorMatrixEffectGuid)
+      ; 64 bit only
+      If (E := DllCall("gdiplus\GdipCreateEffect", "Ptr", eFXguid.Ptr, "Ptr*", &pEffect := 0)) {
+         warning("Error " E " in GdipCreateEffect")
+         Return -E
+      }
+
+      Switch numEffect {
+         ; B&W hight contrast
+         Case 3:
+            transformMatrix := [
+               1.5, 1.5, 1.5, 0.0, 0.0,
+               1.5, 1.5, 1.5, 0.0, 0.0,
+               1.5, 1.5, 1.5, 0.0, 0.0,
+               0.0, 0.0, 0.0, 1.0, 0.0,
+               -1.0, -1.0, -1.0, 0.0, 1.0]
+         ; Grayscale (visual)
+         Case 2:
+            transformMatrix := [
+               0.299, 0.299, 0.299, 0.0, 0.0,
+               0.587, 0.587, 0.587, 0.0, 0.0,
+               0.114, 0.114, 0.114, 0.0, 0.0,
+               0.0, 0.0, 0.0, 1.0, 0.0,
+               0.0, 0.0, 0.0, 0.0, 1.0]
+         ; Invert as default. Snip pictures are premultiplied, so each channel becomes
+         ; A - C (the alpha row feeds the colors), not 255 - C: a partly see-through
+         ; pixel stays valid (no channel above alpha), a clear one stays clear, and an
+         ; opaque one is the same as 255 - C
+         Default:
+            transformMatrix := [
+               -1, 0.0, 0.0, 0.0, 0.0,
+               0.0, -1, 0.0, 0.0, 0.0,
+               0.0, 0.0, -1, 0.0, 0.0,
+               1.0, 1.0, 1.0, 1.0, 0.0,
+               0.0, 0.0, 0.0, 0.0, 1.0]
+      }      
+      ColorMatrixBuf := GDIp.GetMatrixBuffer(transformMatrix)
+
+      If (E := DllCall("gdiplus\GdipSetEffectParameters"
+         , "Ptr", pEffect
+         , "Ptr", ColorMatrixBuf.Ptr
+         , "UInt", ColorMatrixBuf.Size)) {
+         warning("Error " E " in GdipSetEffectParameters")
+         GDIp.DisposeEffect(pEffect)
+         Return -E
+      }
+      ; Area to be modified is entire image (RectF)
+      ; GDIp.GetImageDimensions(pBitmap, &Width, &Height)
+      ; GDIp.CreateRectF(&RectF := 0, 0, 0, Width, Height)
+
+      ; Apply in-place
+      E := DllCall("gdiplus\GdipBitmapApplyEffect"
+         , "Ptr", pBitmap
+         , "Ptr", pEffect
+         , "Ptr", 0 ;RectF.Ptr
+         , "Ptr", 0
+         , "Ptr", 0
+         , "Ptr", 0)
+
+      GDIp.DisposeEffect(pEffect)
+      If E {
+         warning("Error " E " in GdipBitmapApplyEffect")
+         Return -E
+      }
+      Return pBitmap         
+   }
+
+   /**
+    * Convert a CLSID/IID string to a 16-byte CLSID Buffer.
+    * @param {String} IID GUID string in the form "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}"
+    * @returns {Buffer} 16-byte Buffer containing the binary CLSID
+    * @throws {Error} If CLSIDFromString fails
+    */
+   Static CLSIDFromString(IID) {
+      Local CLSID := Buffer(16), res
+      If res := DllCall("ole32\CLSIDFromString", "WStr", IID, "Ptr", CLSID, "UInt")
+         Throw Error("CLSIDFromString failed. Error: " . Format("{:#x}", res))
+      Return CLSID
+   }
+   /**
+    * Whether a DIB section's rows are stored top-down (first row in memory is the top of the
+    * picture). GetObject reports a top-down DIB's height as positive, so it is found out by
+    * writing a probe color into the first pixel in memory and reading pixel 0,0 back through
+    * a DC; the pixel is restored.
+    * @param hBitmap a DIB section (32 bpp)
+    * @returns {Integer} true if top-down (also for a picture of one row), false if bottom-up
+    */
+   Static IsDIBTopDown(hBitmap) {
+      info := BitMap.GetDIBSectionInfo(hBitmap)
+      If (info.dh < 0)
+         Return true
+      If (info.h < 2 OR NOT info.ptr)
+         Return true
+      hDC := GDI.CreateCompatibleDC()
+      If NOT (oldBm := GDI.SelectObject(hDC, hBitmap)) {
+         ; Selected into another DC: can't probe, assume the usual bottom-up
+         GDI.DeleteDC(hDC)
+         Return false
+      }
+      GDI.GdiFlush()
+      cTop := GDI.GetPixel(hDC, 0, 0), cBottom := GDI.GetPixel(hDC, 0, info.h - 1)
+      ; A probe color (COLORREF 0x00BBGGRR) that neither corner already has
+      probe := 0x123456
+      If (probe = cTop OR probe = cBottom)
+         probe := 0x654321
+      If (probe = cTop OR probe = cBottom)
+         probe := 0xA5C3E1
+      first := NumGet(info.ptr, 0, "UInt")
+      ; Memory is B,G,R,A: as a UInt 0xAARRGGBB
+      NumPut("UInt", (first & 0xFF000000) | ((probe & 0xFF) << 16) | (probe & 0xFF00) | ((probe >> 16) & 0xFF), info.ptr, 0)
+      topDown := (GDI.GetPixel(hDC, 0, 0) = probe)
+      NumPut("UInt", first, info.ptr, 0)
+      GDI.SelectObject(hDC, oldBm)
+      GDI.DeleteDC(hDC)
+      Return topDown
+   }
+   ; Returns {ptr, stride, w, h} for an hBitmap created via CreateDIBSection.
+   ; Throws if hBitmap is not a DIB section (bmBits will be 0).
+   ; This can be used to handle the bits directly in an hBitmap like we do for a pBitmap in mcode examples
+   ; BUG - is not returning +/- to indicate bottom up or top down DIB
+   Static GetDIBSectionInfo(hBitmap) {
+      ds  := tagDIBSECTION()
+      If ((size := GDI.GetObject(hBitmap, ds.Size, ds.Ptr)) == 0)
+         warning("hBitmap Returned 0 size, error=" A_LastError)
+      if (size != ds.Size)
+         warning("Struc Size Mismatch, size=" size ", ds.Size=" ds.Size)
+      return {ptr: ds.dsBm.bmBits, stride: ds.dsBm.bmWidthBytes, w: ds.dsBm.bmWidth, h: ds.dsBm.bmHeight, dh : ds.dsBmih.biHeight}
+   }
+
+   /**
+    * Return the type of bitmap based on a handle
+    * @param handle either hBitmap or pBitmap handle
+    * @returns {String} 
+    */
+   Static getImageType(handle) {
+      static bm := Buffer(100, 0)
+      result := DllCall("GetObject", "Ptr", handle, "Int", bm.Size, "Ptr", bm)
+      If (result > 0) {
+         Return "hBitmap"
+      } Else {
+         result := DllCall("gdiplus\GdipGetImageType", "Ptr", handle, "Int*", &imgType := 0)
+         If (result == 0 and imgType == 1)  ; Ok for pBitmap
+            Return "pBitmap"
+         Else
+            Return "unknown"
+      }
+   }
+   /**
+    * Return a new GDI+ Bitmap scaled to WxH. Caller owns the returned
+    * pBitmap (and the original) and must GDIp.DisposeImage both when done --
+    * this does not free the source, matching BitMap.Rotate/Flip.
+    * @param pBitmap - Source GDI+ Bitmap pointer
+    * @param W/H - Target pixel dimensions
+    * @param Quality - GDI+ InterpolationMode constant (default 3 = Bilinear;
+    *   7 = HighQualityBicubic for a final/committed resize)
+    * @returns {Integer} New pBitmap, or 0 on failure
+    */
+   static ResizePBitmap(pBitmap, W, H, Quality := 3) {
+      if (W <= 0 || H <= 0)
+         return 0
+      GDIp.GetImagePixelFormat(pBitmap, &pixFormat:=0)
+      DllCall("gdiplus\GdipCreateBitmapFromScan0"
+         , "int", W, "int", H, "int", 0, "int", pixFormat, "ptr", 0, "ptr*", &pResult := 0)
+      if !pResult
+         return 0
+
+      DllCall("gdiplus\GdipGetImageGraphicsContext", "ptr", pResult, "ptr*", &hGraphics := 0)
+      if !hGraphics {
+         DllCall("gdiplus\GdipDisposeImage", "ptr", pResult)
+         return 0
+      }
+
+      DllCall("gdiplus\GdipSetInterpolationMode", "ptr", hGraphics, "int", Quality)
+      status := DllCall("gdiplus\GdipDrawImageRectI"
+         , "ptr", hGraphics, "ptr", pBitmap, "int", 0, "int", 0, "int", W, "int", H)
+      DllCall("gdiplus\GdipDeleteGraphics", "ptr", hGraphics)
+
+      if (status != 0) {  ; GDI+ Status.Ok == 0
+         DllCall("gdiplus\GdipDisposeImage", "ptr", pResult)
+         return 0
+      }
+      Return pResult
+   }
+   /**
+    * Return a new HBITMAP containing hBitmap's content rescaled to WxH.
+    * Caller owns the returned handle (GDI.DeleteObject it when done).
+    * The bitmap is premultiplied ARGB (picture shapes) and so is the result: GDI+ is told so
+    * (PARGB in, PARGB out). Read as straight ARGB, the scaled edges of a picture with
+    * transparency had colors brighter than their alpha: a pale outline when it was shown or
+    * exported at another size.
+    * @param hBitmap - Source HBITMAP, left untouched
+    * @param W/H - Target pixel dimensions
+    * @param Quality - GDI+ InterpolationMode constant
+    * @returns {Integer} New HBITMAP, or 0 on failure
+    */
+   static ResizeHBITMAP(hBitmap, W, H, Quality := 7) {
+      If (W <= 0 || H <= 0) {
+         warning("Invalid H or W " W " " H)
+         Return 0
+      }
+      If !(srcPBitmap := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap, true, 0xE200B)) {   ; PARGB
+         warning("WrapARGBBitmapFromHBITMAP Failed to wrap hBitmap")
+         Return 0
+      }
+      destPBitmap := GDIp.CreateBitmap(W, H, 0xE200B) ; PixelFormat32bppPARGB, premultiplied
+      if (!destPBitmap){
+         warning("CreateBitmap Failed to create bitmap")
+         GDIp.DisposeImage(srcPBitmap)
+         return 0
+      }
+      pGraphics := GDIp.GraphicsFromImage(destPBitmap)
+      GDI.GetHBitmapDimensions(hBitmap, &srcW, &srcH)
+      GDIp.SetCompositingMode(pGraphics,1) ; Overwrite/SourceCopy, skip blending.
+      GDIp.SetInterpolationMode(pGraphics, Quality)
+      GDIp.SetPixelOffsetMode(pGraphics,2) ; High Quallity.
+      ImageAttr := GDIp.CreateImageAttributes()
+      GDIp.SetImageAttributesWrapMode(ImageAttr, 3) ; WrapModeTileFlipXY
+
+      ; Rescale the image here
+      res := DllCall("gdiplus\GdipDrawImageRectRectI"
+         , "ptr", pGraphics
+         , "ptr", srcPBitmap
+         , "int", 0, "int", 0, "int", W, "int", H          ; dest rect
+         , "int", 0, "int", 0, "int", srcW, "int", srcH     ; source rect — need GdipGetImageWidth/Height on srcPBitmap first
+         , "int", 2                                          ; UnitPixel
+         , "ptr", ImageAttr
+         , "ptr", 0, "ptr", 0)
+      GDIp.DisposeImageAttributes(ImageAttr)
+      GDIp.DeleteGraphics(pGraphics)
+      If (res) {
+         warning("Failed to scale image " GDIp.TranslateErrorCode(res))
+         hResult := 0
+      } Else {
+         hResult := GDIp.CreateARGBHBITMAPFromBitmap(destPBitmap, true, 0xE200B)   ; premultiplied out
+      }
+      GDIp.DisposeImage(destPBitmap)
+      GDIp.DisposeImage(srcPBitmap)
+
+      Return hResult
+   }
+
+   ;====================== MCODE (machine code) ROUTINES ===========================
+   ; Methods that call the MCode class (Lib/clsMCode.ahk2, sources in MCode/*.c)
+
+   
+   /**FindExtent
+    * Search outward from an ARGB HBitmap and find the last known coordinates that contain pixel data
+    * Used to include wide lines while drawing. Pad the values and adjust for DIB Padding
+    * @param {Integer} hBitmap Handle to the source pBitmap
+    * @param {Integer} x1,x2,w,h Initial coordinates (adjusted for offset) of known pixels
+    * @param {Integer} pad Space to add to the coordinates for resizing later
+    * @param {Integer} offset Amount the input coordinates are translated in the DIB (X, and Y
+    *   too unless offsetY is given)
+    * @param {Integer} [offsetY] Amount the input Y coordinates are translated in the DIB
+    * @returns {Integer} Updated x1, x2, y1, y2 coordinates with padding. Edge is true when
+    *   the pixels found reach the bitmap's edge (they may go on past it: clipped)
+    */
+   Static FindExtent(hBitmap, x1, y1, w, h, pad := 0, offset := 0, offsetY?) {
+      offY := offsetY ?? offset
+      ; Save OG starting points for later
+      hx1 := x1, hy1 := y1, hx2 := x1 + w, hy2 := y1 + h
+      ; Shift the coordinates into true DIB coordinates for the search
+      x1 += offset, y1 += offY, x2 := x1 + w, y2 := y1 + h
+      If (MCode.FindExtent(hBitmap, &x1, &x2, &y1, &y2, 0) = "")
+         Return 0
+      bndBx := {}
+      ; Put coordinates back into original coordinates and pad them
+      bndBx.X1 := X1 - offset - pad
+      bndBx.X2 := X2 - offset + pad
+      bndBx.Y1 := Y1 - offY - pad
+      bndBx.Y2 := Y2 - offY + pad
+      ; new shape dimension with padding
+      bndBx.W := bndBx.X2 - bndBx.X1 + 1
+      bndBx.H := bndBx.Y2 - bndBx.Y1 + 1
+      ; Also real positive padding needed between initial pixel data and expanded pixel data + input padding
+      bndBx.L := abs(hX1 - bndBx.X1) ; pos
+      bndBx.T := abs(hY1 - bndBx.Y1) ; pos
+      bndBx.R := abs(hX2 - bndBx.X2) ; pos
+      bndBx.B := abs(hY2 - bndBx.Y2) ; pos
+
+      ; Actual padding found in bitmap
+      GDI.GetHBitmapDimensions(hBitmap, &hW, &hH)
+      bndBx.pL := x1 - offset
+      bndBx.pR := hW - (x2 - offset)
+      bndBx.pT := y1 - offY
+      bndBx.pB := hH - (y2 - offY)
+      ; The search stops at the bitmap's edge: pixels there may have been clipped
+      bndBx.Edge := (x1 <= 0 OR y1 <= 0 OR x2 >= hW - 1 OR y2 >= hH - 1)
+
+      Return bndBx
+   }
+   /**FindExtentInward
+    * Search inward from the edges of a 32 bpp DIB section for the smallest box that holds
+    * every pixel with a non-zero alpha (the mirror of FindExtent). Searches a bottom-up
+    * copy, because GetObject reports a top-down DIB's height as positive (its orientation
+    * can't be told), so top-down and bottom-up sources both work.
+    * @param {Integer} hBitmap 32 bpp bitmap to search (not changed)
+    * @param {Integer} [ignoreAlpha1=false] true: pixels of exactly 0x01000000 (left by
+    *        Make Background Color Transparent so they still catch clicks) count as clear
+    * @returns {Object|Integer} {X, Y, W, H} in top-down pixels, or 0 if every pixel is
+    *          fully transparent
+    */
+   Static FindExtentInward(hBitmap, ignoreAlpha1 := false) {
+      GDI.GetHBitmapDimensions(hBitmap, &W, &H)
+      If (W < 1 OR H < 1)
+         Return 0
+      ; Bottom-up copy (CropHBITMAP blits into a positive-height DIB section)
+      hSearch := BitMap.CropHBITMAP(hBitmap, 0, 0, W, H, 1)
+      If (ignoreAlpha1)
+         BitMap.SwapPixelValue(hSearch, 0x01000000, 0x00000000)
+      ; Start from the whole picture; the search moves each edge in to the first visible pixel
+      x1 := 0, y1 := 0, x2 := W - 1, y2 := H - 1
+      ; FindExtentInward(HBITMAP hBitmap, int *x1, int *x2, int *y1, int *y2, int topDown)
+      ; returns 0 if every pixel is clear (also when it collapses to one clear pixel)
+      passes := MCode.FindExtentInward(hSearch, &x1, &x2, &y1, &y2, 0)
+      If (passes = "")   ; not loaded
+         passes := 0
+      GDI.DeleteObject(hSearch)
+      If (passes <= 0 OR x2 < x1 OR y2 < y1)
+         Return 0
+      Return { X: x1, Y: y1, W: x2 - x1 + 1, H: y2 - y1 + 1 }
+   }
+   /**
+    * Stretch the contrast of an image but making the darkest pixel black and lightest pixel white
+    * @param uBitmap Pointer to bits in a bitmap hBitmap or pBitmap
+    * @param lowTH Dark threshold % on how many levels to crush
+    * @param highTH White threshold % on how many pixels to blowout
+    * @returns {Integer} number of replaced pixels
+    * See MCode/ContrastStretch.c
+    */
+   Static ContrastStretch(uBitmap, lowTH :=0.5, highTH := 0.5) {
+      replaced := 0
+      Switch BitMap.getImageType(uBitmap) {
+         Case "pBitmap":
+            GDIp.GetImageDimensions(uBitmap, &w, &h)
+            GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &iScan, &iData, 3) ; 3 is read/write only
+            replaced := MCode.ContrastStretch(iScan, w, h, stride, lowTH, highTH)
+            GDIp.UnlockBits(uBitmap, &iData)
+         Case "hBitmap":
+            res := BitMap.GetDIBSectionInfo(uBitmap)
+            ; Doesn't matter of top/down or bottom up just looking for a background color
+            replaced := MCode.ContrastStretch(res.ptr, res.w, res.h, res.stride, lowTH, highTH)
+         Default:
+      }
+      Return replaced || 0
+   }
+   /**
+    * The machine-code routine behind MakeColorTransparent (MCode/ColorToAlpha.c): call that.
+    * Background pixels become toARGB. A pixel within radius of the background and of a
+    * neighbor that is clearly further from it is a mix of the two: it gets the share of that
+    * neighbor's color it holds as its alpha, and the color that looks the same as before over
+    * the old background. Solid edges and the rims of pale areas are left alone.
+    * With fillRGB (an RGB color, not -1) the background is replaced by that color instead of
+    * made transparent: background pixels become it at their own alpha, keeping their offset
+    * from fromRGB, and an edge pixel's background share becomes it (see ReplaceBackgroundColor).
+    * With seedX, seedY (a pixel of the picture) only the background connected to that pixel
+    * changes, grown by steps of at most localTh; the edges are unmixed against the nearest
+    * background pixel's color (see MakeColorTransparent). Nothing changes if the seed is not
+    * within threshold of fromRGB. With flatTh (not -1) and a flat area, the pixels within flatTh
+    * of fromRGB that the area did not reach (holes in letters) change too.
+    * Works on a copy of the pixels so neighbors are read unchanged (freed on return).
+    * @param uBitmap hBitmap or pBitmap (premultiplied)
+    * @returns {Integer} number of pixels changed
+    */
+   Static ColorToAlpha(uBitmap, fromRGB, threshold := 5, toARGB := 0x01000000, radius := 2, fillRGB := -1, seedX := -1, seedY := -1, localTh := 4, flatTh := -1) {
+      fromRGB := Integer(fromRGB) & 0xFFFFFF
+      toARGB  := Integer(toARGB)
+      fillRGB := Integer(fillRGB) < 0 ? -1 : Integer(fillRGB) & 0xFFFFFF
+      ; Find the pixels (a pBitmap stays locked until the end)
+      iData := 0, bottomUp := false
+      Switch BitMap.getImageType(uBitmap) {
+         Case "pBitmap":
+            GDIp.GetImageDimensions(uBitmap, &w, &h)
+            ; Locked as premultiplied: a straight ARGB bitmap is converted for us
+            If GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &pBits, &iData, 3, 0xE200B)
+               Return 0   ; not locked (LockBits warned)
+         Case "hBitmap":
+            res := BitMap.GetDIBSectionInfo(uBitmap)
+            pBits := res.ptr, w := res.w, h := res.h, stride := res.stride
+            ; A bottom-up DIB (pictures loaded from files, CopyImage) starts with its
+            ; bottom row in memory: the seed row, counted from the top, is mirrored
+            If (seedX >= 0 AND seedY >= 0)
+               bottomUp := NOT BitMap.IsDIBTopDown(uBitmap)
+         Default:
+            Return 0
+      }
+      changed := 0
+      If (pBits AND w > 0 AND h > 0) {
+         If (stride < 0)   ; rows run backwards in memory: start from the lowest row
+            pBits += (h - 1) * stride, stride := -stride
+         ; Neighbors are read from an unchanged copy; both buffers are freed on return
+         srcCopy := Buffer(stride * h)
+         DllCall("RtlMoveMemory", "Ptr", srcCopy, "Ptr", pBits, "UPtr", stride * h)
+         ; Contiguous: a second plane for the area flags
+         seeded := (seedX >= 0 AND seedY >= 0)
+         scratch := Buffer(w * h * (seeded ? 2 : 1))
+         ; (out of range stays as it is: the routine then changes nothing, never goes global)
+         memSeedY := !seeded ? -1 : (bottomUp AND seedY < h) ? h - 1 - Integer(seedY) : Integer(seedY)
+         changed := MCode.ColorToAlpha(pBits, srcCopy, scratch, w, h, stride, fromRGB, toARGB, threshold,
+            radius, fillRGB, seeded ? Integer(seedX) : -1, memSeedY, localTh, flatTh)
+      }
+      If (iData)
+         GDIp.UnlockBits(uBitmap, &iData)
+      Return changed || 0
+   }
+   /**
+    * The machine-code color routine behind SwapPixelValue (mode 1) and RecolorColor (mode 2):
+    * call those. Making a color transparent is ColorToAlpha. Pictures are premultiplied
+    * ARGB. Modes are described in MCode/ReplaceBitmapColor.c; any other mode changes nothing.
+    * @param uBitmap hBitmap or pBitmap
+    * @returns {Integer} number of pixels changed
+    */
+   Static ReplaceBitmapColor(uBitmap, fromARGB, toARGB, mode, threshold := 0, hue := false) {
+      replaced := 0
+      fromARGB := Number(fromARGB)
+      toARGB := Number(toARGB)
+      Switch BitMap.getImageType(uBitmap) {
+         Case "pBitmap":
+            GDIp.GetImageDimensions(uBitmap, &w, &h)
+            GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &iScan, &iData, 3) ; 3 is read/write only
+            replaced := MCode.ReplaceBitmapColor(iScan, w, h, stride, fromARGB, toARGB, mode, threshold, hue)
+            GDIp.UnlockBits(uBitmap, &iData)
+         Case "hBitmap":
+            res := BitMap.GetDIBSectionInfo(uBitmap)
+            ; Doesn't matter of top/down or bottom up just looking for a background color
+            replaced := MCode.ReplaceBitmapColor(res.ptr, res.w, res.h, res.stride, fromARGB, toARGB, mode, threshold, hue)
+         Default:
+      }
+      Return replaced || 0
+   }
+   /**
+    * Replace one color with another in a bitmap (in place)
+    * @param uBitmap Pointer to bits in a bitmap hBitmap or pBitmap
+    * @param NewAlpha Alpha replacement value (e.g 0xFF)
+    * @returns {Integer} number of replaced pixels
+    */
+   Static SetAlphaChannel(uBitmap, NewAlpha) {
+      replaced := 0
+      NewAlpha := Number(NewAlpha)
+      Switch BitMap.getImageType(uBitmap) {
+         Case "pBitmap":
+            GDIp.GetImageDimensions(uBitmap, &w, &h)
+            GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &iScan, &iData, 3) ; 3 is read/write only
+            replaced := MCode.SetAlphaChannel(iScan, w, h, stride, NewAlpha)
+            GDIp.UnlockBits(uBitmap, &iData)
+         Case "hBitmap":
+            res := BitMap.GetDIBSectionInfo(uBitmap)
+            replaced := MCode.SetAlphaChannel(res.ptr, res.w, res.h, res.stride, NewAlpha)
+         Default:
+      }
+      Return replaced || 0
+   }
+   /**
+    * Make a captured window bitmap match the Windows 11 rounded window shape.
+    * Pixels outside the rounded corners become transparent, the corner edge is
+    * anti-aliased, and every other pixel is made opaque (PrintWindow's alpha is
+    * unreliable). Output is premultiplied ARGB, which the PNG clipboard format
+    * and layered windows expect. Apps that only read CF_DIB/CF_BITMAP ignore
+    * alpha and show the corners as black.
+    * Source: MCode/RoundWindowCorners.c (no imports)
+    * @param {Integer} hBitmap 32bpp DIB section (e.g. from HBitmapFromHWNDPW), modified in place
+    * @param {Integer} radius Corner radius in pixels, see WindowCornerRadius(); 0 = leave unchanged
+    * @returns {Integer} Number of corner pixels changed, 0 if nothing to do, -1 on error
+    */
+   Static RoundWindowCorners(hBitmap, radius) {
+      If (!hBitmap || radius <= 0)
+         Return 0
+      info := BitMap.GetDIBSectionInfo(hBitmap)
+      If (!info.ptr)
+         Return -1
+      r := MCode.RoundWindowCorners(info.ptr, info.w, Abs(info.h), info.stride, radius)
+      Return (r = "") ? -1 : r
+   }
+   /**
+    * Alpha handling for a 32bpp bitmap, in place (MCode/PreMultiplyBitmap.c)
+    * @param uBitmap hBitmap (DIB section) or pBitmap
+    * @param NewAlpha
+    *   -1 (default) or 0: straight ARGB -> premultiplied, using each pixel's own alpha
+    *   1..255: apply a window transparency to PREMULTIPLIED pixels (all channels scaled
+    *           by NewAlpha/255; transparent pixels stay transparent; 255 = no change)
+    *   -2: normalize a new picture (see NormalizePictureAlpha)
+    * @returns {Integer} number of pixels changed
+    */
+   Static PreMultiplyBitmap(uBitmap, NewAlpha:=-1) {
+      replaced := 0
+      NewAlpha := Number(NewAlpha)
+      Switch BitMap.getImageType(uBitmap) {
+         Case "pBitmap":
+            GDIp.GetImageDimensions(uBitmap, &w, &h)
+            GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &iScan, &iData, 3) ; 3 is read/write only
+            replaced := MCode.PreMultiplyBitmap(iScan, w, h, stride, NewAlpha)
+            GDIp.UnlockBits(uBitmap, &iData)
+         Case "hBitmap":
+            res := BitMap.GetDIBSectionInfo(uBitmap)
+            replaced := MCode.PreMultiplyBitmap(res.ptr, res.w, res.h, res.stride, NewAlpha)
+         Default:
+      }
+      Return replaced || 0
+   }
+   /**GetBackgroundColor
+    * Return the most common rgb value from a pBitmap or 32bpp DIB section, typically the
+    * background. Ignores pixels with alpha channel < 0x0F. Searches the whole bitmap, or
+    * only the rectangle X, Y, W, H (bitmap pixels, clipped to it) in place, with no copy.
+    * @param {Integer} uBitmap Handle to the source pBitmap or hBitmap (DIB section)
+    * @param {VarRef} [ret_count] Approximate number of pixels of the returned color
+    * @param {Integer} [X=0] Left of the area to search
+    * @param {Integer} [Y=0] Top of the area to search
+    * @param {Integer} [W] Width of the area (default: to the right edge)
+    * @param {Integer} [H] Height of the area (default: to the bottom edge)
+    * @returns {Integer} RGB color value as R<<16 | G<<8 | B without alpha channel; 0 with
+    *   ret_count 0 if the area misses the bitmap
+    */
+   Static GetBackgroundColor(uBitmap, &ret_count?, X := 0, Y := 0, W?, H?) {
+      r := 0, return_count := 0
+      Switch BitMap.getImageType(uBitmap) {
+         Case "pBitmap":
+            GDIp.GetImageDimensions(uBitmap, &bW, &bH)
+            If (A := BitMap._ClipArea(bW, bH, X, Y, W?, H?)) {
+               GDIp.LockBits(uBitmap, A.X, A.Y, A.W, A.H, &stride, &iScan, &iData, 1) ; 1 is read only
+               r := MCode.GetBackgroundColor(iScan, A.W, A.H, stride, &return_count)
+               GDIp.UnlockBits(uBitmap, &iData)
+            }
+         Case "hBitmap":
+            res := BitMap.GetDIBSectionInfo(uBitmap)
+            If (res.ptr AND (A := BitMap._ClipArea(res.w, res.h, X, Y, W?, H?))) {
+               ; Point at the area's first row in memory: a bottom-up DIB stores the
+               ; picture's last row first. Row order within the area doesn't matter for
+               ; a count. (Only a part needs the orientation.)
+               whole := A.W = res.w AND A.H = res.h
+               memRow := (whole OR BitMap.IsDIBTopDown(uBitmap)) ? A.Y : res.h - A.Y - A.H
+               ptr := res.ptr + memRow * res.stride + A.X * 4
+               r := MCode.GetBackgroundColor(ptr, A.W, A.H, res.stride, &return_count)
+            }
+         Default:
+      }
+      ret_count := return_count   ; harmless if the caller didn't pass one
+      Return r || 0
+   }
+   /**
+    * Clip an area to a bitmap of size bW x bH
+    * @param {Integer} bW - Bitmap width
+    * @param {Integer} bH - Bitmap height
+    * @param {Integer} X - Left of the area
+    * @param {Integer} Y - Top of the area
+    * @param {Integer} [W] - Width (default: to the right edge)
+    * @param {Integer} [H] - Height (default: to the bottom edge)
+    * @returns {Object|Integer} {X, Y, W, H} inside the bitmap, or 0 if nothing is left
+    */
+   Static _ClipArea(bW, bH, X, Y, W?, H?) {
+      X1 := Max(0, Round(X)), Y1 := Max(0, Round(Y))
+      X2 := Min(bW, IsSet(W) ? Round(X + W) : bW)
+      Y2 := Min(bH, IsSet(H) ? Round(Y + H) : bH)
+      Return (X2 > X1 AND Y2 > Y1) ? { X: X1, Y: Y1, W: X2 - X1, H: Y2 - Y1 } : 0
+   }
+   ;----------------------------------------------------------------------
+   ; by Marius Șucan GDIp Library
+   ; uses compiled C code below
+   ;----------------------------------------------------------------------
+   /**
+    * PixelateBitmap
+    * Pixelate a pBitmap using compiled machine code for performance.
+    * The input pBitmap is disposed after pixelation.
+    * Based on Marius Șucan's GDIp Library.
+    * @param {Integer} TpBitmapIn Handle to the source pBitmap (disposed on return)
+    * @param {Integer} BlockSize Pixel block size; smaller blocks produce less pixelation
+    * @returns {Integer} pBitmap handle to the new pixelated bitmap, or a negative error code:
+    *                    -1 = dimension mismatch, -2 = BlockSize exceeds image dimensions,
+    *                    -3 = failed to lock bits
+    */
+   Static PixelateBitmap(TpBitmapIn, BlockSize) {
+      GDIp.GetImageDimensions(TpBitmapIn, &Width, &Height)
+      If (BlockSize > Width || BlockSize > Height)
+         Return -2
+
+      pBitmapOut := GDIp.CreateBitmap(Width, Height)
+      If (!pBitmapOut || Width != GDIp.GetImageWidth(pBitmapOut) || Height != GDIp.GetImageHeight(pBitmapOut)) {
+         If pBitmapOut
+            GDIp.DisposeImage(pBitmapOut)
+         Return -1
+      }
+      ; Copy to new bitmap
+      E1 := GDIp.LockBits(TpBitmapIn, 0, 0, Width, Height, &Stride1, &Scan01, &BitmapData1)
+      E2 := GDIp.LockBits(pBitmapOut, 0, 0, Width, Height, &Stride2, &Scan02, &BitmapData2)
+      If (E1 || E2) {
+         If !E1
+            GDIp.UnlockBits(TpBitmapIn, &BitmapData1)
+         If !E2
+            GDIp.UnlockBits(pBitmapOut, &BitmapData2)
+         GDIp.DisposeImage(pBitmapOut)
+         Return -3
+      }
+
+      ; E := - unused exit code
+      r := MCode.PixelateBitmap(Scan01, Scan02, Width, Height, Stride1, BlockSize)
+      GDIp.UnlockBits(TpBitmapIn, &BitmapData1)
+      GDIp.UnlockBits(pBitmapOut, &BitmapData2)
+      If (r = "") {   ; not loaded: keep the input (as BoxBlurMultiPass)
+         GDIp.DisposeImage(pBitmapOut)
+         Return TpBitmapIn
+      }
+      ; Get rid of input bitmap
+      GDIp.DisposeImage(TpBitmapIn)
+
+      Return pBitmapOut
+   }
+   /**
+    * BoxBlurMultiPass
+    * @param TpBitmapIn 
+    * @param kernel size
+    * @param passses number of passes, 3 approximates a gaussian filter
+    * @param horzOnly Set 1 non-zero if only horizontal filtering is done. Looks better on text blurring
+    * @returns pBitmapOut Blurred bitmap
+    */
+
+   Static BoxBlurMultiPass(TpBitmapIn, kernel, passses := 3, horzOnly := 1) {
+      GDIp.GetImageDimensions(TpBitmapIn, &w, &h)
+      If !(pBitmapOut := GDIp.CreateBitmap(w, h))
+         Return TpBitmapIn
+      E1 := GDIp.LockBits(TpBitmapIn, 0, 0, w, h, &stridei, &iScani, &iDatai, 3) ; 3 is read/write for in-place editing
+      E2 := GDIp.LockBits(pBitmapOut, 0, 0, w, h, &strideo, &iScano, &iDatao, 3) ; 3 is read/write for in-place editing
+      If (E1 || E2 || !iScani || !iScano) {
+         If !E1
+            GDIp.UnlockBits(TpBitmapIn, &iDatai)
+         If !E2
+            GDIp.UnlockBits(pBitmapOut, &iDatao)
+         GDIp.DisposeImage(pBitmapOut)
+         warning("BoxBlurMultiPass: failed to lock bitmap bits")
+         Return TpBitmapIn
+      }
+      radius := Max(1, kernel // 2 - 1)
+      ; BoxBlurMultiPass(int passes, const uint8_t *src, uint8_t *dst, int stride, int w, int h, int radius, int horz_only)
+      r := MCode.BoxBlurMultiPass(passses, iScani, iScano, stridei, w, h, radius, horzOnly)
+      GDIp.UnlockBits(TpBitmapIn, &iDatai)
+      GDIp.UnlockBits(pBitmapOut, &iDatao)
+      If (r = "") {   ; not loaded: keep the input
+         GDIp.DisposeImage(pBitmapOut)
+         Return TpBitmapIn
+      }
+      GDIp.DisposeImage(TpBitmapIn)
+      Return pBitmapOut
+   }
+
+   /**
+    * Bytes of scratch ScrollMatch needs for frames of w x h. Keep one Buffer for a run of
+    * calls on frames of one size, and free it when the run ends.
+    * @param {Integer} w Frame width
+    * @param {Integer} h Frame height
+    * @param {Integer} [strips=4] As ScrollMatch
+    * @returns {Integer} Bytes
+    */
+   Static ScrollMatchScratch(w, h, strips := 4) => h * (16 * strips + 4 * ((w + 15) // 16) + 24) + 64
+   /**
+    * Whether two DIB sections of the same size and layout have the same bits (alpha too)
+    * @param {Integer} h1 - DIB section
+    * @param {Integer} h2 - DIB section
+    * @returns {Integer} true if every byte is equal; false if not, or the sizes differ
+    */
+   Static SameDIB(h1, h2) {
+      If NOT (h1 AND h2)
+         Return false
+      a := BitMap.GetDIBSectionInfo(h1), b := BitMap.GetDIBSectionInfo(h2)
+      If (a.w != b.w OR a.h != b.h OR a.stride != b.stride OR a.dh != b.dh OR NOT (a.ptr AND b.ptr))
+         Return false
+      bytes := Abs(a.stride) * a.h
+      Return DllCall("ntdll\RtlCompareMemory", "Ptr", a.ptr, "Ptr", b.ptr, "UPtr", bytes, "UPtr") = bytes
+   }
+
+   /**
+    * How far the content scrolled between two captures of one screen region (scrolling
+    * capture; MCode/ScrollMatch.c). Rows equal at the same place at the top and bottom of
+    * both frames are a sticky header and footer (Top, Bottom rows), left out of the match.
+    * Rows are hashed in vertical strips that vote, so a scrollbar thumb, caret or hover
+    * highlight costs only its own rows; when nothing matches exactly (text drawn again at
+    * a fractional offset), 16 pixel block luma sums are compared instead, in half-row steps
+    * (FUZZY). Repeating content (identical list rows, an empty grid) can fit a whole period
+    * away: Shift2 is the runner-up, so a caller can check a result against the last step.
+    * @param {Integer} hPrev Last accepted frame: 32 bpp DIB section
+    * @param {Integer} hCur New frame: 32 bpp DIB section of the same size
+    * @param {Buffer} [scratch] ScrollMatchScratch(w, h, strips) bytes or more; omitted, one is
+    *   made for this call
+    * @param {Integer} [strips=4] Vertical strips that vote (1..16)
+    * @param {Integer} [minOverlap=0] Least rows the frames must share, 0 = an eighth of the band
+    * @param {Integer} [fuzzyLimit=0] Largest FUZZY diff accepted (mean luma difference x 100),
+    *   0 = 300 (right answers measured up to 140, wrong ones from 478)
+    * @returns {Object} {Status, Shift, Half, Score, Votes, Shift2, Score2, Diff, Diff2, Top,
+    *   Bottom, TopRun, BottomRun}. Cur row y shows what prev row y + Shift (+ Half / 2) showed.
+    *   Top/Bottom: the static header/footer rows the match left out, cut back to their last
+    *   row with content; TopRun/BottomRun: before that cut (with the flat padding), the line
+    *   to stitch new rows above. Status:
+    *   1 EXACT (Score: per mille of informative rows that match), 2 FUZZY (Diff; Half = 1: half
+    *   a row more), the content moved up by Shift (the user scrolled down); 0 NOCHANGE (nothing scrolled: the frames are
+    *   equal, or only something in one strip changed where it stands, such as a minimap
+    *   highlight fading); -1 NOMATCH (too far, or
+    *   another page); -2 AMBIGUOUS (repeating content or a blank band: Shift and Shift2 both
+    *   fit); -3 BADARGS (not DIB sections, sizes differ, scratch too small); -4 UP (scrolled
+    *   up by -Shift); "" if the routine could not be loaded.
+    */
+   Static ScrollMatch(hPrev, hCur, scratch?, strips := 4, minOverlap := 0, fuzzyLimit := 0) {
+      res := {Status: -3, Shift: 0, Half: 0, Score: 0, Votes: 0, Shift2: 0, Score2: 0, Diff: 0, Diff2: 0,
+         Top: 0, Bottom: 0, TopRun: 0, BottomRun: 0}
+      If NOT (hPrev AND hCur)
+         Return res
+      a := BitMap.GetDIBSectionInfo(hPrev), b := BitMap.GetDIBSectionInfo(hCur)
+      If NOT (a.ptr AND b.ptr) OR a.w != b.w OR a.h != b.h OR a.stride != b.stride
+         Return res
+      ; Pointers to the top rows: a bottom-up DIB starts with its bottom row in memory
+      pA := a.ptr, pB := b.ptr, stride := a.stride
+      upA := NOT BitMap.IsDIBTopDown(hPrev), upB := NOT BitMap.IsDIBTopDown(hCur)
+      If (upA != upB)
+         Return res
+      If (upA)
+         pA += (a.h - 1) * stride, pB += (a.h - 1) * stride, stride := -stride
+      need := BitMap.ScrollMatchScratch(a.w, a.h, strips)
+      If NOT IsSet(scratch) OR scratch.Size < need
+         scratch := Buffer(need)
+      ctx := ScrollMatchCtx()
+      ctx.prev := pA, ctx.cur := pB, ctx.scratch := scratch.Ptr, ctx.scratchSize := scratch.Size
+      ctx.width := a.w, ctx.height := a.h, ctx.stride := stride
+      ctx.strips := strips, ctx.minOverlap := minOverlap, ctx.fuzzyLimit := fuzzyLimit
+      status := MCode.ScrollMatch(ctx)
+      If (status = "")
+         Return ""
+      res.Status := status, res.Shift := ctx.shift, res.Half := ctx.half, res.Score := ctx.score, res.Votes := ctx.votes
+      res.Shift2 := ctx.shift2, res.Score2 := ctx.score2, res.Diff := ctx.diff, res.Diff2 := ctx.diff2
+      res.Top := ctx.top, res.Bottom := ctx.bottom, res.TopRun := ctx.topRun, res.BottomRun := ctx.bottomRun
+      Return res
+   }
+}
+/* https://learn.microsoft.com/en-us/troubleshoot/windows/win32/mix-gdi-and-gdi-plus-drawing
+Using GDI+ on a GDI memory HBITMAP The GDI+ Bitmap constructor that takes an
+HBITMAP as a parameter doesn't use the actual source HBITMAP as the backing
+image for the bitmap. Rather, a copy of the image is made in the constructor,
+and changes aren't written back to the original bitmap, even during execution
+of the destructor. The new bitmap can be thought of as copy on creation, so
+to get GDI+ to draw on a memory HBITMAP from GDI and have the changes apply
+to the HBITMAP, an approach like the following is needed instead:
+
+Create a DIBSection. Select the DIBSection into a memory HDC. To use GDI+ to
+draw to the DIBSection, wrap a Graphics object around the HDC. To use GDI to
+draw to/from the DIBSection, destroy the Graphics object, and use the HDC.
+
+Destroy the Graphics objects, and then clear the DIBSection selection from
+the HDC. Later, a bitmap can be constructed from the DIBSection and used as a
+source image in Graphics::DrawImage() if needed.
+*/
+;----------------------------------------------------------------------
+; Class to provide a drawing surface compatible with layered windows and other
+;----------------------------------------------------------------------
+; Width, Height, optional GUI Handle
+/**
+ * Create a DIBSection and provide methods to use it
+ * @param {Integer} W Width in pixels
+ * @param {Integer} H Height in pixels
+ * @param {Integer} _hWnd Handle to associated window (if desired)
+ * @param {Integer} DIBPadding Padding around the W/H specified
+ */
+Class DIBSurface {
+   __New(W, H, _hWnd:=0, DIBPadding:=0) {
+      this.hWnd := _hWnd
+      W += 2 * DIBPadding
+      H += 2 * DIBPadding
+      this.padding := DIBPadding
+      ; Where pixel 0,0 is in the drawing's coordinates (Reframe moves it; FindExtent and
+      ; UpdateShapeWindow use it). With padding the drawing is translated by it.
+      this.OriginX := this.OriginY := -DIBPadding
+      ; Get the screen DC (I think this is optional)
+      this.W := Round(W), this.H := Round(H)
+      this.isdc := GDI.GetDC(_hWnd) ; 0 or hwnd, doesn't seem to matter
+      ; Get a device context compatible with the screen
+      this.ihdc := GDI.CreateCompatibleDC(this.isdc) ; this.isdc
+      ; Create a gdi bitmap with width and height of the work area
+      ; NOTE - Negative height allows for Pixel to be top/down vs bottom up, otherwise works the same
+      ;        Not working for text though
+      this.ihbm := GDI.CreateDIBSection(W, H, this.ihdc, 32, &_ppBits := 0)
+      this._ppBits := _ppBits
+      ; Select the bitmap into the device context
+      this.iobm := GDI.SelectObject(this.ihdc, this.ihbm)
+      ; Get a pointer to the graphics of the bitmap, for use with drawing functions
+      this.iG := GDIp.GraphicsFromHDC(this.ihdc)
+      ; GraphicsFromHDC(hDC, hDevice , InterpolationMode := "", SmoothingMode := "", PageUnit := "", CompositingQuality := "") {
+      ; Set the smoothing mode to antialias = 4 to make shapes appear smoother (only used for vector drawing and filling)
+      GDIp.SetSmoothingMode(this.iG)
+      ; Set the interpolation mode when drawing on different scalings/rotation
+      GDIp.SetInterpolationMode(this.iG)
+      ; this.Stride := ((W * 32 + 31) // 32) * 4 ; bytes ((W * 32 + 3) & ~3)
+      ; this.Stride := W * 4 ; 32 BPP is already aligned
+
+      ; Proper method to get the stride, used by GetPixel
+      buf := Buffer(24 + A_PtrSize) ; BITMAP
+      GDI.GetObject(this.ihbm, buf.Size, buf.Ptr)
+      this.Stride := NumGet(buf, 12, "Uint")
+      ; debug(this.Stride " " this.H)
+   }
+   /**
+    * Return a pBitmap from this DIB Surface
+    */
+   GetBitmap() {
+      return Gdip.CreateBitmapFromHBITMAP(this.ihbm)
+   }
+   /**
+    * Fill the dib with a area on the screen
+    * @param X Screen X
+    * @param Y Screen Y
+    */
+   SnipScreen(X, Y) {
+      GDI.BitBlt(this.ihdc, 0, 0, this.W, this.H, this.isdc, X, Y, 0x40000000|0x00CC0020)
+   }
+   ; NOTE - these bitmaps are bottom up, so we reverse Y access, GetObject height to confirm (+height is buttom up)
+   ; Also, alpha channel is preserved vs pBitmap. No memory checking is done here for speed
+   ; GetDIBBits may be cleaner, but this avoids a copy of the bitmap
+
+   /**
+    * Return a pixel at some location x,y within the dibsection, address top/down, buffer is bottom up
+    * @param x 
+    * @param y 
+    * @returns {Float | Integer} 
+    */
+   Pixel(x, y) =>   NumGet(this._ppBits, (x * 4) + (this.H - y - 1) * this.Stride, "Uint") ; bottom up
+   hBitmap     =>   this.ihbm
+   Bits        =>   this._ppBits
+   Width       =>   this.W
+   Height      =>   this.H
+   /**
+    * Deselect and release all GDI/GDI+ resources owned by this DIBSurface
+    */
+   __delete() {
+      Try {
+         GDI.SelectObject(this.ihdc, this.iobm)
+         GDI.DeleteObject(this.ihbm)
+         ; This seems to be GC by the picture control
+         ; The control seems to reuse this handle
+         ; User should have consumed bitmap by now
+
+         GDIp.DeleteGraphics(this.iG)
+         GDI.DeleteDC(this.ihdc)
+         GDI.ReleaseDC(this.isdc, this.hWnd)
+
+      } Catch Error As e {
+         elog(e, "While clearing GDI+ Objects")
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; Pass in coordinates and find the true extent
+   ; Account for any border padding
+   ; Takes just a couple ms to do this (5-20)
+   ;----------------------------------------------------------------------
+   /* Search these areas in this order
+      ___________________________________________
+      |              |     3     |              |
+      |     ignore   |     ^     |   ignore     |
+      |              |     |     |              |
+      |______________xxxxxxxxxxxxx_____________ |
+      |              x  Shape    x              |
+      |     <-1      x  Area     x      2->     |
+      |--------------xxxxxxxxxxxxx--------------|
+      |              |    \/     |              |
+      |      ignore  |     4     |   ignore     |
+      |______________|___________|______________|
+   */
+   /**
+    * The values must be in integer units
+    * Same goals as GetPathWorldBoundsI but doesn't require a path drawn
+    * @param hX1 Starting col 
+    * @param hY1 Starting Row
+    * @param hW  Right side col
+    * @param hH  Bottom Row
+    * @param {Integer} boxPad Optiona, additional padding to add to bounding box
+    * @returns {Object} 
+    */
+   FindExtent(hX1, hY1, hW, hH ,boxPad := 0) {
+      Return BitMap.FindExtent(this.ihbm, hX1, hY1, hW, hH, boxPad, -this.OriginX, -this.OriginY)
+   }
+   /**
+    * Make the surface cover a rectangle of the drawing's coordinates: pixel 0,0 is at X/Y
+    * (whole pixels) and drawing is translated to match. A new size makes a new, clear
+    * bitmap; the same size keeps the pixels.
+    * @param X Left of the area, drawing coordinates
+    * @param Y Top of the area
+    * @param W Width
+    * @param H Height
+    * @returns {Boolean} true if a new bitmap was made (it is clear: no need to clear it)
+    */
+   Reframe(X, Y, W, H) {
+      L := Floor(X), T := Floor(Y)
+      fresh := this.Resize(Max(1, Ceil(X + W) - L), Max(1, Ceil(Y + H) - T)) ? true : false
+      this.OriginX := L, this.OriginY := T
+      this.Translate(-L, -T)
+      Return fresh
+   }
+   /**
+    * True if the surface covers the rectangle L/T/R/B (drawing coordinates, R/B exclusive)
+    * @returns {Boolean}
+    */
+   Covers(L, T, R, B) => (L >= this.OriginX AND T >= this.OriginY
+                       AND R <= this.OriginX + this.W AND B <= this.OriginY + this.H)
+   ;----------------------------------------------------------------------
+   ; Resize the DIB, leave everything else the same
+   ; This is pretty much instantaneous (0 ms) while drawing
+   ;----------------------------------------------------------------------
+   /**
+    * Resize the DIBSection to new dimensions, recreating the backing bitmap and graphics object
+    * @param nW New width in pixels
+    * @param nH New height in pixels
+    * @returns {Object} Object with W and H properties reflecting the new size, or empty if unchanged
+    */
+   Resize(nW, nH) {
+      If (nW != this.W OR nH != this.H) {
+         ; Remove existing DIBSection and Graphics Object
+         GDI.SelectObject(this.ihdc, this.iobm)
+         GDI.DeleteObject(this.ihbm)
+         GDIp.DeleteGraphics(this.iG)
+         ; Recreate the DIBSection at new size
+         this.ihbm := GDI.CreateDIBSection(nW, nH, this.ihdc, 32, &_ppBits := 0)
+         this._ppBits := _ppBits
+         ; (iobm is still the DC's original bitmap: this one was swapped back in above)
+         GDI.SelectObject(this.ihdc, this.ihbm)
+         buf := Buffer(24 + A_PtrSize) ; BITMAP, for the stride Pixel() uses
+         GDI.GetObject(this.ihbm, buf.Size, buf.Ptr)
+         this.Stride := NumGet(buf, 12, "Uint")
+         ; Recreate Graphics Handle
+         this.iG := GDIp.GraphicsFromHDC(this.ihdc)
+         GDIp.SetSmoothingMode(this.iG)
+         GDIp.SetInterpolationMode(this.iG)
+         this.W := nW
+         this.H := nH
+         Return { W: this.W, H: this.H }
+      }
+   }
+   /**
+    * Clear the graphics surface to the specified ARGB color
+    * @param val ARGB fill color (default: 0xFF000000 = opaque black)
+    */
+   GraphicsClear(val:=0xFF000000) => GDIp.GraphicsClear(this.G, val)
+
+   /**
+    * Update the associated layered window with the current DIB contents
+    * @param X Window X position (default: 0)
+    * @param Y Window Y position (default: 0)
+    * @param alpha Overall window alpha 0-255 (default: 255)
+    */
+   UpdateLayer(X := 0, Y := 0, alpha := 255) {
+      GDI.UpdateLayeredWindow(this.hWnd, this.ihdc, X, Y, this.W, this.H, alpha, this.isdc)
+   }
+   /**
+    * Update the associated layered window with part of the DIB: the window becomes W x H
+    * and shows the DIB's pixels from srcX/srcY
+    * @param {Integer} srcX - Left of the part shown, DIB pixels
+    * @param {Integer} srcY - Top of the part shown
+    * @param {Integer} W - Width of the part (and of the window)
+    * @param {Integer} H - Height of the part
+    * @param {Number} [X=0] - Window X position
+    * @param {Number} [Y=0] - Window Y position
+    * @param {Integer} [alpha=255] - Overall window alpha 0-255
+    */
+   UpdateLayerPart(srcX, srcY, W, H, X := 0, Y := 0, alpha := 255) {
+      GDI.UpdateLayeredWindow(this.hWnd, this.ihdc, X, Y, W, H, alpha, this.isdc, srcX, srcY)
+   }
+   /**
+    * Update only part of the layered window: the dirty rectangle of the DIB is copied, the
+    * rest keeps what it showed. The window must already be shown at this size (UpdateLayer).
+    * @param rc Dirty rectangle {X, Y, W, H} in DIB coordinates
+    * @param X Window X position (default: 0)
+    * @param Y Window Y position (default: 0)
+    * @param alpha Overall window alpha 0-255 (default: 255)
+    */
+   UpdateLayerRect(rc, X := 0, Y := 0, alpha := 255) {
+      Return GDI.UpdateLayeredWindowDirty(this.hWnd, this.ihdc, X, Y, this.W, this.H, rc, alpha, this.isdc)
+   }
+   /**
+    * Select a GDI object into the DIBSurface's device context
+    * @param obj Handle to the GDI object to select
+    */
+   selectObject(obj) {
+      GDI.SelectObject(this.ihdc, obj)
+   }
+   ;----------------------------------------------------------------------
+   ; Wait for all updates to finish and sync with vertical sync to prevent tearing
+   ;----------------------------------------------------------------------
+   /**
+    * Flush all pending DWM rendering and wait for vertical sync to prevent tearing
+    */
+   vSync() {
+      DllCall("Dwmapi\DwmFlush", "Int")
+   }
+   ;----------------------------------------------------------------------
+   ; Adjust the 0,0 point in the DIB/Graphics Object to allow padding and offsets
+   ;----------------------------------------------------------------------
+   /**
+    * Apply a translation transform to the DIBSurface's graphics object
+    * @param x X offset to apply
+    * @param y Y offset to apply
+    * @param MatrixOrder 0=prepend (default), 1=append
+    * @returns {Integer} GDI+ status code
+    */
+   Translate(x, y, MatrixOrder := 0) {
+      GDIp.ResetWorldTransform(this.iG)
+      if (res:= DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", this.iG, "float", x, "float", y, "int", MatrixOrder))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+
+   /*
+   DECLARE FUNCTION GdipDrawImage ( _
+      BYVAL graphics AS DWORD, _
+      BYVAL pImage AS DWORD, _
+      BYVAL x AS SINGLE, _
+      BYVAL y AS SINGLE _
+      ) AS LONG
+   */
+   /**
+    * Draw a pBitmap onto the DIBSurface at position 0,0
+    * @param pBitmap Source GDI+ bitmap to draw
+    * @returns {Integer} GDI+ status code
+    */
+   DrawImage(pBitmap) {
+      if (res:=  DllCall("gdiplus\GdipDrawImage", "Ptr", this.IG, "Ptr", pBitmap, "float", 0, "float", 0))
+         Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      return res
+   }
+   hdc => this.ihdc  ; used for UpdateLayeredWindow
+   G => this.iG    ; Graphics handle
+   hbm => this.ihbm  ; hBitmap handle
+   ;----------------------------------------------------------------------
+   ; Update a different (smaller shape) window with a portion of this DIB
+   ;----------------------------------------------------------------------
+   /**
+    * Update a separate layered window with a clipped region of this DIBSurface
+    * @param hWnd Handle to the target layered window to update
+    * @param X Left edge of the region, in drawing coordinates (the window goes there)
+    * @param Y Top edge of the region, in drawing coordinates
+    * @param W Width of the region to copy
+    * @param H Height of the region to copy
+    * @param Pad Optional offset of the drawing in the DIB (default: the surface's origin,
+    *   OriginX/OriginY)
+    * @param Alpha Overall window alpha 0-255 (default: 255)
+    * @returns {Integer} UpdateLayeredWindow result, or empty if rectangles don't intersect
+    */
+   UpdateShapeWindow(hWnd, X, Y, W, H, Pad?, Alpha := 255) {
+      Static ULW_ALPHA := 2, AC_SRC_ALPHA := 1 << 24
+      Static pptDst    := stPointI()
+      Static psize     := stPointI()
+      Static pptSrc    := stPointI()
+      Static RCanvas   := stRECTI()
+      Static RShape    := stRECTI()
+      offX := Pad ?? -this.OriginX, offY := Pad ?? -this.OriginY
+      ; Canvas dims
+      RCanvas.Init(0, 0, this.W, this.H)
+      ;Shape dims
+      RShape.Init(X + offX, Y + offY, X + offX + W, Y + offY + H)
+      ; Intersect the two for the updated window
+      If DllCall("user32\IntersectRect", stRECTI.Ptr, &ROut, "Ptr", RCanvas, "Ptr", RShape) {
+         ; Constrain where to copy from to be in the canvas
+         pptSrc.Init(Max(X + offX, 0), Max(Y + offY, 0))
+         pptDst.Init(ROut.X1 - offX, ROut.Y1 - offY)
+         psize.Init(ROut.W, ROut.H)
+         res := DllCall("User32\UpdateLayeredWindow"
+            , "Ptr", hWnd                           ; layered window hwnd
+            , "Ptr", 0                              ; hdcDst (screen) - usually 0 for default palette matching
+            , "Ptr", pptDst.ptr                     ; pptDst POINT x,y of layered window, can be null if position not changing
+            , "Ptr", psize.Ptr                      ; psize SIZE w,h of layered window, must be NULL iff hdcSrc is null (no size change)
+            , "Ptr", this.ihdc                      ; hdcSrc - source bitmap to be drawn on to layered window - NULL if not changing
+            , "Ptr", pptSrc.ptr                     ; x,y offset of bitmap to be drawn, A pointer to a structure that specifies the location of the layer in the device contex
+            , "uint", 0                             ; crKey - bgcolor to use?  meaningless when using full alpha
+            , "UInt*", Alpha << 16 | AC_SRC_ALPHA   ; pblend
+            , "uint", ULW_ALPHA, "Int")                    ; ULW_ALPHA, use pbland
+         If (res = 0)
+            warning("UpdateLayeredWindow Fail " GetLastError())
+         Return res
+      } Else {
+         warning("Failed to intersect the canvas and the shape")
+      }
+   }
+   /**
+    * Create a full ARGB pBitmap from the current DIBSection
+    */
+   getARGBpBitmap() {
+      GDI.SelectObject(this.ihdc, this.iobm)
+      pFull := GDIp.CreateARGBBitmapFromHBITMAP(this.ihbm)
+      GDI.SelectObject(this.ihdc, this.ihbm)
+      Return pFull
+   }
+
+   /**
+    * Set the compositing mode on the DIBSurface's graphics object
+    * @param how 0=SourceOver (blend), 1=SourceCopy (overwrite)
+    */
+   CompositingMode(how) => GDIp.SetCompositingMode(this.iG, how)
+}
+
+
+logGDI(BFN(Error("", -1).File) " loaded...")

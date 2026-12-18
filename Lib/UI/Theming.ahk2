@@ -1,0 +1,405 @@
+/************************************************************************
+ * @description Provide light/dark and other theming support
+ * @author Tom Wilkason / jNizM
+ * @date 2026/03/09
+ * @version 1.0.0
+ ***********************************************************************/
+
+#Requires AutoHotkey v2.0
+#include ..\Core\libMisc.ahk2
+#include ..\Graphics\clsGDIp.ahk2
+;@reference Theming.d.ahk
+/*
+https://www.autohotkey.com/boards/viewtopic.php?t=115952
+		global WindowProcNew := CallbackCreate(WindowProc)  ; Avoid fast-mode for subclassing.
+		global WindowProcOld := DllCall("user32\" SetWindowLong, "Ptr", GuiObj.Hwnd, "Int", GWL_WNDPROC, "Ptr", WindowProcNew, "Ptr")
+
+*/
+/**
+ * Implement theming for the contols on this GUI, call when GUI controls are all created and destroy when GUI is destroyed
+ * TODO - Add status bar support
+ * Currently used by the text editor form to support dark mode
+ * @param guiObj GUI Object
+ * @param {Integer} DarkMode true/false for dark mode 
+ */
+Class ControlThemes {
+   /**
+    * Initialize theming for all controls on the given GUI, applying dark or light mode
+    * window attributes and per-control themes, and registering the subclassed window procedure
+    * @param {Object} guiObj - The GUI object whose controls should be themed
+    * @param {Integer} [DarkMode=false] - Pass true to apply dark mode theming
+    */
+   __New(guiObj, DarkMode := false) {
+      this.guiObj              := guiObj
+      this.DarkMode            := DarkMode
+      this.TextBackgroundBrush := 0
+      this.WindowProcNew       := 0
+      this.SetWindowAttribute()
+      this.SetWindowTheme()
+   }
+   /**
+    * Release the subclassed window procedure callback and the text background GDI brush
+    * Normal destructor won't work due to circulary reference to WindowProcNew
+    */
+   Dispose() {
+      if (this.WindowProcNew) {
+         ; Restore the original wndproc BEFORE freeing the callback,
+         ; otherwise a message arriving after CallbackFree calls into freed memory
+         setWindowCallback(this.guiObj.Hwnd, this.WindowProcOld)
+         CallbackFree(this.WindowProcNew)
+         this.WindowProcNew := ""   ; break the cycle
+      }
+      if (this.TextBackgroundBrush) {
+         gdi.DeleteObject(this.TextBackgroundBrush)
+         this.TextBackgroundBrush := ""
+      }
+   }
+   __Delete() => this.Dispose()
+   /**
+    * Setup the GUI to allow darkmode, called once
+    */
+   SetWindowAttribute() {
+      this.DarkColors          := Map("Background", "0x202020", "Controls", "0x333333", "Font", "0xE0E0E0")
+      this.TextBackgroundBrush := DllCall("gdi32\CreateSolidBrush", "UInt", this.DarkColors["Background"], "Ptr")
+      this.PreferredAppMode    := Map("Default", 0, "AllowDark", 1, "ForceDark", 2, "ForceLight", 3, "Max", 4)
+
+      If (VerCompare(A_OSVersion, "10.0.17763") >= 0) {
+         DWMWA_USE_IMMERSIVE_DARK_MODE := 19
+         If (VerCompare(A_OSVersion, "10.0.18985") >= 0) {
+            DWMWA_USE_IMMERSIVE_DARK_MODE := 20
+         }
+         uxtheme := DllCall("kernel32\GetModuleHandle", "Str", "uxtheme", "Ptr")
+         SetPreferredAppMode := DllCall("kernel32\GetProcAddress", "Ptr", uxtheme, "Ptr", 135, "Ptr")
+         FlushMenuThemes := DllCall("kernel32\GetProcAddress", "Ptr", uxtheme, "Ptr", 136, "Ptr")
+         Switch this.DarkMode {
+            Case true:
+               DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", this.guiObj.hWnd, "Int", DWMWA_USE_IMMERSIVE_DARK_MODE, "Int*", true, "Int", 4)
+               DllCall(SetPreferredAppMode, "Int", this.PreferredAppMode["ForceDark"])
+               DllCall(FlushMenuThemes)
+               this.guiObj.BackColor := this.DarkColors["Background"]
+            default:
+               DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", this.guiObj.hWnd, "Int", DWMWA_USE_IMMERSIVE_DARK_MODE, "Int*", false, "Int", 4)
+               DllCall(SetPreferredAppMode, "Int", this.PreferredAppMode["Default"])
+               DllCall(FlushMenuThemes)
+               this.guiObj.BackColor := "Default"
+         }
+      }
+   }
+
+   /**
+    * Called internally to setup the themes for each control, called once
+    */
+   SetWindowTheme() {
+      Static GWL_STYLE          := -16
+      Static ES_MULTILINE       := 0x0004
+      Static LVM_GETTEXTCOLOR   := 0x1023
+      Static LVM_SETTEXTCOLOR   := 0x1024
+      Static LVM_GETTEXTBKCOLOR := 0x1025
+      Static LVM_SETTEXTBKCOLOR := 0x1026
+      Static LVM_GETBKCOLOR     := 0x1000
+      Static LVM_SETBKCOLOR     := 0x1001
+      Static LVM_GETHEADER      := 0x101F
+             CB_Init            := false
+             LV_Init            := false
+
+      Mode_Explorer  := (this.DarkMode ? "DarkMode_Explorer" : "Explorer") ; ClearMode_Explorer?
+      Mode_CFD       := (this.DarkMode ? "DarkMode_CFD" : "CFD")
+      Mode_ItemsView := (this.DarkMode ? "DarkMode_ItemsView" : "ItemsView")
+
+      For hWnd, GuiCtrlObj in this.guiObj {
+         Switch GuiCtrlObj.Type {
+            Case "Button", "CheckBox", "ListBox", "UpDown", "PicButton", "UpDown":
+               SetControlTheme(GuiCtrlObj.hWnd, Mode_Explorer)
+            Case "ComboBox", "DDL":
+               SetControlTheme(GuiCtrlObj.hWnd, Mode_CFD)
+            Case "Edit":
+               If (GetWindowLong(GuiCtrlObj.hWnd, GWL_STYLE) & ES_MULTILINE) {
+                  SetControlTheme(GuiCtrlObj.hWnd, Mode_Explorer)
+               } Else {
+                  SetControlTheme(GuiCtrlObj.hWnd, Mode_CFD)
+               }
+            Case "ListView":
+               If !(LV_Init) {
+                  Static LV_TEXTCOLOR   := SendMessage(LVM_GETTEXTCOLOR, 0, 0, GuiCtrlObj.hWnd)
+                  Static LV_TEXTBKCOLOR := SendMessage(LVM_GETTEXTBKCOLOR, 0, 0, GuiCtrlObj.hWnd)
+                  Static LV_BKCOLOR     := SendMessage(LVM_GETBKCOLOR, 0, 0, GuiCtrlObj.hWnd)
+                         LV_Init        := true
+               }
+               GuiCtrlObj.Opt("-Redraw")
+               Switch this.DarkMode {
+                  Case true:
+                  {
+                     SendMessage(LVM_SETTEXTCOLOR, 0, this.DarkColors["Font"], GuiCtrlObj.hWnd)
+                     SendMessage(LVM_SETTEXTBKCOLOR, 0, this.DarkColors["Background"], GuiCtrlObj.hWnd)
+                     SendMessage(LVM_SETBKCOLOR, 0, this.DarkColors["Background"], GuiCtrlObj.hWnd)
+                  }
+                  default:
+                  {
+                     SendMessage(LVM_SETTEXTCOLOR, 0, LV_TEXTCOLOR, GuiCtrlObj.hWnd)
+                     SendMessage(LVM_SETTEXTBKCOLOR, 0, LV_TEXTBKCOLOR, GuiCtrlObj.hWnd)
+                     SendMessage(LVM_SETBKCOLOR, 0, LV_BKCOLOR, GuiCtrlObj.hWnd)
+                  }
+               }
+               SetControlTheme(GuiCtrlObj.hWnd, Mode_Explorer)
+
+               ; To color the selection - scrollbar turns back to normal
+               ;DllCall("uxtheme\SetWindowTheme", "Ptr", GuiCtrlObj.hWnd, "Str", Mode_ItemsView, "Ptr", 0)
+
+               ; Header Text needs some NM_CUSTOMDRAW coloring
+               LV_Header := SendMessage(LVM_GETHEADER, 0, 0, GuiCtrlObj.hWnd)
+               SetControlTheme(LV_Header, Mode_ItemsView)
+               GuiCtrlObj.Opt("+Redraw")
+            Case "Text":
+               ; colored by the Gui (BackColor and font color)
+            Default:
+               debug("Unsuppored Theme for " GuiCtrlObj.Type)
+         }
+      }
+      ; Setup the event handler that will be called for the GUI and each of it's controls
+      If ( NOT this.WindowProcNew) {
+         ; NOTE - I think I can do this indivdually for each control that is supported, pass in the control handle
+         this.WindowProcNew := CallbackCreate(this.WindowProc.bind(this),,4)  ; Avoid fast-mode for subclassing., parameter count it crucial
+         this.WindowProcOld := setWindowCallback(this.guiObj.Hwnd, this.WindowProcNew)
+      }
+   }
+   /**
+    * Subclassed window procedure callback that intercepts WM_CTLCOLORxxx messages in dark mode
+    * to apply custom background and text colors to edit, list box, button, and dialog controls.
+    * Delegates all other messages to the original window procedure.
+    * @param {Integer} hwnd - Handle to the window receiving the message
+    * @param {Integer} uMsg - Message identifier (e.g. WM_CTLCOLOREDIT, WM_CTLCOLORBTN)
+    * @param {Integer} wParam - Handle to the device context (HDC) for the control
+    * @param {Integer} lParam - Handle to the child control window
+    * @returns {Integer} GDI brush handle for color messages in dark mode; otherwise the original proc return value
+    */
+   WindowProc(hwnd, uMsg, wParam, lParam) {
+      Critical("On")
+      Static WM_CTLCOLOREDIT    := 0x0133
+      Static WM_CTLCOLORLISTBOX := 0x0134
+      Static WM_CTLCOLORBTN     := 0x0135
+      Static WM_CTLCOLORSTATIC  := 0x0138
+      Static WM_CTLCOLORDLG     := 0x0136
+      Static WM_PRINTCLIENT     := 0x0318
+      Static WM_COMMAND         := 0x0111
+      Static DC_BRUSH           := 18
+
+      If (this.DarkMode) {
+         Switch uMsg {
+            Case WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX:
+               DllCall("gdi32\SetTextColor", "Ptr", wParam, "UInt", this.DarkColors["Font"])
+               DllCall("gdi32\SetBkColor", "Ptr", wParam, "UInt", this.DarkColors["Controls"])
+               DllCall("gdi32\SetDCBrushColor", "Ptr", wParam, "UInt", this.DarkColors["Controls"], "UInt")
+               Return DllCall("gdi32\GetStockObject", "Int", DC_BRUSH, "Ptr")
+            Case WM_CTLCOLORBTN:
+               DllCall("gdi32\SetDCBrushColor", "Ptr", wParam, "UInt", this.DarkColors["Background"], "UInt")
+               Return DllCall("gdi32\GetStockObject", "Int", DC_BRUSH, "Ptr")
+            ; Case WM_CTLCOLORSTATIC:
+            ;    DllCall("gdi32\SetTextColor", "Ptr", wParam, "UInt", this.DarkColors["Font"])
+            ;    DllCall("gdi32\SetBkColor", "Ptr", wParam, "UInt", this.DarkColors["Background"])
+            ;    Return this.TextBackgroundBrush
+            Case WM_CTLCOLORDLG: ; not sure about this one
+               Return this.TextBackgroundBrush
+            ; Default:
+            ;    debug("Uknown Control:" hex(uMsg))
+         }
+      }
+      Critical("Off") ; important, needs to be paired
+      ; Forward the message data to the original control handler so the OS can process it
+      if (this.WindowProcOld)
+         Return DllCall("user32\CallWindowProc", "Ptr", this.WindowProcOld, "Ptr", hwnd, "UInt", uMsg, "Ptr", wParam, "Ptr", lParam)
+   }
+}
+
+; D A R K   M O D E   R E L A T E D
+; Also see https://github.com/nperovic/ToolTipEx/blob/main/ToolTipEx%20(for%20v2.1-alpha.8%2B).ahk
+/**
+ * Make your ToolTip and Menu style conform to the current system theme (dark/light mode, rounded corners of Win 11 windows).  
+ * Simply include this Class in your script, no need to create an instance.
+ * https://github.com/nperovic/SystemThemeAwareToolTip/blob/main/SystemThemeAwareToolTip.ahk
+ * https://www.autohotkey.com/boards/viewtopic.php?t=113308
+ * TT_WNDPROC & WindowProc are both created
+ */
+Class SystemThemeAwareToolTipMenu {
+   /**
+    * Read-only property — returns true if the system is currently running in dark mode
+    * @type {Integer}
+    */
+   Static IsDarkMode => GetWindowsTheme()
+   ; Note : See myColorPicker for version with padding and borders
+   /**
+    * Initialize dark-mode tooltip and menu theming at parse time.
+    * Creates a dummy tooltips_class32 window, subclasses it to intercept WM_CREATE
+    * so new tooltips receive rounded corners (Win 11) and dark styling, and sets
+    * the process-wide preferred app mode to AllowDark so system menus also go dark.
+    * No-ops if dark mode is not active or if already initialized.
+    */
+   Static __New() {
+      static WinVer := StrSplit(A_OSVersion, ".")[3] < 22000 ? 10 : 11
+
+      If this.HasOwnProp("HTT") || !this.IsDarkMode
+         Return
+
+      ; GroupAdd("tooltips_class32", "ahk_class tooltips_class32")
+      ; WS_EX_TOPMOST WS_EX_WINDOWEDGE
+      ; Dummy window of the same class as a tooltip then subclass it
+      this.HTT := DllCall("User32.dll\CreateWindowEx", "UInt", 0x8, "Ptr", StrPtr("tooltips_class32"), "Ptr", 0, "UInt", 3, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Ptr", A_ScriptHwnd, "Ptr", 0, "Ptr", 0, "Ptr", 0)
+      this.SubWndProc := CallbackCreate(TT_WNDPROC, , 4)
+      ; -24 = GCLP_WNDPROC
+      this.OriWndProc := DllCall(A_PtrSize = 8 ? "SetClassLongPtr" : "SetClassLongW", "Ptr", this.HTT, "Int", -24, "Ptr", this.SubWndProc, "Ptr")
+      ; This will make the menus dark mode as well
+      ; https://learn.microsoft.com/en-us/answers/questions/579561/dark-light-mode-of-system-tray-icon-in-wpf
+      SetWindowsTheme(1)
+      Return
+
+      /**
+       * Window procedure callback for tooltips_class32 windows.
+       * On WM_CREATE, applies dark styling and Win 11 rounded corners to new tooltip windows.
+       * @param {Integer} hWnd - Handle to the tooltip window
+       * @param {Integer} uMsg - Message identifier
+       * @param {Integer} wParam - Additional message data
+       * @param {Integer} lParam - Additional message data
+       * @returns {Integer} Result from the original window procedure
+       */
+      TT_WNDPROC(hWnd, uMsg, wParam, lParam) {
+         Static WM_CREATE := 0x0001, TTM_TRACKACTIVATE := 0x411, TTM_SETMARGIN := 0x41a
+         Switch uMsg {
+            Case WM_CREATE:
+               If (this.IsDarkMode)
+                  SetDarkToolTip(hWnd)
+               If (WinVer > 10)
+                  SetRoundedCorner(hWnd, 3)
+            Default:
+         }
+         Return DllCall(this.OriWndProc, "Ptr", hWnd, "UInt", uMsg, "Ptr", wParam, "Ptr", lParam, "UInt")
+      }
+      /**
+       * Apply the DarkMode_Explorer uxtheme to a tooltip window
+       * @param {Integer} hWnd - Handle to the tooltip window
+       */
+      SetDarkToolTip(hWnd) => DllCall("UxTheme\SetWindowTheme", "Ptr", hWnd, "Ptr", StrPtr("DarkMode_Explorer"), "Ptr", StrPtr("ToolTip"))
+      /**
+       * Apply a DWM rounded-corner attribute to a window
+       * @param {Integer} hwnd - Handle to the window
+       * @param {Integer} [level=3] - Corner preference value (1=DoNotRound, 2=Round, 3=RoundSmall)
+       */
+      SetRoundedCorner(hwnd, level := 3) => DllCall("Dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 33, "Ptr*", level, "UInt", 4)
+      /**
+       * Retrieve a function pointer by ordinal from a loaded module
+       * @param {Integer} handle - Module handle returned by GetModuleHandle
+       * @param {Integer} function - Ordinal number of the exported function
+       * @returns {Integer} Pointer to the requested function
+       */
+      GetProcAddress(handle, function) => DllCall("Kernel32.dll\GetProcAddress", "Ptr", handle, "Ptr", function, "Ptr")
+   }
+
+   /**
+    * Destroy the dummy tooltip window used for class subclassing on script exit
+    */
+   Static __Delete() => (this.HTT && WinKill("ahk_group tooltips_class32"))
+}
+/**
+ * Extends Gui.Button to support picture/icon display via LoadPicture.
+ * Registers AddPicButton on the Gui prototype so callers can use
+ * `guiObj.AddPicButton(...)` just like any built-in Add method.
+ * Based on https://github.com/TheArkive/GuiCtlExt_ahk2/tree/master
+ */
+Class PicButton extends Gui.Button {
+   ; Add new method for GUI to add this, then add to the GUI
+   Static DarkMode := GetWindowsTheme()
+   ; Per-button properties, for the language server only: these initializers never run,
+   ; AddPicButton makes the control with AddButton and swaps its base, then sets them
+   options   := ""   ; LoadPicture options used by SetImg when none are passed
+   hImg      := 0    ; current image handle (HBITMAP or HICON)
+   Imagetype := 0    ; LoadPicture type of hImg: 0 bitmap, 1 icon, 2 cursor
+   Static count := 0
+   /**
+    * Register AddPicButton on the Gui prototype at parse time
+    */
+   Static __New() {
+      Gui.Prototype.AddPicButton         := this.AddPicButton
+   }
+   /**
+    * Apply the light or dark Explorer uxtheme to a button control
+    * @param {Integer} hwnd - Window handle of the button to theme
+    */
+   Static Theme(hwnd) {
+      SetControlTheme(hwnd, (this.DarkMode ? "DarkMode_Explorer" : "Explorer")) 
+   }
+   /**
+    * Create a new picture button and add it to the calling GUI.
+    * Called in the GUI context (this = GUI object), so it behaves like a built-in Add method.
+    * Consumes 4 GDI resources via SetImg.
+    * @param {String} [sOptions=""] - AHK control option string (position, size, styles, etc.)
+    * @param {String} [sPicFile=""] - Path to the image file to display on the button
+    * @param {String} [sPicFileOpt=""] - Options forwarded to LoadPicture (e.g. "W32 H32")
+    * @param {String} [txt=""] - Optional button label text shown alongside the image
+    * @returns {PicButton} The new PicButton control instance
+    */
+   Static AddPicButton(sOptions := "", sPicFile := "", sPicFileOpt := "", txt := "") {
+      ; Static WM_CTLCOLORBTN       := 0x0135
+      ; AddPicButton is called from GUI, so this points to the GUI object (the @type
+      ; tells the language server, which sees a static method of PicButton)
+      /** @type {Gui} */
+      guiObj := this
+      ctl := guiObj.AddButton(sOptions, txt)
+      ctl.base := PicButton.Prototype
+      ctl.options := sPicFileOpt
+      ctl.hImg := 0                          ; initialize before SetImg stores the handle
+      ctl.Imagetype := 0
+      If sPicFile
+         ctl.SetImg(sPicFile, sPicFileOpt?) ; 4 gdi objects (2DC and 2 Bitmaps)
+      ; Also set the light/dark theme
+      PicButton.Theme(ctl.Hwnd)
+
+      Return ctl
+   }
+   /*
+   BS_ICON or BS_BITMAP set? | BM_SETIMAGE called? | Result  
+   --------------------------+---------------------+--------------------  
+   Yes                       | Yes                 | Show icon only.  
+   No                        | Yes                 | Show icon and text.  
+   Yes                       | No                  | Show text only.  
+   No                        | No                  | Show text only
+   */
+   /**
+    * Load an image file onto the button using BM_SETIMAGE.
+    * Automatically sets BS_ICON or BS_BITMAP on the button style to match the loaded image type.
+    * Replaces any previously set image, destroying the old GDI handle.
+    * Called in the button context (this = button control).
+    * IDEA - detect if not a file, then skip the LoadPicture stuff (HICON/HBITMAP)
+    *        comes into play when we build the images directly and pass them in
+    * @param {String} sFile - Path to the image file (supports .ico, .png, .bmp, .cur, etc.)
+    * @param {String} [sOptions=""] - Options forwarded to LoadPicture (e.g. "W32 H32 Icon1")
+    */
+   SetImg(sFile, sOptions?) {      ; input params exact same as first 2 params of LoadPicture()
+      sOptions ??= this.options
+      ; thanks to teadrinker: https://www.autohotkey.com/boards/viewtopic.php?p=299834#p299834
+      Static BS_ICON        := 0x40, BS_BITMAP  := 0x80, BM_SETIMAGE  := 0xF7
+      Static IMAGE_BITMAP   := 0,    IMAGE_ICON := 1,    IMAGE_CURSOR := 2
+      ; Static IS_WIN10       := (VerCompare(A_OSVersion, "10.0.22200") < 0)
+      ; Minimize won't work with GDI+ option, but others
+      hNew := LoadPicture(sFile, sOptions, &newType := 0) ; w/o _type will convert to bitmap
+      ; type := 0 → bitmap, 1 → Icon, 2→ cursor
+      If !(hNew) {
+         LogMissingAsset(sFile, "button picture")
+         Return   ; keep the current image
+      }
+      oldType := this.Imagetype   ; type of the image being replaced, needed to free it correctly
+      ; Align the control style to the image type, clear both bits first so a type change doesn't leave both set
+      style := ControlGetStyle(this.hwnd) & ~(BS_ICON | BS_BITMAP)
+      ControlSetStyle(style | (newType ? BS_ICON : BS_BITMAP), this.hwnd) ; cursor treated like icon
+      ; Force cursors to icons, since buttons don't support IMAGE_CURSOR
+      hOldImg := SendMessage(BM_SETIMAGE, newType ? IMAGE_ICON : IMAGE_BITMAP, hNew, this.hwnd) ; 4 gdi opbjects
+      ; If resetting image, destroy the old one using its own type (DeleteImage ignores 0)
+      GDI.DeleteImage(hOldImg, oldType ? IMAGE_ICON : IMAGE_BITMAP)
+      this.hImg      := hNew
+      this.Imagetype := newType
+      Return
+   }
+   ; where SetBackColor was inserted
+   /**
+    * Return the control type string for this extended button
+    * @type {String}
+    */
+   Type => "PicButton"
+}
