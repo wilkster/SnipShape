@@ -1838,6 +1838,48 @@ Class GuiSnip extends Gui {
       Return FileName
    }
 
+   /**
+    * Save As: ask for a folder and name (starting in the last Save As folder, with the
+    * snip's name), then save as Save does: the picture with its shapes, the shape data and
+    * upload links (not picture only like Export). The snip then belongs to that file:
+    * Ctrl-S saves to it, and history records the path when the snip closes. A cancelled or
+    * failed save leaves the snip's file name as it was.
+    * @returns {String} Full path of the saved file, or empty string if cancelled or failed
+    */
+   Snip2FileAs() {
+      Static writable := "i)^(png|jpe?g|bmp|gif|tiff?)$"
+      folder := IniReadValue("Snips", "Last Save As Folder", "")
+      If (folder = "" OR NOT DirExist(folder))
+         folder := RTrim(SETTINGS.SavePath_Image, "\")
+      ext := SETTINGS.SavePath_Image_Ext
+      If (this.FileName) {
+         SplitPath(this.FileName, , , &fExt)
+         If (fExt ~= writable)
+            ext := fExt
+      }
+      hook := PreDialog(this)   ; owns the dialogs until it goes out of scope
+      target := FileSelect("S", folder "\" this.BaseName "." ext, "Save Snip As", "Image (*.png; *.jpg; *.bmp; *.gif; *.tif)")
+      If (target = "")
+         Return ""
+      ; No extension, or one GDI+ can't write: add the default type
+      SplitPath(target, , &dir, &tExt)
+      If NOT (tExt ~= writable)
+         target .= "." SETTINGS.SavePath_Image_Ext
+      oldFile := this.FileName
+      this.FileName := target   ; SaveTarget saves to this file's folder and name
+      saved := this.Snip2File(dir "\")
+      If (saved != "") {
+         IniWriteValue(dir, "Snips", "Last Save As Folder")
+      } Else If (oldFile != "") {
+         this.FileName := oldFile
+      } Else {
+         ; Never saved before: back to the capture name (the setter titles by file name)
+         this._FileName := ""
+         this.Title := "SnipShapeWindow - " this.BaseName
+      }
+      Return saved
+   }
+
 
 }
 /*

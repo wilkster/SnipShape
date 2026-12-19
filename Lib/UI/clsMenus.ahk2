@@ -48,6 +48,7 @@ Class SnipMenus {
       this.csMenu.AddEntry(HotKeys.Label("Duplicate Snip ({^d})"), handler, "Duplicate.ico")
       this.csMenu.AddEntry(HotKeys.Label('Rename: ({F2})'), handler, "Edit.ico")
       this.csMenu.AddEntry(HotKeys.Label('Save: ({^s})'), handler, "SaveAs.ico")
+      this.csMenu.AddEntry('Save As...', handler, "SaveAs.ico")
       this.csMenu.AddEntry('Export Snip', handler, "SaveAs.ico")
       ; Upload the rendered snip; the link goes on the clipboard (clsUpload)
       this.csMenu.AddEntry("Upload Snip", this.UploadMenu, A_WinDir "\System32\shell32.dll", 14)
@@ -151,7 +152,8 @@ Class SnipMenus {
          Case ItemName ~= "OCR Text Lines": Snips.OCRSnipToClipboard(hWnd,15)                           
          Case ItemName ~= "OCR Text Words": Snips.OCRSnipToClipboard(hWnd,12)                           
          Case ItemName ~= "OCR Text Table": Snips.OCRSnipToClipboard(hWnd,14)                           
-         Case ItemName ~= "Save:": SnipObj.Snip2File(SETTINGS.SavePath_Image)                            
+         Case ItemName ~= "Save:": SnipObj.Snip2File(SETTINGS.SavePath_Image)
+         Case ItemName = "Save As...": SnipObj.Snip2FileAs()
          Case ItemName ~= "Export Snip": SnipObj.Snip2File("")                            
          Case ItemName ~= "Duplicate": SnipObj.CloneAndScaleSnip(1.0)
          Case ItemName ~= "Minimize This": SnipObj.Minimize()
@@ -255,18 +257,18 @@ Class SnipMenus {
       Try this.csMenu.Delete(this.PasteImage)
       Try this.csMenu.Delete(this.PasteShapes)
       ; Add Menu entries and icons only if we have that format available
-      ; Position: after "Button Bar (F1)" (counts the Export Edge entry)
+      ; Position: after "Button Bar (F1)" (counts the Save As and Export Edge entries)
       If Clipboard.hasText() {
-         this.csMenu.Insert("20&", this.PasteText,this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.Insert("21&", this.PasteText,this.ContextSnipMenu_Handler.bind(this))
          this.csMenu.SetEntryIcon(this.PasteText, "Paste.ico")
       }
       If Clipboard.hasImage() {
-         this.csMenu.Insert("20&", this.PasteImage,this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.Insert("21&", this.PasteImage,this.ContextSnipMenu_Handler.bind(this))
          this.csMenu.SetEntryIcon(this.PasteImage, "Paste.ico")
       }
       ; Shapes copied in SnipShape: first, as Ctrl-V pastes them before text or a picture
       If Clipboard.hasShapes() {
-         this.csMenu.Insert("20&", this.PasteShapes,this.ContextSnipMenu_Handler.bind(this))
+         this.csMenu.Insert("21&", this.PasteShapes,this.ContextSnipMenu_Handler.bind(this))
          this.csMenu.SetEntryIcon(this.PasteShapes, "Paste.ico")
       }
       ; NOTE Keep positional rename since menu is renamed dynamically

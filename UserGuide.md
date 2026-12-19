@@ -408,6 +408,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-C                   | Copy the snip and shapes to the clipboard (minimizing snip), see [💾 Copying and saving](#-copying-and-saving). With a shape's focus border showing (selected, or under the mouse), copies only that shape (see [Copying and pasting shapes](#copying-and-pasting-shapes)) |
 | Ctrl-X                   | Cut the snip and shapes to the clipboard (closing snip)                                                                  |
 | Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (Ctrl-dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it |
+| Save As... (right-click) | Save the snip and shapes as Ctrl-S does, to a folder and name you pick. The dialog starts in the folder used last time. The snip then belongs to that file: Ctrl-S saves back to it, and its history entry is linked to it. Export Snip, next to it, saves a picture-only copy instead |
 | F2                       | Rename the snip (also on the snip's right-click menu). Only the base name changes; if the snip has a file, it is renamed on disk (with its `.json` sidecar), otherwise Ctrl-S saves under the new name |
 | Ctrl-J                   | Save the snip to both the clipboard and Screenshot folder                                                                |
 | Ctrl-V                   | Paste at the mouse: shapes copied in SnipShape (see [Copying and pasting shapes](#copying-and-pasting-shapes)), else text as a new text shape, else an image as a picture shape |
@@ -499,6 +500,7 @@ with the shapes **baked in**. The pixels under a redaction are gone from it, and
 | **Export Snip** (snip right-click menu)                | Picture only                                          | Baked in          |
 | **Upload Snip**                                        | Picture only                                          | Baked in          |
 | Save (Ctrl-S, Ctrl-J) with shapes                      | Picture + shapes, original picture, position, links   | **Can be undone** |
+| **Save As...** (snip right-click menu) with shapes     | The same as Save                                      | **Can be undone** |
 | [Snip history](#-snip-history) files                   | The same as Save                                      | **Can be undone** |
 
 - "Picture only" means a standard PNG: the pixels, its size and DPI, nothing from SnipShape. Reopened in

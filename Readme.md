@@ -91,7 +91,7 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
 - Copy to the clipboard with transparency kept (PNG and metafile), optionally
   with a border or drop shadow.
 - Save as PNG with the shapes stored inside it, so a reopened snip can still be
-  edited; export to png, bmp, jpg or tif at various sizes.
+  edited (Save As picks the folder and name); export to png, bmp, jpg or tif at various sizes.
 - Ctrl-drag a snip into another app, or upload it to Catbox, Litterbox, ImgBB or
   Imgur and get the link. Copies, drags, exports and uploads are plain pictures
   with redactions baked in; only saved and history files keep the editable shapes.
