@@ -30,8 +30,8 @@
  *     thumbnails are made only while in view (_QueueShown) and freed when scrolled out.
  *   - Pinned (right-click menu): the snip's file (its history file, else its saved file)
  *     stays in the dock across days and restarts, with a pin at the top left of its
- *     thumbnail, and History.Prune keeps it. Opening or closing it doesn't unpin it; Unpin,
- *     Remove from Dock (or its X) and deleting it do. Saved in [Snip Dock Pins]. A saved
+ *     thumbnail, and History.Prune keeps it. Opening or closing it doesn't unpin it; Unpin
+ *     (menu, or a click on the pin), Remove from Dock (or its X) and deleting it do. Saved in [Snip Dock Pins]. A saved
  *     snip that is edited has its latest version kept in History (one history file per
  *     file, its path on the file's History index line): while the saved file is pinned,
  *     that history copy isn't listed (_IsPinCopy).
@@ -1084,6 +1084,8 @@ Class SnipDock extends DrawnBar {
          closes.Push({ Kind: "Close", Entry: e, X: pad + boxW - sz - this._Px(3), Y: y + this._Px(3), W: sz, H: sz, Tip: closeTip })
          If this._CanDelete(e)   ; Recycle button left of the X
             closes.Push({ Kind: "Delete", Entry: e, X: pad + boxW - 2 * sz - this._Px(7), Y: y + this._Px(3), W: sz, H: sz, Tip: e.Disk ? "Remove from history (Recycle Bin) - Del" : "Close and remove from history (Recycle Bin) - Del" })
+         If this._Pinned(e)   ; the pin at the top left unpins it
+            closes.Push({ Kind: "Unpin", Entry: e, X: pad + this._Px(3), Y: y + this._Px(3), W: sz, H: sz, Tip: "Unpin from dock" })
          y += cellH + gap
       }
       ; _hover is an index into the old Items: let the next mouse move find it again
@@ -1202,15 +1204,16 @@ Class SnipDock extends DrawnBar {
          GDI.SelectObject(hdc, obm)
       }
       GDI.DeleteDC(hdc)
-      ; Pin at the top left of pinned thumbnails, always shown (the X is top right, on hover)
-      sz := this._Px(18), inset := this._Px(2)
-      bPin := brushes.Add(0xC0303030)
+      ; Pin at the top left of pinned thumbnails, always shown (the X is top right, on hover).
+      ; It is the Unpin button: under the mouse it lights up and shows the unpin picture.
+      inset := this._Px(2)
+      bPin := brushes.Add(0xC0303030), bPinHot := brushes.Add(C.Accent | 0xFF000000)
       For item in this.Items {
-         If NOT (item.Kind = "Thumb" AND this._Pinned(item.Entry))
+         If (item.Kind != "Unpin")
             Continue
-         px := item.X + this._Px(3), py := item.Y + this._Px(3)
-         GDIp.FillEllipse(G, bPin, px, py, sz, sz)
-         this._DrawPicture(Surf, "Pin.ico", px + inset, py + inset, sz - 2 * inset)
+         hot := (hv = item)
+         GDIp.FillEllipse(G, hot ? bPinHot : bPin, item.X, item.Y, item.W, item.H)
+         this._DrawPicture(Surf, hot ? "UnPin.ico" : "Pin.ico", item.X + inset, item.Y + inset, item.W - 2 * inset)
       }
       ; Close and Recycle buttons on the thumbnail under the mouse
       For item in this.Items {
@@ -1259,7 +1262,7 @@ Class SnipDock extends DrawnBar {
    /**
     * Left button (Snips.WM_LBUTTONDOWN): on a thumbnail, a click (released on it) restores or
     * opens it and a drag takes the snip out to another app (_DragOut); else close, delete,
-    * search, scroll or drag the dock
+    * unpin (the pin), search, scroll or drag the dock
     */
    Static Click() {
       idx  := this._MouseItem(&x, &y)
@@ -1283,6 +1286,10 @@ Class SnipDock extends DrawnBar {
          KeyWait("LButton")
          If (this._MouseItem(&x, &y) = idx)
             this.DeleteEntry(item.Entry)
+      } Else If (item AND item.Kind = "Unpin") {
+         KeyWait("LButton")
+         If (this._MouseItem(&x, &y) = idx)
+            this.Unpin(item.Entry)
       } Else {
          If (this._sBox)   ; it doesn't follow the drag: shown again where the dock lands
             this._sBox.Hide()

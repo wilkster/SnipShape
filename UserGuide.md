@@ -330,7 +330,8 @@ it is pinned.
   day has its date in its label (`12-10 14:30 ...`). Pinning keeps the snip's history file, or its saved file when
   history is off; a minimized snip that has neither yet (history off, never saved) can't be pinned until it is
   saved. Opening or closing a pinned snip keeps the pin, and it stays one thumbnail: when a pinned saved snip is
-  edited and closed, its new history copy isn't listed separately. **Unpin from Dock**, **Remove from Dock** (or its **X**)
+  edited and closed, its new history copy isn't listed separately. Clicking the pin itself (it lights up under the
+  mouse) unpins the snip, and so do **Unpin from Dock**, **Remove from Dock** (or its **X**)
   and **Remove from History** unpin it. An unpinned snip that only the pin kept in the dock leaves it at once: a file from
   outside history (orange label), or a history snip older than the dock's history days. A history snip within those
   days stays until it ages out. History never deletes
