@@ -6,6 +6,8 @@
  * rendered snip: picture plus shapes, built the same way as Ctrl-C. The snip
  * window doesn't move; Windows draws the cursor and a thumbnail of the snip.
  * A plain Ctrl-click (no movement) does nothing.
+ * Alt-drag (no drawing tool picked) is the same drag marked as a stitch drag: dropped
+ * on another snip it is stitched on (Snips.StitchFiles), with its shapes.
  *
  * The data object (SHCreateDataObject, filled with SetData) offers:
  *   - CF_HDROP: a PNG written to %TEMP%\SnipShape\Drag (Explorer, browser
@@ -31,6 +33,8 @@ Class SnipDrag {
    Static TempDir    := A_Temp "\SnipShape\Drag"
    Static LastFile   := ""   ; file of the last drag, so a drop back on its own snip is ignored
    Static LastSource := 0    ; hWnd of the snip it came from
+   Static LastOrigin := ""   ; dock drag: the history/pinned file it came from (SourceOf)
+   Static StitchDrag := false ; the last drag was an Alt-drag (IsStitchDrag)
    Static Busy       := false
 
    Static __New() {
@@ -43,15 +47,30 @@ Class SnipDrag {
     * Ctrl+LMB down on a snip: if the mouse moves past the system drag threshold
     * before the button is released, drag the snip out. Called from
     * Shapes.InitateDrawHandler (inside WM_LBUTTONDOWN, button still down).
+    * Alt+LMB (no drawing tool) starts the same drag as a stitch drag: dropped on
+    * another snip it is stitched on (IsStitchDrag), whatever keys are down at the drop.
     * @param {GuiSnip} SnipObj
+    * @param {Integer} [stitch=false] - true for an Alt-drag (stitch onto the snip dropped on)
     * @returns {Integer} 1 if a drag was done (dropped or cancelled), 0 otherwise
     */
-   Static Start(SnipObj) {
+   Static Start(SnipObj, stitch := false) {
+      ; Alt pressed and released with no other key opens the window menu: a masking key
+      ; while it is down stops that (as AutoHotkey does for Alt hotkeys)
+      If (stitch AND GetKeyState("Alt", "P"))
+         Send("{Blind}{" A_MenuMaskKey "}")
       MouseGetScreenPos(&mX, &mY)
       If !this.DragDetect(SnipObj.hWnd, mX, mY)
          Return 0
-      Return this.DoDrag(SnipObj, mX, mY)
+      Return this.DoDrag(SnipObj, mX, mY, 0, stitch)
    }
+
+   /**
+    * True if FileName is the file of the last drag and that drag was started with Alt
+    * (Start with stitch): a drop on another snip stitches it on (Snips.DropFiles)
+    * @param {String} FileName - a dropped file
+    * @returns {Integer}
+    */
+   Static IsStitchDrag(FileName) => (this.StitchDrag AND this.LastFile != "" AND FileName = this.LastFile)
 
    /**
     * Wait for the mouse to leave the drag rectangle (SM_CXDRAG x SM_CYDRAG) with
@@ -70,9 +89,11 @@ Class SnipDrag {
     * @param {Integer} mY Mouse Y at the button press (screen)
     * @param {Integer} [hWndFrom=0] - the window the drag starts from when it isn't the snip
     *   (the snip dock, for a minimized snip): the cursor holds the drag image by its centre
+    * @param {Integer} [stitch=false] - an Alt-drag to stitch onto another snip: a drop
+    *   doesn't count as a copy (the snip stays dirty)
     * @returns {Integer} 1 if the drag ran, 0 if it couldn't start
     */
-   Static DoDrag(SnipObj, mX, mY, hWndFrom := 0) {
+   Static DoDrag(SnipObj, mX, mY, hWndFrom := 0, stitch := false) {
       If (this.Busy)
          Return 0
       this.Busy := true
@@ -93,8 +114,10 @@ Class SnipDrag {
          }
          this.LastFile   := fileName
          this.LastSource := SnipObj.hWnd
-         ; Treated like a copy to the clipboard
-         If this._Run(hBitmap, fileName, dpi, hWndFrom ? hWndFrom : SnipObj.hWnd, offX, offY)
+         this.LastOrigin := ""
+         this.StitchDrag := stitch
+         ; Treated like a copy to the clipboard (not a stitch drag: it goes into another snip)
+         If (this._Run(hBitmap, fileName, dpi, hWndFrom ? hWndFrom : SnipObj.hWnd, offX, offY) AND NOT stitch)
             SnipObj.Dirty := 0
          Return 1
       } Catch as E {
@@ -133,7 +156,10 @@ Class SnipDrag {
          If NOT hBitmap
             Return 0
          tempFile := this.SaveTemp(hBitmap, dpi)
-         this.LastFile := "", this.LastSource := 0   ; not from a snip: a drop on any snip is taken
+         ; Not from a snip (LastSource 0): a drop on any snip is taken. The dock file is
+         ; kept for SourceOf (Alt-drop stitch takes its layers)
+         this.LastFile := tempFile, this.LastSource := 0, this.LastOrigin := fileName
+         this.StitchDrag := false
          this._Run(hBitmap, tempFile, dpi, hWndFrom, W // 2, H // 2)
          Return 1
       } Catch as E {
@@ -300,6 +326,24 @@ Class SnipDrag {
     * the snip it came from (Snips.DropFiles ignores that drop)
     */
    Static IsOwnDrop(FileName, hWnd) => (FileName = this.LastFile AND hWnd = this.LastSource)
+
+   /**
+    * Where a dropped file of SnipShape's own drag came from, so a drop on a snip
+    * (Alt-drop stitch) can take the layers instead of the picture-only temp PNG. Only
+    * looked up inside SnipShape: what other apps get stays picture-only.
+    * @param {String} FileName - a dropped file
+    * @returns {Object|Integer} {hWnd} for an open snip, {File} for a dock file
+    *   (history or pinned), 0 if it isn't the file of the last drag or the source is gone
+    */
+   Static SourceOf(FileName) {
+      If (this.LastFile = "" OR FileName != this.LastFile)
+         Return 0
+      If (this.LastSource AND IsWindow(this.LastSource))
+         Return { hWnd: this.LastSource }
+      If (this.LastOrigin != "" AND FileExist(this.LastOrigin))
+         Return { File: this.LastOrigin }
+      Return 0
+   }
 
    Static GUID(str) {
       buf := Buffer(16)

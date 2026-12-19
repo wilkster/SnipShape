@@ -1654,13 +1654,13 @@ Class GuiSnip extends Gui {
             Default:
                Return
          }
-         hDisp := this._ScaledBase(hBase)
-         GDI.GetHBitmapDimensions(hDisp, &W, &H)
-         ; Exact ratios of the new picture, for where the change landed on screen
-         GDI.GetHBitmapDimensions(hBase, &nbW, &nbH)
-         nrX := W / nbW, nrY := H / nbH
          Switch eType {
             Case "Expand": ; enlarge inside, don't move window
+               hDisp := this._ScaledBase(hBase)
+               GDI.GetHBitmapDimensions(hDisp, &W, &H)
+               ; Exact ratios of the new picture, for where the change landed on screen
+               GDI.GetHBitmapDimensions(hBase, &nbW, &nbH)
+               nrX := W / nbW, nrY := H / nbH
                this._SetPicture(hBase, hDisp)
                ; Shapes past the insert point move by the inserted amount
                If (t = 0 AND b = 0) {
@@ -1683,17 +1683,7 @@ Class GuiSnip extends Gui {
                   }
                }
             Case "Extend": ; enlarge outside
-               ; Added left/top margin as shown at this zoom
-               dl := Round(lb * nrX), dt := Round(tb * nrY)
-               this._SetPicture(hBase, hDisp, gX1 - dl, gY1 - dt)
-               ; Shift all of the controls so they stay in same place (has to be after the resize)
-               If (dl > 0 OR dt > 0) {
-                  For ShapeObj in this.VisibleShapes {
-                     ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-                     ShapeObj.GetPos(&X, &Y)
-                     ShapeObj.Move(X + dl, Y + dt)
-                  }
-               }
+               this._GrowPicture(hBase, lb, tb, tag)
          }
          this.RefreshTextures()
          this.Dirty++
@@ -1702,6 +1692,103 @@ Class GuiSnip extends Gui {
             this.Snip2Clipboard()
          }
       }
+   }
+   /**
+    * Install a master picture that grew on the outside (Extend, StitchPicture). The
+    * window moves left/up by what was added there, so the old picture stays where it
+    * was on screen, and the shapes (and callout tips) move with it, MOVE_SHAPE under tag.
+    * @param {Integer} hBase - new master picture, now owned by the snip
+    * @param {Integer} lb - master pixels added on the left
+    * @param {Integer} tb - master pixels added on the top
+    * @param {String} tag - undo tag for the shape moves
+    * @returns {Object} {rX, rY}: display/master size ratios of the new picture
+    */
+   _GrowPicture(hBase, lb, tb, tag) {
+      this.GetPos(&gX1, &gY1) ; includes the Border
+      hDisp := this._ScaledBase(hBase)
+      GDI.GetHBitmapDimensions(hDisp, &W, &H)
+      ; Exact ratios of the new picture, for where the change landed on screen
+      GDI.GetHBitmapDimensions(hBase, &nbW, &nbH)
+      nrX := W / nbW, nrY := H / nbH
+      ; Added left/top margin as shown at this zoom
+      dl := Round(lb * nrX), dt := Round(tb * nrY)
+      this._SetPicture(hBase, hDisp, gX1 - dl, gY1 - dt)
+      ; Shift the shapes so they stay in the same place (has to be after the resize)
+      If (dl > 0 OR dt > 0) {
+         For ShapeObj in this.VisibleShapes {
+            ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+            this.ShiftShape(ShapeObj, dl, dt)
+         }
+      }
+      Return { rX: nrX, rY: nrY }
+   }
+   /**
+    * Move a shape by an amount, its callout tip too (as a group move does). No undo.
+    * @param {commonShape} ShapeObj - shape on this snip
+    * @param {Number} dX - window pixels right
+    * @param {Number} dY - window pixels down
+    */
+   ShiftShape(ShapeObj, dX, dY) {
+      ShapeObj.GetPos(&X, &Y)
+      If (tip := ShapeObj.CalloutTip)
+         ShapeObj.Tip := { X: tip.X + dX, Y: tip.Y + dY }
+      ShapeObj.Move(X + dX, Y + dY)
+   }
+   /**
+    * Stitch a picture onto one side of the snip (Alt-drop, Snips.StitchFiles): the
+    * master picture grows by the picture's size and it is copied in 1:1 in master
+    * pixels. When the two differ in length along the seam, the shorter one is placed by
+    * align and the gap is filled with the snip's color at the seam (as Extend does).
+    * Posts CHANGE_SNIP (and MOVE_SHAPE for shapes moved by a left/top stitch) under tag.
+    * Textures are not refreshed here: the caller does it after adding any shapes.
+    * @param {Integer} hSrc - premultiplied 32bpp picture to add (not freed)
+    * @param {String} side - "Left", "Right", "Top" or "Bottom"
+    * @param {String} [align="Center"] - along the seam: "Start" (top/left), "Center", "End"
+    * @param {String} [tag=""] - undo tag ("" = a new one)
+    * @returns {Object|Integer} {X, Y, rX, rY}: where the picture's top-left landed in the
+    *   new master picture, and the new display/master ratios; 0 if nothing was done
+    */
+   StitchPicture(hSrc, side, align := "Center", tag := "") {
+      If NOT (this.myHandle AND this._base AND hSrc)
+         Return 0
+      GDI.GetHBitmapDimensions(this._base, &tW, &tH)
+      GDI.GetHBitmapDimensions(hSrc, &sW, &sH)
+      If (sW < 1 OR sH < 1)
+         Return 0
+      ; Lengths along the seam: the shorter one is placed by align, the longer at 0
+      horz   := (side = "Left" OR side = "Right")
+      tLen   := horz ? tH : tW
+      sLen   := horz ? sH : sW
+      newLen := Max(tLen, sLen)
+      gap    := Abs(tLen - sLen)
+      off    := (align = "Start") ? 0 : (align = "End") ? gap : gap // 2
+      tOff   := (tLen < sLen) ? off : 0
+      sOff   := (sLen < tLen) ? off : 0
+      ; Master pixels added on each side, and where the picture goes in the new one
+      l := t := r := b := 0
+      Switch side {
+         Case "Left":   l := sW, t := tOff, b := newLen - tH - tOff, sX := 0,  sY := sOff
+         Case "Right":  r := sW, t := tOff, b := newLen - tH - tOff, sX := tW, sY := sOff
+         Case "Top":    t := sH, l := tOff, r := newLen - tW - tOff, sX := sOff, sY := 0
+         Case "Bottom": b := sH, l := tOff, r := newLen - tW - tOff, sX := sOff, sY := tH
+         Default:       Return 0
+      }
+      ; Gap color: the snip's own color at the middle of the seam
+      this.GetPicPos(&pX1, &pY1, &pW, &pH)
+      Switch side {
+         Case "Left":   cX := pX1,          cY := pY1 + pH // 2
+         Case "Right":  cX := pX1 + pW - 1, cY := pY1 + pH // 2
+         Case "Top":    cX := pX1 + pW // 2, cY := pY1
+         Default:       cX := pX1 + pW // 2, cY := pY1 + pH - 1
+      }
+      bgColor := this.BackgroundPICColorFromXY(cX, cY, 10)
+      If (tag = "")
+         tag := UnDo.NewTag("Stitch")
+      this.PostAction(UnDo.CHANGE_SNIP, tag)
+      hBase := BitMap.ExtendBITMAP(this._base, bgColor, l, t, r, b, 1)
+      BitMap.BlitInto(hBase, hSrc, sX, sY)
+      grown := this._GrowPicture(hBase, l, t, tag)
+      Return { X: sX, Y: sY, rX: grown.rX, rY: grown.rY }
    }
    /**
     * Size event: minimized -> into the snip dock; restored (or resized) -> out of it

@@ -415,6 +415,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-P                   | Open a dialog box to add a picture from a file as a new shape                                                            |
 | Drop image files         | Dropped on a snip (from Explorer, a browser...), each picture is added as a picture shape at the drop point, one undo step |
 | Ctrl + drop image files  | Hold Ctrl when dropping: each picture opens as a new snip instead (a saved snip opens with its shapes editable)          |
+| Alt + drop image files   | Hold Alt when dropping: each picture is stitched onto the side of the snip nearest the drop point, which grows to fit. See [Stitching snips together](#stitching-snips-together) |
 | Ctrl-D                   | Clone the current snip and shapes if on the snip background; if focus is on a shape, duplicate the shape                 |
 | Shift-Del                | Remove all the shapes on a snip                                                                                          |
 | Ctrl-A                   | Select all the shapes on the snip as a group, see [Selecting a group of shapes](#selecting-a-group-of-shapes)            |
@@ -545,8 +546,32 @@ itself stays where it is; only the cursor moves, with a small picture of the sni
 - A dragged snip is **picture only**, with the shapes and any redaction baked in (see
   [Sharing safely](#-sharing-safely-what-each-copy-carries)). Use Save when you want a copy you can edit later.
 - Snips in the [snip dock](#️-snip-dock-for-minimized-snips) can be dragged out the same way, with no Ctrl needed.
+- Alt-drag (no drawing tool picked) drags the snip to [stitch onto another snip](#stitching-snips-together).
 - Dropping on another snip adds the picture to it as a picture shape; with Ctrl still held at the drop it opens as a
-  new snip instead. Dropping it back on itself does nothing.
+  new snip instead, and with Alt held it is stitched on (below). Dropping it back on itself does nothing.
+
+#### Stitching snips together
+
+To join one open snip onto another, hold **Alt** and drag on an empty part of the snip (with no drawing tool picked;
+in a drawing tool Alt draws at 2x size), then drop it on the other snip. You can let go of Alt during the drag. The
+snip you dragged from stays open and unchanged.
+
+Hold **Alt** while you drop a picture on a snip to stitch it the same way. That works for picture files from Explorer,
+thumbnails dragged from the snip dock, and a snip Ctrl-dragged onto this one (press Alt before you drop; letting go of
+Ctrl first avoids AltGr on some keyboards).
+
+- **Which side:** the side of the snip nearest the drop point. Imagine lines from corner to corner: dropped in the
+  right-hand triangle, it goes on the right, and so on.
+- **Alignment:** if the two differ in height (left/right) or width (top/bottom), where along that edge you drop sets
+  how they line up: the first third lines them up at the top (or left), the middle third centers them, the last third
+  lines them up at the bottom (or right). The gap is filled with the snip's color at the seam.
+- **Shapes come along:** a saved SnipShape PNG, a dock thumbnail, or an open snip brings its shapes, still editable,
+  in their places on the added part. Any other picture is added as plain pixels.
+- **Size:** the added picture keeps its own pixel size, so at a different zoom it fills the same number of picture
+  pixels as it did in its own snip; its shapes are scaled to match.
+- Stitching on the left or top moves the window that way, so what was there stays where it was on the screen.
+- One undo step. The snip or file it came from is not changed.
+- Several files dropped at once are added one after another on the same side.
 - Apps running as administrator won't accept drops from SnipShape unless it runs as administrator too (a Windows rule).
 - Ctrl-click on a shape still duplicates the shape, and Ctrl+Shift-drag still selects a group in a drawing mode.
 

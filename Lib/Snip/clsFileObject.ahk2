@@ -190,8 +190,20 @@ Class FileObject {
          Return list
       If (IsNumber(obj.Zoom ?? "") AND obj.Zoom > 0)
          Zoom := obj.Zoom + 0
-      dpiRatio := this._DPIRatio(SnipObj, obj.DPI ?? "")
-      For Info in obj.Shapes {
+      Return this.ShapesFromInfo(SnipObj, obj.Shapes, obj.DPI ?? "")
+   }
+   /**
+    * Recreate shapes from their saved info on a snip, where they were on their own
+    * snip (ShapesFromText, Alt-drop stitch). No undo is posted; one that fails is skipped.
+    * @param {GuiSnip} SnipObj - Snip to put them on
+    * @param {Array} infos - shape info (ShapeSaveInfo), bottom of the Z-order first
+    * @param {Number|String} [savedDPI=""] - DPI they were saved at ("" = unknown)
+    * @returns {Array} the new shapes, bottom of the Z-order first
+    */
+   Static ShapesFromInfo(SnipObj, infos, savedDPI := "") {
+      list := []
+      dpiRatio := this._DPIRatio(SnipObj, savedDPI)
+      For Info in infos {
          Try {
             If (ShapeObj := this._RecreateShape(SnipObj, Info, dpiRatio))
                list.Push(ShapeObj)
@@ -246,19 +258,7 @@ Class FileObject {
       }
 
       ; 3. Finally load the picture itself with layers merged, transparency is supported
-      hBitmap := 0
-      If (ext = "ico" OR ext = "cur") {
-         ; GDI+ can't read cursors: LoadPicture draws an icon or cursor into a bitmap,
-         ; as picture shapes load them. It is already premultiplied (drawn with alpha)
-         hBitmap := LoadPicture(pngFileName)
-      } Else If (pBitmap := GDIp.CreateBitmapFromFile(pngFileName)) {
-         ; Need an hBitmap for the picture, hand if off
-         hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
-         GDIp.DisposeImage(pBitmap)
-         ; GDI+ ARGB is straight alpha: premultiply once (or make opaque) for the snip
-         BitMap.NormalizePictureAlpha(hBitmap)
-      }
-      If (hBitmap) {
+      If (hBitmap := this._LoadPicture(pngFileName, ext)) {
          ; Where it was, if saved (a history file without shapes), else centered
          area := 0
          If (ext = "png") {
@@ -291,13 +291,7 @@ Class FileObject {
             Return 0
          }
 
-         pTemp := BitMap.LoadBitmapFromBase64(fileObj.Snip.hBitmap)
-         If (pTemp > 0) {
-            hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pTemp)
-            fileObj.Snip.hBitmap := ""
-            GDIp.DisposeImage(pTemp)
-            ; GDI+ ARGB is straight alpha: premultiply once (or make opaque) for the snip
-            BitMap.NormalizePictureAlpha(hBitmap)
+         If (hBitmap := this._DecodeMaster(fileObj)) {
             If (SnipObj := Snips.CreateSnipFromHBitmap(hBitmap, fileObj.Snip.Area)) {
                ; Restore the display transparency (files saved before it was stored open opaque)
                If (fileObj.Snip.HasProp("Alpha") AND IsNumber(fileObj.Snip.Alpha))
@@ -327,9 +321,78 @@ Class FileObject {
             } else 
                MsgBox("Failed to Create Snip" , "File Load Error", 0x30)
          }
-         MsgBox("Failed to Read bitmap","File Load Error:" pTemp, 0x30)
+         MsgBox("Failed to Read bitmap", "File Load Error", 0x30)
       }
       Return 0
+   }
+   /**
+    * Decode the master picture of parsed snip data (fileObj.Snip.hBitmap, base64 PNG)
+    * into a premultiplied hBitmap. The base64 text is cleared from fileObj.
+    * @param {Object} fileObj - parsed snip JSON
+    * @returns {Integer} hBitmap (caller owns), 0 on failure
+    */
+   Static _DecodeMaster(fileObj) {
+      If NOT ((pTemp := BitMap.LoadBitmapFromBase64(fileObj.Snip.hBitmap)) > 0)
+         Return 0
+      hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pTemp)
+      fileObj.Snip.hBitmap := ""
+      GDIp.DisposeImage(pTemp)
+      ; GDI+ ARGB is straight alpha: premultiply once (or make opaque) for the snip
+      BitMap.NormalizePictureAlpha(hBitmap)
+      Return hBitmap
+   }
+   /**
+    * Load a picture file with its layers merged, premultiplied for a snip. GDI+ can't
+    * read cursors: LoadPicture draws an icon or cursor into a bitmap (already
+    * premultiplied), as picture shapes load them.
+    * @param {String} fileName - picture file
+    * @param {String} ext - its extension
+    * @returns {Integer} hBitmap (caller owns), 0 on failure
+    */
+   Static _LoadPicture(fileName, ext) {
+      hBitmap := 0
+      If (ext = "ico" OR ext = "cur") {
+         hBitmap := LoadPicture(fileName)
+      } Else If (pBitmap := GDIp.CreateBitmapFromFile(fileName)) {
+         hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+         GDIp.DisposeImage(pBitmap)
+         ; GDI+ ARGB is straight alpha: premultiply once (or make opaque) for the snip
+         BitMap.NormalizePictureAlpha(hBitmap)
+      }
+      Return hBitmap
+   }
+   /**
+    * Read a picture file's layers without opening a snip (Alt-drop stitch): the master
+    * picture, the zoom and DPI it was saved at, and the shape info, from the PNG's
+    * embedded snip data or its .json sidecar. Any other picture (or one without snip
+    * data) comes back as its merged picture with no shapes.
+    * @param {String} fileName - picture file
+    * @returns {Object|Integer} {hBitmap (premultiplied, caller owns), Zoom, DPI, Shapes
+    *   (shape info array, bottom of the Z-order first)}, or 0 if it couldn't be read
+    */
+   Static ReadLayers(fileName) {
+      If NOT FileExist(fileName)
+         Return 0
+      SplitPath(fileName, , &folder, &ext, &baseName)
+      txt := ""
+      Try txt := PngMeta.ReadText(fileName, this.FileTag)
+      If (txt = "" AND ext = "png" AND FileExist(sideCar := folder "\" baseName ".json"))
+         Try txt := FileRead(sideCar)
+      If (txt != "") {
+         Try {
+            fileObj := JSON.Parse(txt, , false)
+            If (hBitmap := this._DecodeMaster(fileObj)) {
+               zoom := fileObj.Snip.Zoom ?? 1
+               Return { hBitmap: hBitmap
+                      , Zoom  : (IsNumber(zoom) AND zoom > 0) ? zoom + 0 : 1
+                      , DPI   : fileObj.Snip.DPI ?? ""
+                      , Shapes: ((fileObj.Shapes ?? "") is Array) ? fileObj.Shapes : [] }
+            }
+         } Catch as E
+            elog(E)
+      }
+      hBitmap := this._LoadPicture(fileName, ext)
+      Return hBitmap ? { hBitmap: hBitmap, Zoom: 1, DPI: "", Shapes: [] } : 0
    }
    /**
     * Font size ratio for text saved at another DPI: saved DPI / the snip's DPI. Text

@@ -1330,6 +1330,9 @@ Class Snips {
     *  - Plain drop: each picture is added to the snip as a picture shape at the drop
     *    point (as Ctrl-V does with a clipboard image), one undo step.
     *  - Ctrl held at the drop: each opens as a new snip; the snip dropped on is not changed.
+    *  - Alt held at the drop, or a snip Alt-dragged here (SnipDrag.IsStitchDrag): each is
+    *    stitched onto the side nearest the drop point, with its shapes when it has them
+    *    (StitchFiles).
     * Deferred with a timer so the drag source (Explorer) isn't kept waiting on the load.
     * A snip Ctrl-dragged and dropped back on itself is ignored.
     */
@@ -1341,11 +1344,116 @@ Class Snips {
             files.Push(sFile)
       If NOT files.Length
          Return
+      ; Alt at the drop, or a snip Alt-dragged here (Alt may be let go by now)
+      stitch := NOT newSnips AND (GetKeyState("Alt") OR SnipDrag.IsStitchDrag(files[1]))
       If (newSnips) {
          For sFile in files
             SetTimer(Snips.CreateSnipFromFile.Bind(Snips, sFile), -1)
+      } Else If (stitch) {
+         ; Alt pressed and released with no other key opens the window menu: a masking
+         ; key while it is still down stops that (as AutoHotkey does for Alt hotkeys)
+         If GetKeyState("Alt", "P")
+            Send("{Blind}{" A_MenuMaskKey "}")
+         SetTimer(Snips.StitchFiles.Bind(Snips, GuiObj, files, X, Y), -1)
       } Else
          SetTimer(Shapes.DropPictures.Bind(Shapes, GuiObj, files, X, Y), -1)
+   }
+   /**
+    * Alt-drop: stitch dropped pictures onto a snip, on the side nearest the drop point
+    * (StitchSide), one after another, one undo step. The layers come along when there
+    * are any: a SnipShape PNG (or its .json sidecar) brings its master picture and
+    * editable shapes; a drag from SnipShape (an open snip, or a dock file) is looked up
+    * with SnipDrag.SourceOf, as the temp PNG it dropped is picture-only. Shapes keep their
+    * size on the picture (scaled from the source zoom to this snip's).
+    * @param {GuiSnip} SnipObj - Snip dropped on
+    * @param {Array} files - Image file paths
+    * @param {Number} X - Drop point, window X
+    * @param {Number} Y - Drop point, window Y
+    * @returns {Integer} number of pictures stitched
+    */
+   Static StitchFiles(SnipObj, files, X, Y) {
+      Try hWnd := SnipObj.hWnd   ; throws if the snip closed before the timer ran
+      Catch
+         Return 0
+      If NOT IsWindow(hWnd)
+         Return 0
+      side  := this.StitchSide(SnipObj, X, Y, &align)
+      tag   := UnDo.NewTag("Stitch")
+      BW    := Settings.BorderWidth
+      Count := 0
+      For sFile in files {
+         hSrc := 0
+         Try {
+            txt := "", infos := [], srcZoom := 1, srcDPI := ""
+            src := SnipDrag.SourceOf(sFile)
+            If (src AND src.HasOwnProp("hWnd") AND this.IsValid(src.hWnd)) {
+               ; An open snip: its master picture and its shapes as they are now
+               srcObj  := this.GetGuiObj(src.hWnd)
+               hSrc    := GDI.CopyImage(srcObj.BaseBitmap)
+               txt     := FileObject.ShapesToText(srcObj, srcObj.VisibleShapes)
+               srcZoom := srcObj.ScaleFactor
+            } Else If (layers := FileObject.ReadLayers((src AND src.HasOwnProp("File")) ? src.File : sFile)) {
+               hSrc    := layers.hBitmap
+               infos   := layers.Shapes
+               srcZoom := layers.Zoom
+               srcDPI  := layers.DPI
+            }
+            If (hSrc AND (at := SnipObj.StitchPicture(hSrc, side, align, tag))) {
+               Count++
+               list := (txt != "") ? FileObject.ShapesFromText(SnipObj, txt, &srcZoom)
+                                   : FileObject.ShapesFromInfo(SnipObj, infos, srcDPI)
+               ; Saved in the source window at its zoom: picture pixel = (x - BW) / srcZoom.
+               ; Scale(rel) scales about the window origin, so the shift that puts them on
+               ; the stitched picture is BW * (1 - rel) + where it landed, as displayed
+               rel := SnipObj.ScaleFactor / srcZoom
+               dX  := Round(BW * (1 - rel) + at.X * at.rX)
+               dY  := Round(BW * (1 - rel) + at.Y * at.rY)
+               For ShapeObj in list {
+                  If (rel != 1)
+                     ShapeObj.Scale(rel)
+                  SnipObj.ShiftShape(ShapeObj, dX, dY)
+                  ShapeObj.PostAction(UnDo.ADD_SHAPE, tag)
+               }
+            }
+         } Catch as E {
+            elog(E, "Stitch " sFile)
+         }
+         If (hSrc)
+            GDI.DeleteObject(hSrc)
+      }
+      If (Count) {
+         SnipObj.RefreshTextures()   ; obscure shapes sample the new picture
+         SnipObj.Dirty++
+         ButtonBar.Show()
+         WinActivate(hWnd)
+      } Else
+         qTrayTip("Failed to stitch the dropped picture", 2)
+      Return Count
+   }
+   /**
+    * The side of a snip nearest a point, for Alt-drop stitching: the picture's diagonals
+    * split it into four triangles. Where the point is along that edge (thirds) gives the
+    * alignment of a picture shorter or longer than the snip.
+    * @param {GuiSnip} SnipObj - Snip
+    * @param {Number} X - window X
+    * @param {Number} Y - window Y
+    * @param {VarRef} align - receives "Start" (top/left), "Center" or "End"
+    * @returns {String} "Left", "Right", "Top" or "Bottom"
+    */
+   Static StitchSide(SnipObj, X, Y, &align) {
+      SnipObj.GetPicPos(&pX1, &pY1, &pW, &pH)
+      u := Constrain(0, 1, (X - pX1) / Max(pW, 1))
+      v := Constrain(0, 1, (Y - pY1) / Max(pH, 1))
+      side := "Left", best := u
+      If (1 - u < best)
+         side := "Right", best := 1 - u
+      If (v < best)
+         side := "Top", best := v
+      If (1 - v < best)
+         side := "Bottom", best := 1 - v
+      along := (side = "Left" OR side = "Right") ? v : u
+      align := (along < 1/3) ? "Start" : (along > 2/3) ? "End" : "Center"
+      Return side
    }
    /**
     * Create a new snip window from an existing HBITMAP, centered on the active monitor

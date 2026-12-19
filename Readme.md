@@ -80,6 +80,7 @@ See [Drawing on snips](UserGuide.md#-drawing-on-snips) and [Toolbar](UserGuide.m
 **Editing the snip**
 
 - Crop, slice, extend, zoom, change transparency, rotate by 90 or 45 degrees, flip.
+- Stitch snips together: Alt-drag a snip onto a side of another one (or Alt-drop a picture or dock thumbnail), shapes included.
 - Invert, grayscale, black and white, stretch contrast, replace the background color or make it transparent.
 - Full undo and redo.
 - Pick a color from anywhere on the screen (Tool menu) and copy it as HEX, RGB

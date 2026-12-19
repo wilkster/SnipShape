@@ -252,6 +252,32 @@ Class BitMap {
    }
 
    /**
+    * Copy a whole 32bpp picture into another one at X, Y (GDI SRCCOPY: the pixels and
+    * their alpha replace what was there, no blending). Neither bitmap is freed.
+    * @param {Integer} hDst - picture to copy into (changed in place)
+    * @param {Integer} hSrc - picture to copy
+    * @param {Integer} X - left of the copy in hDst
+    * @param {Integer} Y - top of the copy in hDst
+    * @returns {Integer} nonzero if the copy was made
+    */
+   Static BlitInto(hDst, hSrc, X, Y) {
+      GDI.GetHBitmapDimensions(hSrc, &sW := 0, &sH := 0)
+      hdcSrc := GDI.CreateCompatibleDC(0)
+      hdcDst := GDI.CreateCompatibleDC(0)
+      obmSrc := BitMap._SelectSource(hdcSrc, hSrc, &hCopy)
+      obmDst := GDI.SelectObject(hdcDst, hDst)
+      ok := obmDst ? GDI.BitBlt(hdcDst, X, Y, sW, sH, hdcSrc) : 0
+      GDI.SelectObject(hdcSrc, obmSrc)
+      If (obmDst)
+         GDI.SelectObject(hdcDst, obmDst)
+      GDI.DeleteDC(hdcSrc)
+      GDI.DeleteDC(hdcDst)
+      If (hCopy)
+         GDI.DeleteObject(hCopy)
+      Return ok
+   }
+
+   /**
     * Expand an hBitmap internally using GDI only, inserting a gap filled with background color.
     * Extends w/h depending on which is larger.
     * Input coordinates will span picture one X or Y.
