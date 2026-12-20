@@ -1,0 +1,253 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description WICGif: write an animated GIF frame by frame with the Windows Imaging
+ * Component (WIC) GIF encoder, through ComCall. Part of the optional screen recorder
+ * (clsRecorder.ahk2); nothing else uses it.
+ *
+ *   gif := WICGif(fileName, W, H)          ; opens the file, loops forever
+ *   gif.AddFrame(pBits, stride, x, y, w, h, delayCs, transparent)
+ *   gif.Close()                            ; writes the end of the file (or Abort())
+ *
+ * Each frame is a 32bpp sub-rectangle (x, y, w, h) of a top-down picture at pBits with row
+ * pitch stride: it gets its own 256-color palette (IWICPalette.InitializeFromBitmap) and is
+ * converted to 8bpp indexed (IWICFormatConverter). With transparent = true, pixels with
+ * alpha 0 become the palette's transparent entry: they show the frame below (Disposal 1 =
+ * leave it in place), so a frame need only hold what changed. Without it alpha is ignored
+ * (BGR: a screen capture's alpha is undefined). Frames are written to the file as they are
+ * added; nothing is kept between frames.
+ *
+ * Memory: every COM object is released by Close/Abort (and the object's __Delete).
+ * @file clsWICGif.ahk2
+ * @author Tom Wilkason
+ * @date 2026-12-20
+ ***********************************************************************/
+#include ..\Core\libMisc.ahk2
+#include ..\Graphics\clsBitmap.ahk2
+
+/**
+ * CAUB: a counted array of bytes (PROPVARIANT VT_VECTOR | VT_UI1)
+ */
+Struct WICCaub {
+   cElems : UInt32
+   pElems : IntPtr
+}
+/**
+ * PROPVARIANT, with the members the GIF metadata uses
+ */
+Struct WICPropVariant {
+   vt         : UInt16
+   wReserved1 : UInt16
+   wReserved2 : UInt16
+   wReserved3 : UInt16
+   union {
+      bVal    : UInt8     ; VT_UI1
+      uiVal   : UInt16    ; VT_UI2
+      boolVal : Int16     ; VT_BOOL (-1 = true)
+      caub    : WICCaub   ; VT_VECTOR | VT_UI1
+   }
+}
+/**
+ * A palette's colors (IWICPalette.GetColors): 0xAARRGGBB
+ */
+Struct WICPaletteColors {
+   Color : UInt32[256]
+}
+
+Class WICGif {
+   ; Dithering of the 256-color frames: 0 = none (crisp text and flat UI colors, smaller
+   ; files), 8 = error diffusion (smoother photos and gradients)
+   Static Dither := 0
+   Static VT_UI1 := 17, VT_UI2 := 18, VT_BOOL := 11
+
+   Static _guids := 0
+   /**
+    * GUIDs used by the encoder (made once)
+    * @type {Object}
+    */
+   Static Guids {
+      get {
+         If NOT WICGif._guids
+            WICGif._guids := {
+               Gif:  BitMap.CLSIDFromString("{1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5}"),   ; GUID_ContainerFormatGif
+               BGRA: BitMap.CLSIDFromString("{6fddc324-4e03-4bfe-b185-3d77768dc90f}"),   ; GUID_WICPixelFormat32bppBGRA
+               BGR:  BitMap.CLSIDFromString("{6fddc324-4e03-4bfe-b185-3d77768dc90e}"),   ; GUID_WICPixelFormat32bppBGR (alpha ignored)
+               Idx8: BitMap.CLSIDFromString("{6fddc324-4e03-4bfe-b185-3d77768dc904}")    ; GUID_WICPixelFormat8bppIndexed
+            }
+         Return WICGif._guids
+      }
+   }
+
+   /**
+    * Open fileName for writing and start the GIF: logical screen W x H, looping
+    * @param {String} fileName - full path (replaced if it exists)
+    * @param {Integer} W - width of the animation
+    * @param {Integer} H - height of the animation
+    * @param {Integer} [loops=0] - times to play (0 = forever)
+    */
+   __New(fileName, W, H, loops := 0) {
+      this.FileName := fileName
+      this.W := W, this.H := H
+      this.Frames := 0
+      this._enc := 0, this._stream := 0, this._factory := 0
+      ; IWICImagingFactory
+      this._factory := ComObject("{cacaf262-9370-4615-a13b-9f5539da4c0a}", "{ec5ec8a9-c395-4314-9c77-54d7a935ff70}")
+      ComCall(14, this._factory, IntPtr.Ptr, &pStream := 0)                            ; CreateStream
+      this._stream := ComValue(13, pStream)
+      ComCall(15, this._stream, "WStr", fileName, UInt32, 0x40000000)                  ; InitializeFromFilename, GENERIC_WRITE
+      ComCall(8, this._factory, IntPtr, WICGif.Guids.Gif.Ptr, IntPtr, 0, IntPtr.Ptr, &pEnc := 0)   ; CreateEncoder
+      this._enc := ComValue(13, pEnc)
+      ComCall(3, this._enc, IntPtr, this._stream.Ptr, UInt32, 2)                       ; Initialize, WICBitmapEncoderNoCache
+      ; Logical screen size and the NETSCAPE2.0 loop block
+      ComCall(12, this._enc, IntPtr.Ptr, &pMeta := 0)                                  ; GetMetadataQueryWriter
+      meta := ComValue(13, pMeta)
+      this._SetMeta(meta, "/logscrdesc/Width", WICGif.VT_UI2, W)
+      this._SetMeta(meta, "/logscrdesc/Height", WICGif.VT_UI2, H)
+      this._SetMetaBytes(meta, "/appext/application", "NETSCAPE2.0")
+      this._SetMetaBytes(meta, "/appext/data", [3, 1, loops & 0xFF, (loops >> 8) & 0xFF, 0])
+      meta := 0
+   }
+
+   /**
+    * Add a frame: a sub-rectangle of a 32bpp top-down picture, shown for delayCs
+    * @param {Integer} pBits - the picture's first (top) row
+    * @param {Integer} stride - bytes per row of the picture
+    * @param {Integer} x - sub-rectangle left, in the picture and in the animation
+    * @param {Integer} y - sub-rectangle top
+    * @param {Integer} w - sub-rectangle width
+    * @param {Integer} h - sub-rectangle height
+    * @param {Integer} delayCs - how long it shows, in 1/100 s
+    * @param {Integer} [transparent=false] - pixels with alpha 0 are left clear (the frame
+    *   below shows through); else alpha is ignored
+    */
+   AddFrame(pBits, stride, x, y, w, h, delayCs, transparent := false) {
+      If NOT this._enc
+         Throw Error("WICGif: closed", -1)
+      f := this._factory
+      ; The sub-rectangle as a WIC bitmap over the caller's memory (no copy)
+      fmt := transparent ? WICGif.Guids.BGRA : WICGif.Guids.BGR
+      ComCall(20, f, UInt32, w, UInt32, h, IntPtr, fmt.Ptr, UInt32, stride              ; CreateBitmapFromMemory
+         , UInt32, stride * (h - 1) + w * 4, IntPtr, pBits + y * stride + x * 4, IntPtr.Ptr, &pBmp := 0)
+      bmp := ComValue(13, pBmp)
+      ; Its own palette (one entry kept for the transparent color)
+      ComCall(9, f, IntPtr.Ptr, &pPal := 0)                                             ; CreatePalette
+      pal := ComValue(13, pPal)
+      ComCall(5, pal, IntPtr, bmp.Ptr, UInt32, 256, Int32, transparent ? 1 : 0)         ; InitializeFromBitmap
+      ; 8bpp indexed with that palette; alpha under 50% -> the transparent entry
+      ComCall(10, f, IntPtr.Ptr, &pConv := 0)                                           ; CreateFormatConverter
+      conv := ComValue(13, pConv)
+      ComCall(8, conv, IntPtr, bmp.Ptr, IntPtr, WICGif.Guids.Idx8.Ptr, Int32, WICGif.Dither   ; Initialize
+         , IntPtr, pal.Ptr, Float64, transparent ? 50.0 : 0.0, Int32, 0)                ; WICBitmapPaletteTypeCustom
+      ; The frame
+      ComCall(10, this._enc, IntPtr.Ptr, &pFrame := 0, IntPtr, 0)                       ; CreateNewFrame
+      frame := ComValue(13, pFrame)
+      ComCall(3, frame, IntPtr, 0)                                                      ; Initialize
+      ComCall(4, frame, UInt32, w, UInt32, h)                                           ; SetSize
+      pf := Buffer(16)                                                                  ; in/out pixel format GUID
+      DllCall("RtlMoveMemory", IntPtr, pf.Ptr, IntPtr, WICGif.Guids.Idx8.Ptr, IntPtr, 16)
+      ComCall(6, frame, IntPtr, pf.Ptr)                                                 ; SetPixelFormat
+      ComCall(8, frame, IntPtr, pal.Ptr)                                                ; SetPalette
+      ComCall(13, frame, IntPtr.Ptr, &pMeta := 0)                                       ; GetMetadataQueryWriter
+      meta := ComValue(13, pMeta)
+      this._SetMeta(meta, "/grctlext/Delay", WICGif.VT_UI2, Max(1, Round(delayCs)))
+      this._SetMeta(meta, "/grctlext/Disposal", WICGif.VT_UI1, 1)                       ; leave the frame in place
+      this._SetMeta(meta, "/imgdesc/Left", WICGif.VT_UI2, x)
+      this._SetMeta(meta, "/imgdesc/Top", WICGif.VT_UI2, y)
+      If (transparent AND (idx := this._TransparentIndex(pal)) >= 0) {
+         this._SetMeta(meta, "/grctlext/TransparencyFlag", WICGif.VT_BOOL, -1)
+         this._SetMeta(meta, "/grctlext/TransparentColorIndex", WICGif.VT_UI1, idx)
+      }
+      meta := 0
+      ComCall(11, frame, IntPtr, conv.Ptr, IntPtr, 0)                                   ; WriteSource
+      ComCall(12, frame)                                                                ; Commit
+      this.Frames++
+   }
+
+   /**
+    * Finish the file (the GIF trailer) and release everything
+    * @returns {Integer} true if the file was finished
+    */
+   Close() {
+      ok := false
+      If (this._enc) {
+         Try {
+            ComCall(11, this._enc)                                                      ; Commit
+            ok := true
+         } Catch as e
+            elog(e, "WICGif.Close")
+      }
+      this._Release()
+      Return ok
+   }
+
+   /**
+    * Stop without finishing: release everything and delete the file
+    */
+   Abort() {
+      this._Release()
+      Try FileDelete(this.FileName)
+   }
+
+   __Delete() => this._Release()
+
+   /**
+    * Release the encoder, the stream (closes the file) and the factory
+    */
+   _Release() {
+      this._enc := 0, this._stream := 0, this._factory := 0
+   }
+
+   /**
+    * Index of the palette's transparent entry (alpha 0), -1 if none
+    * @param {ComValue} pal - IWICPalette
+    * @returns {Integer}
+    */
+   _TransparentIndex(pal) {
+      colors := WICPaletteColors()
+      ComCall(9, pal, UInt32, 256, WICPaletteColors.Ptr, colors, UInt32.Ptr, &n := 0)   ; GetColors
+      Loop n
+         If ((colors.Color[A_Index] >> 24) = 0)
+            Return A_Index - 1
+      Return -1
+   }
+
+   /**
+    * Write one number to a metadata query writer
+    * @param {ComValue} meta - IWICMetadataQueryWriter
+    * @param {String} name - query, e.g. "/grctlext/Delay"
+    * @param {Integer} vt - WICGif.VT_UI1, VT_UI2 or VT_BOOL
+    * @param {Integer} value
+    */
+   _SetMeta(meta, name, vt, value) {
+      pv := WICPropVariant()
+      pv.vt := vt
+      Switch vt {
+         Case WICGif.VT_UI1: pv.bVal := value
+         Case WICGif.VT_UI2: pv.uiVal := value
+         Default:            pv.boolVal := value
+      }
+      ComCall(7, meta, "WStr", name, WICPropVariant.Ptr, pv)                            ; SetMetadataByName
+   }
+
+   /**
+    * Write bytes (VT_VECTOR | VT_UI1) to a metadata query writer
+    * @param {ComValue} meta - IWICMetadataQueryWriter
+    * @param {String} name - query
+    * @param {String|Array} bytes - ASCII text, or an array of byte values
+    */
+   _SetMetaBytes(meta, name, bytes) {
+      If (bytes is String) {
+         data := Buffer(StrLen(bytes))
+         StrPut(bytes, data, StrLen(bytes), "CP0")
+      } Else {
+         data := Buffer(bytes.Length)
+         For b in bytes
+            NumPut("UChar", b, data, A_Index - 1)
+      }
+      pv := WICPropVariant()
+      pv.vt := 0x1011                                                                   ; VT_VECTOR | VT_UI1
+      pv.caub.cElems := data.Size
+      pv.caub.pElems := data.Ptr
+      ComCall(7, meta, "WStr", name, WICPropVariant.Ptr, pv)
+   }
+}
+dlog("Include File Loaded")

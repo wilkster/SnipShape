@@ -54,6 +54,17 @@ Class Snips {
    Static Ratios      := []      ; aspect ratio presets: {R: long side / short side (>= 1), Name: "3:2"}
    Static selRatio    := 0       ; preset locked by a number key in this selection (0: none)
    Static _aspectText := ""
+   /**
+    * An optional module's tray entry added after the menu was built (AddOns.AddTrayEntry):
+    * it goes with the capture entries, above Delayed Capture
+    * @param {Object} entry - {Label, Fn, Icon}
+    */
+   Static _AddOnTrayEntry(entry) {
+      label := HotKeys.Label(entry.Label)
+      this.TrayMenu.Insert("Delayed Capture", label, entry.Fn)
+      If (entry.Icon != "")
+         this.TrayMenu.SetEntryIcon(label, entry.Icon)
+   }
    ; guiSnips Database Related
    /**
     * Read in the settings and add some tray menu run-time settings
@@ -95,9 +106,13 @@ Class Snips {
       this.TrayMenu.AddEntry(HotKeys.Label("Snip Window or Control ({SnipWindowPick})"), WindowPick.Start.Bind(WindowPick), "screenshot.ico")
       this.TrayMenu.AddEntry(HotKeys.Label("Snip Last Area ({SnipLastArea})"), this.SnipLastArea.Bind(this), "SnipShape.ico")
       this.TrayMenu.AddEntry(HotKeys.Label("Scrolling Capture ({ScrollCapture})"), ScrollCapture.Start.Bind(ScrollCapture), "screenshot.ico")
+      ; Optional modules' capture entries (AddOns), here and any added later
+      For entry in AddOns.TrayEntries
+         this.TrayMenu.AddEntry(HotKeys.Label(entry.Label), entry.Fn, entry.Icon)
       ; Delayed capture: count down, then freeze the screen and select
       this.DelayMenu := Menu()
       this.TrayMenu.AddEntry("Delayed Capture", this.DelayMenu, "screenshot.ico")
+      AddOns._trayAdd := this._AddOnTrayEntry.Bind(this)
       For secs in [3, 5, 10]
          this.DelayMenu.AddEntry("Snip in " secs " Seconds", this.StartDelayed.Bind(this, secs, 1), "SnipShape.ico")
       this.DelayMenu.Add()
@@ -722,7 +737,8 @@ Class Snips {
     * @param {String} [BorderColor="Orange"] - Color to draw for the selection border rectangle
     * @param {Integer} [pushClipboard=false] - Set in stage 1 to automatically push the snip to the clipboard after capture
     * @param {Integer} [SnipMode=false] - Set in stage 1 to create a static GUI snip; values 11-15 activate OCR
-    *   modes, 20 starts a scrolling capture (ScrollCapture.Begin)
+    *   modes, 20 starts a scrolling capture (ScrollCapture.Begin), 100 and up call an optional
+    *   module (AddOns.AddRegionMode)
     * @param {Integer} [captureStatic=false] - Freeze a static copy of the screen before showing the selection overlay
     * @param {Integer} [dimScreen=false] - Apply a darkening overlay to the screen during selection
     * @param {Object} [start] - Mode 3: {X, Y} screen point the selection starts from, in place of the
@@ -968,6 +984,9 @@ Class Snips {
                   ; Scrolling capture: starts once the selection window is hidden (below)
                   SetTimer(ScrollCapture.Begin.Bind(ScrollCapture, Area), -30)
                Default:
+                  ; An optional module's mode (AddOns.AddRegionMode): also once it is hidden
+                  If (fn := AddOns.RegionHandler(this.SnipMode))
+                     SetTimer(fn.Bind(Area), -30)
             }
          }
          ; Close the static overlay GUI if it existed and hide the selection GUI

@@ -191,6 +191,10 @@ Class SettingsEditor {
                  ["ScrollCapture", "Scrolling capture"]]
          this._Add(c, hk[2], "HotKey", hk[1], HotKeys.Defaults[hk[1]], "hotkey",
             {Help: "AutoHotkey key: ^ Ctrl, + Shift, ! Alt, # Win, < left only (e.g. <#S = left Win-S). Blank = no key."})
+      ; Optional modules' keys (AddOns.AddHotkey)
+      For hk in AddOns.Hotkeys
+         this._Add(c, hk.Title, "HotKey", hk.Name, HotKeys.Defaults[hk.Name], "hotkey",
+            {Help: "AutoHotkey key: ^ Ctrl, + Shift, ! Alt, # Win, < left only (e.g. <#S = left Win-S). Blank = no key."})
 
       ;---- Shapes
       c := "Shapes: General"
@@ -298,7 +302,24 @@ Class SettingsEditor {
       this._Add(c, "Border color", "Text", "Tag Border Color", -1, "color",
          {Live: [T, "TagBDColor"], Blank: "-1 = the number's color (black or white)"})
       this._Style(c, "Border opacity", "Text", "Tag Border Opacity", 255, "TagBDOpacity")
+
+      ;---- Optional modules' own categories and rows (AddOns.AddSettings)
+      For fn in AddOns.SettingsBuilders
+         fn(this)
    }
+   /**
+    * Add a row for an optional module (AddOns.AddSettings): the same arguments and options
+    * as the built-in rows (see Build)
+    * @param {String} cat - category (a new one is added to the list)
+    * @param {String} title - row text
+    * @param {String} sec - ini section
+    * @param {String} key - ini key
+    * @param {Any} def - default value
+    * @param {String} type - check, num, int, choice, color, path, text or hotkey
+    * @param {Object} [opt] - Live, Values, Min, Max, Blank, After, Help
+    * @returns {Object} the entry
+    */
+   Static AddRow(cat, title, sec, key, def, type, opt := {}) => this._Add(cat, title, sec, key, def, type, opt)
    /**
     * Add an entry (see Build)
     */

@@ -1,0 +1,94 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description AddOns: where optional modules plug in, so no core file names them.
+ * SnipShape.ahk2 includes such a module with `#include *i`: when its file is missing
+ * nothing breaks and none of its menu entries, keys or settings show.
+ *
+ * A module registers with top-level code in its own file (it runs when the file is
+ * included, before the tray menu and the Settings window are built):
+ *   AddOns.AddHotkey("RecordScreen", "", "Record screen to GIF", Recorder.Start.Bind(Recorder))
+ *   AddOns.AddHotkey("RecordPause", "Pause", "Pause or resume a recording", Recorder.Pause.Bind(Recorder)
+ *      , (*) => Recorder.Active)                                      ; live only while recording
+ *   AddOns.AddTrayEntry("Record Screen to GIF ({RecordScreen})", Recorder.Start.Bind(Recorder), "screenshot.ico")
+ *   AddOns.AddSettings(Recorder.SettingsRows.Bind(Recorder))
+ *   mode := AddOns.AddRegionMode(Recorder.Begin.Bind(Recorder))   ; Snips.SelectScreenRegion SnipMode
+ *
+ * Who reads it: Snips (tray menu), SettingsEditor (rows and hotkey rows),
+ * Snips.SelectScreenRegion and Cursor (region modes).
+ * @file clsAddOns.ahk2
+ * @author Tom Wilkason
+ * @date 2026-12-20
+ ***********************************************************************/
+#include libMisc.ahk2
+#include clsHotKeys.ahk2
+Class AddOns {
+   Static TrayEntries      := []      ; [{Label, Fn, Icon}] in the order added
+   Static Hotkeys          := []      ; [{Name, Title}] for the Settings Hotkeys page
+   Static SettingsBuilders := []      ; [fn(SettingsEditor)]
+   Static RegionModes      := Map()   ; SnipMode -> fn(Area)
+   Static _nextMode        := 100     ; region modes start here (core modes are below 100)
+   Static _trayAdd         := 0       ; set by Snips once its tray menu is built: fn(entry)
+
+   /**
+    * Add a tray menu entry with the capture entries. A label may hold {HotkeyName}
+    * placeholders (HotKeys.Label): add the hotkey first.
+    * @param {String} label - menu text
+    * @param {Func} fn - called when the entry is picked
+    * @param {String} [icon] - icon file (Menu.AddEntry)
+    */
+   Static AddTrayEntry(label, fn, icon := "") {
+      entry := { Label: label, Fn: fn, Icon: icon }
+      this.TrayEntries.Push(entry)
+      If (this._trayAdd)          ; the menu is built already: add it now
+         this._trayAdd.Call(entry)
+   }
+
+   /**
+    * Add a [HotKey] setting with its default key, register it, and list it on the Settings
+    * Hotkeys page
+    * @param {String} name - [HotKey] setting name (also the {name} menu placeholder)
+    * @param {String} defaultKey - AutoHotkey key string, "" = no default key
+    * @param {String} title - text on the Settings Hotkeys page
+    * @param {Func} fn - hotkey function
+    * @param {Func} [when] - fn(hotkeyName) that says when the key is live (HotIf); left out,
+    *   the key is always live. Outside those times the key does what it normally does.
+    * @returns {String} the key registered, or ""
+    */
+   Static AddHotkey(name, defaultKey, title, fn, when?) {
+      HotKeys.AddDefault(name, defaultKey)
+      this.Hotkeys.Push({ Name: name, Title: title })
+      If NOT IsSet(when)
+         Return HotKeys.Register(name, fn)
+      HotIf(when)
+      Try key := HotKeys.Register(name, fn)
+      Finally HotIf()
+      Return key
+   }
+
+   /**
+    * Add rows to the Settings window: fn(SettingsEditor) is called at the end of
+    * SettingsEditor.Build and adds its rows with SettingsEditor.AddRow
+    * @param {Func} fn
+    */
+   Static AddSettings(fn) => this.SettingsBuilders.Push(fn)
+
+   /**
+    * A new SnipMode for Snips.SelectScreenRegion: when a region is picked in that mode,
+    * fn(Area) is called once the selection window is hidden
+    * @param {Func} fn - called with the screen area {X, Y, W, H, X2, Y2}
+    * @returns {Integer} the SnipMode to pass to SelectScreenRegion
+    */
+   Static AddRegionMode(fn) {
+      mode := this._nextMode++
+      this.RegionModes[mode] := fn
+      Return mode
+   }
+
+   /**
+    * The function of a region mode added by a module
+    * @param {Integer} mode - SnipMode
+    * @returns {Func|Integer} fn(Area), or 0 if the mode isn't a module's
+    */
+   Static RegionHandler(mode) => this.RegionModes.Get(mode, 0)
+}
+dlog("Include File Loaded")
