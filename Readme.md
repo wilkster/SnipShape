@@ -10,7 +10,7 @@ This overlay can be edited in place using annotation and shape tools, allowing
 you to quickly highlight or mark up the captured content without opening
 additional windows. 
 
-Scrolling window captures along with screen recording to GIF/Mp4 is also
+Scrolling window captures along with screen recording to GIF/MP4 is also
 supported.
 
 Editing works differently from most editors: moving the cursor over a shape

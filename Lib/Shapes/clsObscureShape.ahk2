@@ -629,12 +629,21 @@ Class ObscureShape extends commonShape {
    MoveInfo() => this._AddTip(super.MoveInfo())
    InstanceInfo() => this._AddTip(super.InstanceInfo())
    /**
-    * Snip scaled: a magnifier's tip goes with the picture
-    * @param amount Factor to adjust
+    * Snip scaled: a magnifier's tip goes with the picture, and the blur/pixelate amount
+    * (Factor, in display pixels) scales with it so the effect looks the same at any zoom.
+    * A magnifier's Factor is an enlargement ratio and stays. Factor is not clamped here,
+    * so zooming out and back in returns the same amount (createImageBrush rounds it).
+    * The caller's RefreshTextures rebuilds the brush; undo restores Factor (MoveInfo).
+    * @param {Number} amount - Factor to adjust
     */
    Scale(amount) {
       If (tip := this.CalloutTip)
          this.Tip := { X: tip.X * amount, Y: tip.Y * amount }
+      For t in ObscureShape.Types
+         If (this.Shape = t) {
+            this.Factor *= amount
+            Break
+         }
       super.Scale(amount)
    }
    /**
