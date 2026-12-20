@@ -249,8 +249,7 @@ second (10 by default; more is smoother but makes larger files), whether the poi
 recording, and dithering for GIF (smoother photos and gradients, larger files; off keeps text crisp). The two
 hotkeys are on the Hotkeys page.
 
-Screen recording is an optional part of SnipShape: without its three files (`Lib/Snip/clsRecorder.ahk2`,
-`clsWICGif.ahk2`, `clsMFMp4.ahk2`) the menu entries, hotkeys and Settings page are simply not there. MP4 uses the
+Screen recording is an optional part of SnipShape: without its folder (`Lib/AddOns/Recording`, three files) the menu entries, hotkeys and Settings page are simply not there. MP4 uses the
 H.264 encoder built into Windows (Windows N editions need the Media Feature Pack).
 
 ### Other snipping actions that don't use the mouse
