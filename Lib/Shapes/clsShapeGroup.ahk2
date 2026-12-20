@@ -395,13 +395,95 @@ Class ShapeGroup {
             Case "Bottom": dX := 0, dY := y2 - (r.Y + r.H)
             Default:       Return
          }
-         dX := Round(dX), dY := Round(dY)
-         If (dX = 0 AND dY = 0)
-            Continue
-         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-         If (tip := ShapeObj.CalloutTip)
-            ShapeObj.Tip := { X: tip.X + dX, Y: tip.Y + dY }
-         ShapeObj.Move(r.X + dX, r.Y + dY)
+         this._Shift(ShapeObj, r, dX, dY, tag)
+      }
+      this._resizePosted := false
+      this._Changed()
+   }
+
+   /**
+    * Spread the shapes out so the gaps between them are the same, one undo step. The
+    * two outer shapes (by center) stay where they are and the others move between
+    * them, along one direction only. Uses each shape's own rectangle, as Align does.
+    * Needs three or more shapes.
+    * @param {String} how - Horizontal (left to right) or Vertical (top to bottom)
+    */
+   Static Distribute(how, *) {
+      If (NOT this.Active OR this.List.Length < 3)
+         Return
+      horiz := (how = "Horizontal")
+      ; Each shape's rectangle, in order of its center along the direction
+      items := []
+      For ShapeObj in this.List {
+         ShapeObj.GetPos(&X, &Y, &W, &H)
+         r := { X: X, Y: Y, W: W, H: H, Shape: ShapeObj }
+         r.Pos := horiz ? X : Y, r.Size := horiz ? W : H
+         r.Mid := r.Pos + r.Size / 2
+         items.Push(r)
+      }
+      SortByMid(items)
+      ; Room between the outer two, less the inner shapes, shared by the gaps
+      first := items[1], last := items[items.Length]
+      inner := 0
+      Loop items.Length - 2
+         inner += items[A_Index + 1].Size
+      gap := (last.Pos - (first.Pos + first.Size) - inner) / (items.Length - 1)
+      tag := UnDo.NewTag("GroupDistribute")
+      at := first.Pos + first.Size + gap
+      Loop items.Length - 2 {
+         r := items[A_Index + 1]
+         d := at - r.Pos
+         this._Shift(r.Shape, r, horiz ? d : 0, horiz ? 0 : d, tag)
+         at += r.Size + gap
+      }
+      this._resizePosted := false
+      this._Changed()
+      Return
+
+      ; Insertion sort on Mid (a handful of shapes)
+      Static SortByMid(arr) {
+         Loop arr.Length - 1 {
+            i := A_Index + 1, item := arr[i], j := i - 1
+            While (j >= 1 AND arr[j].Mid > item.Mid) {
+               arr[j + 1] := arr[j]
+               j--
+            }
+            arr[j + 1] := item
+         }
+      }
+   }
+
+   /**
+    * Make the shapes as wide (or as tall) as the widest (tallest) one, one undo step.
+    * Each keeps its center. Rectangles, ellipses, lines, blur and freehand stretch in
+    * that direction only; text, pictures and turned shapes keep their proportions
+    * (text changes its font size), so their other size grows too.
+    * @param {String} how - Width or Height
+    */
+   Static SameSize(how, *) {
+      If (NOT this.Active OR this.List.Length < 2)
+         Return
+      byW := (how = "Width")
+      target := 0
+      For ShapeObj in this.List {
+         ShapeObj.GetPos(, , &W, &H)
+         target := Max(target, byW ? W : H)
+      }
+      If (target <= 0)
+         Return
+      tag := UnDo.NewTag("GroupSameSize")
+      For ShapeObj in this.List {
+         ; Text sizes come from the font, which doesn't scale its width exactly: a
+         ; second try takes up what is left
+         Loop (ShapeObj is TextShape) ? 3 : 1 {
+            ShapeObj.GetPos(&X, &Y, &W, &H)
+            cur := byW ? W : H
+            If (cur <= 0 OR Abs(target - cur) < 1)
+               Break
+            If (A_Index = 1)
+               ShapeObj.PostAction(UnDo.RESIZE_SHAPE, tag)
+            this._ResizeBy(ShapeObj, X, Y, W, H, target / cur, byW)
+         }
       }
       this._resizePosted := false
       this._Changed()
@@ -543,7 +625,7 @@ Class ShapeGroup {
     */
    Static ShowMenu() {
       Static grpMenu := Menu()
-      Static alignMenu := 0
+      Static alignMenu := 0, spreadMenu := 0, sizeMenu := 0
       If NOT this.Active
          Return
       If NOT alignMenu {
@@ -554,6 +636,12 @@ Class ShapeGroup {
                alignMenu.Add()
             alignMenu.AddEntry("Align " item[1], ObjBindMethod(this, "Align", item[1]), item[2])
          }
+         spreadMenu := Menu()
+         spreadMenu.AddEntry("Distribute Horizontally", ObjBindMethod(this, "Distribute", "Horizontal"), "DistributeHorizontal.ico")
+         spreadMenu.AddEntry("Distribute Vertically", ObjBindMethod(this, "Distribute", "Vertical"), "DistributeVertical.ico")
+         sizeMenu := Menu()
+         sizeMenu.AddEntry("Same Width (as the Widest)", ObjBindMethod(this, "SameSize", "Width"), "SameWidth.ico")
+         sizeMenu.AddEntry("Same Height (as the Tallest)", ObjBindMethod(this, "SameSize", "Height"), "SameHeight.ico")
       }
       grpMenu.Delete()
       n := this.List.Length
@@ -573,6 +661,10 @@ Class ShapeGroup {
       }
       If (n >= 2)
          grpMenu.AddEntry("Align " title, alignMenu, "AlignLeft.ico")
+      If (n >= 3)
+         grpMenu.AddEntry("Distribute " title, spreadMenu, "DistributeHorizontal.ico")
+      If (n >= 2)
+         grpMenu.AddEntry("Make " title " Same Size", sizeMenu, "SameWidth.ico")
       grpMenu.Add()
       grpMenu.AddEntry("Delete " title " (Del)", (*) => this.Delete(), "Close.ico")
       ; Blocks here
@@ -601,6 +693,61 @@ Class ShapeGroup {
          If (st.Tip)
             ShapeObj.Tip := { X: st.Tip.X + dX, Y: st.Tip.Y + dY }
          ShapeObj.Move(st.X + dX, st.Y + dY)
+      }
+   }
+   /**
+    * Move one shape by dX, dY from its rectangle (Align, Distribute), posting its undo
+    * entry; a callout tip moves with it. Nothing happens if both round to 0.
+    * @param {commonShape} ShapeObj
+    * @param {Object} r - {X, Y} the shape's position (GetPos)
+    * @param {Number} dX
+    * @param {Number} dY
+    * @param {Integer} tag - undo tag shared by the group action
+    */
+   Static _Shift(ShapeObj, r, dX, dY, tag) {
+      dX := Round(dX), dY := Round(dY)
+      If (dX = 0 AND dY = 0)
+         Return
+      ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+      If (tip := ShapeObj.CalloutTip)
+         ShapeObj.Tip := { X: tip.X + dX, Y: tip.Y + dY }
+      ShapeObj.Move(r.X + dX, r.Y + dY)
+   }
+   /**
+    * Resize one shape about its center (SameSize). Drawn shapes stretch along one
+    * direction; text, pictures and turned shapes scale both ways. Drawn shapes are
+    * redrawn at the new size, the others take it as a handle drag would (ResizeDrag:
+    * text sets its font size, pictures draw at the new size). The undo entry is the
+    * caller's.
+    * @param {commonShape} ShapeObj
+    * @param {Number} X - its rectangle now (GetPos)
+    * @param {Number} Y
+    * @param {Number} W
+    * @param {Number} H
+    * @param {Number} fact - how much bigger (0.5 = half)
+    * @param {Integer} byW - true: the factor is for the width, false: the height
+    */
+   Static _ResizeBy(ShapeObj, X, Y, W, H, fact, byW) {
+      turned := ShapeObj.Angle
+      uniform := turned OR (ShapeObj is TextShape) OR (ShapeObj is BMShape)
+      fx := (byW OR uniform) ? fact : 1
+      fy := (NOT byW OR uniform) ? fact : 1
+      box := turned ? ShapeObj.Box : OrientedBox.FromRect(X, Y, W, H)
+      newBox := box.Resized(box.W * fx, box.H * fy, 0)
+      If (ShapeObj.Source ~= "Shape") {
+         ; Rectangles, ellipses, lines, blur: redrawn at the new size
+         If (turned) {
+            ShapeObj.SetBox(newBox)
+         } Else {
+            b := newBox.Bounds()
+            ShapeObj.Move(b.X, b.Y, b.W, b.H)
+            ShapeObj.Refresh()
+         }
+      } Else {
+         ; Text, pictures, freehand: as one step of a handle drag (corner 0 = keep the center)
+         ShapeObj.Startup()
+         ShapeObj.ResizeDrag(ShapeObj.ResizeDragStart(box), newBox, 0)
+         ShapeObj.CleanUp()
       }
    }
    /**

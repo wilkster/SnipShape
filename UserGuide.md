@@ -1438,7 +1438,7 @@ aspect ratio.
 | 1-9 color keys             | Recolors the group                                                                           |
 | Del                        | Deletes the group                                                                            |
 | Ctrl-C                     | Copies the group, with the snip picture under it, to the clipboard (a group of only picture shapes is copied alone, keeping its transparency). Ctrl-V on any snip pastes the shapes themselves (see [Copying and pasting shapes](#copying-and-pasting-shapes)) |
-| RMB on the box             | Menu: copy (with the picture, or the shapes only on a transparent background), paste a copied style, align, delete |
+| RMB on the box             | Menu: copy (with the picture, or the shapes only on a transparent background), paste a copied style, align, distribute, make the same size, delete |
 | Esc, or click outside the box | Clears the selection                                                                      |
 
 Each of these is a single undo step. Pictures and blur/pixelate shapes are moved, sized and deleted with the group but
@@ -1458,6 +1458,25 @@ centers line up with the group's outer edge or center line:
 
 Alignment uses each shape's own outline (not the space around it), callout tips move with their text, and it is one
 undo step.
+
+With three or more shapes there is also a **Distribute** submenu. It spreads the shapes out so the gaps between them are
+equal. The two outer shapes stay where they are and the others move between them:
+
+| Distribute   | Spreads                                                       |
+|--------------|---------------------------------------------------------------|
+| Horizontally | Left to right, between the leftmost and the rightmost shape   |
+| Vertically   | Top to bottom, between the highest and the lowest shape       |
+
+The **Make Same Size** submenu resizes the shapes to match the largest one. Each shape keeps its center:
+
+| Make Same Size | Resizes                                       |
+|----------------|-----------------------------------------------|
+| Same Width     | Every shape to the width of the widest one    |
+| Same Height    | Every shape to the height of the tallest one  |
+
+Rectangles, ellipses, lines, blur shapes and freehand stretch in that one direction. Text, pictures and turned shapes
+keep their proportions, so their other size changes too (text gets a larger or smaller font). Like Align, Distribute
+and Make Same Size each take a single undo step.
 
 ## ⚙️ Tray Menu options
 

@@ -73,7 +73,7 @@ See [Snipping Overview](UserGuide.md#-snipping-overview).
 - Text, outline text, fill text, arrow text and numbered tags (with an optional border), with callouts.
 - Picture shapes ("stickies") from a folder, a file or the clipboard, with optional drop shadow.
 - Rotate pictures, text, rectangles and ellipses; bend lines and arrows into smooth curves through as many control points as you add.
-- Group selection, align, copy and paste shapes between snips, copy and paste styles.
+- Group selection, align, distribute, make the same size, copy and paste shapes between snips, copy and paste styles.
 - A toolbar and a context-sensitive shape bar for colors (with opacity), outline color, thickness, fonts and other
   settings, shown as pictures, picture drop-downs and preset sliders, plus single-key hotkeys for every tool.
 
