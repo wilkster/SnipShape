@@ -568,15 +568,16 @@ Class SnipDock extends DrawnBar {
     */
    Static _AgeText(days) => days <= 0 ? "Earlier today" : days = 1 ? "Yesterday" : days " days ago"
    /**
-    * Caption words after the history count, from the entries' file dates: "earlier today",
-    * "from yesterday", "from 3 days ago", "since yesterday" or "from the last 4 days"
+    * Caption words after the history count, from the unpinned history files' dates (pinned
+    * ones are listed whatever their age): "earlier today", "from yesterday", "from 3 days
+    * ago", "since yesterday" or "from the last 4 days"
     * @type {String}
     */
    Static _EarlierText {
       get {
          lo := "", hi := 0
          For e in this.Entries {
-            If NOT e.Disk
+            If (NOT e.Disk OR this.IsPinned(e.File))
                Continue
             d := Max(0, this._AgeDays(e))
             lo := (lo = "") ? d : Min(lo, d), hi := Max(hi, d)
@@ -820,15 +821,41 @@ Class SnipDock extends DrawnBar {
     * @type {Integer}
     */
    Static Count => this.Entries.Length
-   ; Minimized snips and history files in the dock
-   Static _Counts(&live, &disk) {
-      live := disk := 0
+   /**
+    * Minimized snips and files (history or pinned) in the dock
+    * @param {VarRef} live - minimized snips
+    * @param {VarRef} disk - files not open, pinned ones included
+    * @param {VarRef} [pinned] - how many of those files are pinned
+    */
+   Static _Counts(&live, &disk, &pinned?) {
+      live := disk := pins := 0
       For e in this.Entries {
-         If (e.Disk)
+         If (e.Disk) {
             disk++
-         Else
+            If this.IsPinned(e.File)
+               pins++
+         } Else
             live++
       }
+      pinned := pins
+   }
+   /**
+    * What the dock holds, for its title and the tray tip: "2 minimized, 3 earlier, 1 pinned",
+    * "3 earlier today, 1 pinned", "1 pinned"... The age words (_EarlierText) come from the
+    * unpinned history files only: pinned ones are listed whatever their age.
+    * @param {Integer} live - minimized snips
+    * @param {Integer} disk - files not open (pinned included)
+    * @param {Integer} pinned - pinned files among them
+    * @returns {String}
+    */
+   Static _ContentText(live, disk, pinned) {
+      earlier := disk - pinned
+      txt := live ? live " minimized" : ""
+      If (earlier)
+         txt .= (txt = "" ? "" : ", ") earlier " " (live ? "earlier" : this._EarlierText)
+      If (pinned)
+         txt .= (txt = "" ? "" : ", ") pinned " pinned"
+      Return txt
    }
    ; Index of a snip's entry, 0 if none
    Static _Find(hWnd) {
@@ -1185,13 +1212,13 @@ Class SnipDock extends DrawnBar {
 
       ; Title strip: count (or matches), and which ones show when they don't all fit
       n := this.View.Length
-      this._Counts(&live, &disk)
+      this._Counts(&live, &disk, &pinned)
       If (this._results)
          title := n ? n " match" (n = 1 ? "" : "es") : "No matches"
       Else If (n = 0)
          title := "Search history"
       Else
-         title := (live AND disk) ? live " minimized, " disk " earlier" : live ? live " minimized" : disk " " this._EarlierText
+         title := this._ContentText(live, disk, pinned)
       If (n > this._fit)
          title .= "  " this._first "-" Min(n, this._first + this._fit - 1)
       For item in this.Items {
@@ -1986,10 +2013,10 @@ Class SnipDock extends DrawnBar {
    ; Tray icon
    ;----------------------------------------------------------------------
    Static _TrayOn() {
-      this._Counts(&live, &disk)
+      this._Counts(&live, &disk, &pinned)
       tip := "SnipShape: " live " minimized snip" (live = 1 ? "" : "s")
       If (disk)
-         tip .= ", " disk " " this._EarlierText
+         tip .= ", " this._ContentText(0, disk, pinned)
       tip .= "`nClick: show/hide the dock"
       If (this._tray) {
          this._tray.Tip := tip

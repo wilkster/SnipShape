@@ -311,7 +311,8 @@ it is pinned.
   dock a few seconds after it starts, below any minimized snips, with their label in **blue** (they are only on
   disk, not open). **Dock history days** sets how far back: 1 (the default) is today only, 2 is today and
   yesterday, and so on; 0 lists none (history is still saved, and dock search and pins still work); a snip from an earlier day has its date in its label. The dock's title says how old they
-  are (`5 earlier today`, `5 since yesterday`, `5 from the last 3 days`), and each one's tooltip says `Earlier
+  are (`5 earlier today`, `5 since yesterday`, `5 from the last 3 days`), with pinned snips counted on their own
+  (`5 earlier today, 2 pinned`) since they are listed whatever their age, and each one's tooltip says `Earlier
   today`, `Yesterday` or `3 days ago`; both change at midnight. A snip you close while SnipShape runs
   joins them as the newest history entry, and so does a capture that went to the clipboard only. Click one to open
   it as a snip, or drag it out to drop its picture in another app; its **X** (or a middle click) only takes it out
