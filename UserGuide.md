@@ -22,6 +22,7 @@ requirements, see the [Readme](Readme.md).
       - [🔐 Sharing safely: what each copy carries](#-sharing-safely-what-each-copy-carries)
       - [☁️ Uploading a snip](#️-uploading-a-snip)
       - [📤 Dragging a snip into another app](#-dragging-a-snip-into-another-app)
+      - [Stitching snips together](#stitching-snips-together)
       - [Snip Right Mouse Button menu](#snip-right-mouse-button-menu)
   - [🧰 Toolbar - F1 to toggle while snip active, Sample ShapeBars shown on right](#-toolbar---f1-to-toggle-while-snip-active-sample-shapebars-shown-on-right)
     - [Show or hide the toolbar](#show-or-hide-the-toolbar)
@@ -251,6 +252,10 @@ hotkeys are on the Hotkeys page.
 
 Screen recording is an optional part of SnipShape: without its folder (`Lib/AddOns/Recording`, three files) the menu entries, hotkeys and Settings page are simply not there. MP4 uses the
 H.264 encoder built into Windows (Windows N editions need the Media Feature Pack).
+
+The following was captured as a GIF in SnipShape at the same time SnipShape was capturing a screen shot and marking it up.
+
+<img src="Snips/Capture.gif" alt="Example capture and markup" width="800">
 
 ### Other snipping actions that don't use the mouse
 
