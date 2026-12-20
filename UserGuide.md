@@ -12,6 +12,7 @@ requirements, see the [Readme](Readme.md).
     - [🔁 Snip the last area again](#-snip-the-last-area-again)
     - [⏳ Delayed capture](#-delayed-capture)
     - [📜 Scrolling capture](#-scrolling-capture)
+    - [🎬 Screen recording (GIF or MP4)](#-screen-recording-gif-or-mp4)
     - [Other snipping actions that don't use the mouse](#other-snipping-actions-that-dont-use-the-mouse)
     - [📂 Open pictures from Explorer](#-open-pictures-from-explorer)
     - [🕘 Snip history](#-snip-history)
@@ -209,6 +210,48 @@ The bar shows the height so far and what the last grab did:
   pick an area without them.
 - Scroll with the mouse wheel or the scroll bar, a few notches at a time. Page Down usually works too, unless it moves
   the whole view.
+
+### 🎬 Screen recording (GIF or MP4)
+
+Choose `Record Screen to GIF` or `Record Screen to MP4` from the tray menu (or set the `RecordScreen` hotkey, which
+records in the **Format** chosen on the Recording page of the [Settings window](#️-settings-window)), then drag the
+area to record.
+
+- **GIF** plays inline almost anywhere (chat, mail, documents, web pages) with no player. It has 256 colors per
+  frame, so it suits short clips of windows, menus and text.
+- **MP4** (H.264, no sound) keeps every color and stays small for long recordings or large areas. Its width and
+  height are made even (a column or row may be dropped).
+
+While it records:
+
+- A red ring marks the area and a bar sits under it (above it, or inside it, when there is no room). Neither is in
+  the recording. Drag the bar by its text to move it.
+- The bar shows the time, the file size so far and the frames written.
+- **Pause** (or the Pause key, the `RecordPause` hotkey) stops recording until you press it again; the ring and the
+  dot turn amber. Paused time is left out of the file.
+- **Stop** (or Esc, or the Record hotkey again) saves the file. **Cancel** stops and deletes it.
+- The mouse pointer is drawn into the recording (it can be turned off).
+- A recording stops and is saved by itself after the longest time set (60 seconds by default).
+- A new frame is only written when something in the area changes, so a still screen adds almost nothing to the file.
+
+The file is saved in the snip folder, named like snips with the size and `.gif` or `.mp4`, for example
+`✂️ 2026-12-20 11˸31˸22 (400x300).mp4`. The bar then offers:
+
+| Button | Action |
+| ------ | ------ |
+| Open   | Play the recording in its default app |
+| Folder | Show it in Explorer |
+| Copy   | Copy the file, to paste it into a chat, mail or folder |
+| Close  | Close the bar (Esc); it closes by itself after 30 seconds |
+
+The Recording page of the [Settings window](#️-settings-window) has the format of the Record hotkey, frames per
+second (10 by default; more is smoother but makes larger files), whether the pointer is shown, the longest
+recording, and dithering for GIF (smoother photos and gradients, larger files; off keeps text crisp). The two
+hotkeys are on the Hotkeys page.
+
+Screen recording is an optional part of SnipShape: without its three files (`Lib/Snip/clsRecorder.ahk2`,
+`clsWICGif.ahk2`, `clsMFMp4.ahk2`) the menu entries, hotkeys and Settings page are simply not there. MP4 uses the
+H.264 encoder built into Windows (Windows N editions need the Media Feature Pack).
 
 ### Other snipping actions that don't use the mouse
 
@@ -1422,6 +1465,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Snip Last Area: repeat the last area or window capture (see [Snip the last area again](#-snip-the-last-area-again))
 - Delayed Capture: a snip or clipboard capture after 3, 5 or 10 seconds (see [Delayed capture](#-delayed-capture))
 - OCR selection to clipboard (Words, Lines or Table)
+- Record Screen to GIF / Record Screen to MP4: record an area of the screen (see [Screen recording](#-screen-recording-gif-or-mp4))
 - Screen Settings (submenu of toggles):
   - Freeze Active Screen Before Selection
   - Dim Screen When Selecting - similar to the built-in snipping tool
@@ -1453,7 +1497,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 
 Choose `Settings...` from the tray menu to change SnipShape's settings without editing `SnipShape.ini`.
 
-- Pick a category on the left: General, Toolbar, Capture, Snip Window, History & Dock, Clipboard & Saving, Export Edge, Uploads, Hotkeys,
+- Pick a category on the left: General, Toolbar, Capture, Snip Window, History & Dock, Clipboard & Saving, Export Edge, Uploads, Hotkeys, Recording,
   Shapes: General, Default Colors, Arrows, Pens & Highlighters, Obscure & Magnify, Text: Fill, Text: Outline, Text: Tags.
 - Type in the filter box above the categories to find settings: it matches the setting's name, its `[Section] Key`
   in the ini file, its value (e.g. `Tahoma` or `0xFF0000`) and its help text, case ignored. The list keeps only
