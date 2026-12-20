@@ -1036,7 +1036,7 @@ and lines use the border's color and opacity.
 
 | Key        | Action                                                                                   |
 | ---------- | ---------------------------------------------------------------------------------------- |
-| N          | Increasing Numbered tag on click, resets when no text shapes exist, Alt key for 2x size. Hold the button and drag to pull out a callout (the tag stays where you clicked). Labels can be numbers, upper or lower case letters, or Roman numerals (**Tag Number Scheme** on the shape bar while the Tag tool is picked). The selected tag's **⋯** menu on the shape bar: **Renumber Tags** closes gaps after deleting one, **Tag Scheme** changes the scheme |
+| N          | Increasing Numbered tag on click, Alt key for 2x size. **Next** on the shape bar shows the label the next tag gets and changes it (see below). Hold the button and drag to pull out a callout (the tag stays where you clicked). Labels can be numbers, upper or lower case letters, or Roman numerals (**Tag Number Scheme** on the shape bar while the Tag tool is picked). The selected tag's **⋯** menu on the shape bar: **Renumber Tags** closes gaps after deleting one, **Tag Scheme** changes the scheme |
 | T          | Add Text to cursor location                                                              |
 | U          | Add Outline Text to cursor location                                                      |
 | F          | Add Text with adaptive translucent background to stand out from busy backgrounds         |
@@ -1382,6 +1382,12 @@ leaves the turned text toward it.
   scheme its tags already use. **Tag Number Scheme** on the shape bar while the Tag tool is picked shows that scheme;
   changing it switches the snip's tags the same way (one undo step) and is also the default for snips with no tags yet.
   Renumber Tags keeps each tag's scheme.
+- **Next** on the shape bar (Tag tool, beside Tag Number Scheme) shows the label the next tag gets, in the snip's scheme
+  (4, D, d or IV). Click its right half or turn the wheel up to step it up, click its left half or turn the wheel down
+  to step it down (not below 1). Right-click it for **Continue after highest tag**, **Start at 1** and **Renumber
+  tags**. The number you set is kept until you draw a tag, even on a snip with no tags yet. Without one, tags continue
+  after the snip's highest numbered tag (also on a snip reopened from a file or the history), and start again at 1 once
+  a snip has no numbered tags. Changing it is not an undo step.
 - Thickness, blur amount, opacities and outline are on the [shape bar](#️-shape-bar): click the shape to select it. You can
   also use the mouse wheel (when hovering), or the Up/Down keys while dragging a resize handle.
 - Ctrl-click to clone a copy of the object, or press Ctrl-D on a shape

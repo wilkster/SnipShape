@@ -37,8 +37,8 @@
 #include clsSliderPop.ahk2
 #include ..\Core\undo.ahk2
 Class ShapeBar extends DrawnBar {
-   ; Items (from DrawnBar): cells {Kind, Def, X, Y, W, H}. Kind: Icon, Color, Slider, List or
-   ; Button (with Action, File, Tip). DrawnBar.MenuSnip: snip whose value list or color popup
+   ; Items (from DrawnBar): cells {Kind, Def, X, Y, W, H}. Kind: Icon, Color, Slider, List,
+   ; Spin (next tag number) or Button (with Action, File, Tip). DrawnBar.MenuSnip: snip whose value list or color popup
    ; is open (it ignores being deactivated).
    Static SnipObj  := 0       ; snip the bar is shown for
    Static snipHwnd := 0
@@ -86,6 +86,21 @@ Class ShapeBar extends DrawnBar {
       ; The window never takes the focus (a deactivated snip leaves its draw mode)
       this._InitBar(true)
       this._colorTimer := this._WatchColors.Bind(this)
+      ; A quick second click arrives as a double-click (the GUI class has CS_DBLCLKS):
+      ; on the Next tag spinner it is one more step
+      this.gui.OnMessage(0x203, this._DoubleClick.Bind(this))   ; WM_LBUTTONDBLCLK
+   }
+   /**
+    * Double-click on the bar (WM_LBUTTONDBLCLK): one more step on the Next tag spinner,
+    * nothing elsewhere (Snips.WM_LBUTTONDOWN only sees the first press)
+    * @returns {Integer|String} 0 when handled, "" otherwise (default handling)
+    */
+   Static _DoubleClick(*) {
+      If ((idx := this._MouseItem(&x, &y)) AND this.Items[idx].Kind = "Spin") {
+         this._SpinClick(this.Items[idx], x)
+         Return 0
+      }
+      Return ""
    }
 
    ;----------------------------------------------------------------------
@@ -406,6 +421,16 @@ Class ShapeBar extends DrawnBar {
             cells.Push({ Kind: isSlider ? "Slider" : "List", Def: d, W: this._Px(isSlider ? 128 : this.ListWidths.Get(d.Param, 86)) })
          }
       }
+      ; Tag tool: the number the next tag gets, right after the Numbering scheme
+      If (NOT content.Group AND content.Shape = Shapes.SHAPE_TAG) {
+         spin := { Kind: "Spin", Def: 0, W: this._Px(84)
+            , Tip: "Next tag (click left/right or wheel: down/up; right-click: menu)" }
+         pos := cells.Length + 1
+         For i, cell in cells
+            If (cell.Def AND cell.Def.Key = "TagScheme")
+               pos := i + 1
+         cells.InsertAt(pos, spin)
+      }
       ; Action buttons: small icons (bW cells), the occasional actions in the ... menu
       bW := this._Px(26)
       /** @type {commonShape} */
@@ -632,6 +657,7 @@ Class ShapeBar extends DrawnBar {
          Case "AltColor": SetTimer(this.ShowAltColor.Bind(this, item), -10)
          Case "Check":  SetTimer(this._ToggleCheck.Bind(this, item), -10)
          Case "Button": SetTimer(item.Action, -10)
+         Case "Spin":   this._SpinClick(item, x)
       }
    }
    /**
@@ -672,6 +698,8 @@ Class ShapeBar extends DrawnBar {
          Return
       If (this.Items[idx].Kind = "AltColor")
          this.ShowAltColorMenu(this.Items[idx])
+      Else If (this.Items[idx].Kind = "Spin")
+         this.ShowSpinMenu(this.Items[idx])
       Else If (this.Items[idx].Def)
          this.ShowValues(this.Items[idx])
       Else If (this.Items[idx].Kind = "Color")
@@ -687,6 +715,10 @@ Class ShapeBar extends DrawnBar {
       ; Not the text type: a stray notch would change the shape. Not a color (no steps)
       ; or a check box. The Color cell: its opacity.
       item := this.Items[idx]
+      If (item.Kind = "Spin") {
+         this._SpinStep(dir)
+         Return
+      }
       d := (item.Kind = "Color" OR item.Kind = "AltColor") ? (item.Opa ?? 0) : item.Def
       If (NOT d OR d.Apply = "Type" OR d.Unit = "color" OR d.Unit = "check")
          Return
@@ -1744,7 +1776,9 @@ Class ShapeBar extends DrawnBar {
     * @returns {Any}
     */
    Static _HoverKey(idx, x, y) {
-      this._hoverSeg := (idx AND this.Items[idx].Kind = "Segments") ? this._SegAt(this.Items[idx], x) : 0
+      kind := idx ? this.Items[idx].Kind : ""
+      this._hoverSeg := (kind = "Segments") ? this._SegAt(this.Items[idx], x)
+         : (kind = "Spin") ? this._SpinSide(this.Items[idx], x) : 0
       Return idx "." this._hoverSeg
    }
    /**
@@ -1806,6 +1840,129 @@ Class ShapeBar extends DrawnBar {
          Return
       cur := this._Get(item.Def, &mixed)
       this.SetValue(item.Def, (cur AND NOT mixed) ? 0 : 1)
+   }
+
+   ;----------------------------------------------------------------------
+   ; Next tag spinner (Tag tool): the number the next tag gets, in the snip's scheme.
+   ; Left half steps down, right half up; the wheel steps; right-click for a menu. A tool
+   ; setting kept on the snip (Shapes.SetNextTag), not an undo step.
+   ;----------------------------------------------------------------------
+   /**
+    * Number the next tag on the bar's snip gets (Shapes.NextTagNumber)
+    * @returns {Integer} 1 or more; 1 when the bar has no snip
+    */
+   Static _SpinNumber() => this.SnipObj ? Shapes.NextTagNumber(this.SnipObj) : 1
+   /**
+    * The next tag's label as the spinner shows it (1 / A / a / I)
+    * @returns {String}
+    */
+   Static _SpinText() => TextShape.TagLabel(this._SpinNumber(), this._SnipTagScheme())
+   /**
+    * Which half of the spinner cell a point is in
+    * @param {Object} item - the Spin cell
+    * @param {Number} x - in bar coordinates
+    * @returns {Integer} -1 left (down), +1 right (up)
+    */
+   Static _SpinSide(item, x) => (x < item.X + item.W / 2) ? -1 : 1
+   /**
+    * Click on the spinner: step down on the left half, up on the right
+    * @param {Object} item - the Spin cell
+    * @param {Number} x - in bar coordinates
+    */
+   Static _SpinClick(item, x) {
+      this._SpinStep(this._SpinSide(item, x))
+   }
+   /**
+    * Change the next tag number by a step (not below 1) and show it
+    * @param {Integer} dir - +1 up, -1 down
+    */
+   Static _SpinStep(dir) {
+      If NOT (this.snipHwnd AND this.SnipObj)
+         Return
+      this._SpinSet(this._SpinNumber() + dir)
+   }
+   /**
+    * Set the next tag number and show it
+    * @param {Integer} n - next tag number (less than 1 is taken as 1)
+    */
+   Static _SpinSet(n) {
+      If NOT (this.snipHwnd AND this.SnipObj)
+         Return
+      Shapes.SetNextTag(this.SnipObj, n)
+      this.Redraw()
+   }
+   /**
+    * Renumber a snip's tags 1..N (Shapes.RenumberTags, own undo) and show the next number
+    * @param {GuiSnip} snip - the snip the menu was opened for
+    */
+   Static _SpinRenumber(snip, *) {
+      If NOT Snips.IsValid(snip.hWnd)
+         Return
+      Shapes.RenumberTags(snip)
+      this.Redraw()
+   }
+   /**
+    * Right-click menu of the spinner: continue after the highest tag, start at 1, and
+    * renumber the snip's tags (close gaps)
+    * @param {Object} item - the Spin cell
+    */
+   Static ShowSpinMenu(item) {
+      If (NOT this.snipHwnd OR NOT this.SnipObj OR DrawnBar.MenuSnip)
+         Return
+      snip   := this.SnipObj
+      seq    := Shapes.TagSequence(snip)
+      scheme := this._SnipTagScheme()
+      high   := seq.Length ? seq[-1].n : 0
+      cur    := this._SpinNumber()
+      M := Menu()
+      txt1 := "Continue after highest tag (" TextShape.TagLabel(high + 1, scheme) ")"
+      M.Add(txt1, (*) => this._SpinSet(high + 1))
+      If (cur = high + 1)
+         M.Check(txt1)
+      txt2 := "Start at " TextShape.TagLabel(1, scheme)
+      M.Add(txt2, (*) => this._SpinSet(1))
+      If (cur = 1)
+         M.Check(txt2)
+      If (seq.Length) {
+         M.Add()
+         M.Add("Renumber tags (close gaps)", this._SpinRenumber.Bind(this, snip))
+      }
+      WinGetPos(&wX, &wY,,, this.hWnd)
+      this._ItemMenu(item, ShowIt)
+      ShowIt() => MenuShowScreen(M, wX + item.X, wY + item.Y + item.H)   ; blocks here
+   }
+   /**
+    * Draw the spinner cell: "Next" title, the next tag's label centred between a left and
+    * a right chevron, the half under the mouse highlighted
+    * @param {Ptr} G - Graphics of the bar's surface
+    * @param {Object} item - the Spin cell
+    * @param {Integer} idx - its index in Items
+    * @param {Object} C - bar colors (this.Colors)
+    * @param {Ptr} bHover - hover brush
+    * @param {Ptr} fTitle - title font
+    * @param {Ptr} fList - value font
+    * @param {Ptr} fmtC - centred string format
+    * @param {Ptr} bTitle - title brush
+    * @param {Ptr} bValue - value brush
+    */
+   Static _DrawSpin(G, item, idx, C, bHover, fTitle, fList, fmtC, bTitle, bValue) {
+      half := item.W / 2
+      If (idx = this._hover AND this._hoverSeg)
+         GDIp.FillRoundedRectangle(G, bHover, item.X + (this._hoverSeg > 0 ? half : 0), item.Y, half, item.H, this._Px(4))
+      GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
+      GDIpText.DrawString(G, "Next", fTitle, fmtC, bTitle, &rc)
+      chev := this._Px(12)
+      GDIp.CreateRectF(&rc, item.X + chev, item.Y + this._Px(17), item.W - 2 * chev, this._Px(19))
+      GDIpText.DrawString(G, this._SpinText(), fList, fmtC, bValue, &rc)
+      ; chevrons: < at the left edge, > at the right
+      pen := GDIp.CreatePen(C.Title, Max(1, this.Scale * 1.3))
+      cy  := item.Y + this._Px(27), w := this._Px(3.5)
+      lx  := item.X + this._Px(8), rx := item.X + item.W - this._Px(8)
+      GDIp.DrawLine(G, pen, lx + w / 2, cy - w, lx - w / 2, cy)
+      GDIp.DrawLine(G, pen, lx - w / 2, cy, lx + w / 2, cy + w)
+      GDIp.DrawLine(G, pen, rx - w / 2, cy - w, rx + w / 2, cy)
+      GDIp.DrawLine(G, pen, rx + w / 2, cy, rx - w / 2, cy + w)
+      GDIp.DeletePen(pen)
    }
 
    ;----------------------------------------------------------------------
@@ -2109,6 +2266,8 @@ Class ShapeBar extends DrawnBar {
          }
          Else If (item.Kind = "Button" AND (on := item.On ?? 0))
             sig .= on() ";"   ; a toggle button's state (pressed look)
+         Else If (item.Kind = "Spin")
+            sig .= this._SpinText() ";"
          Else If (item.Kind = "Color") {
             For clr in this._ColorsShown()
                sig .= clr ","
@@ -2173,7 +2332,7 @@ Class ShapeBar extends DrawnBar {
          ins := this._Px(5)
          isOn := (item.Kind = "Button" AND (on := item.On ?? 0) AND on())
          ; The icon highlights only when a click on it draws (it has a tip then)
-         If (isOn OR (idx = this._hover AND item.Kind != "Segments" AND (item.Kind != "Icon" OR item.HasOwnProp("Tip"))))
+         If (isOn OR (idx = this._hover AND item.Kind != "Segments" AND item.Kind != "Spin" AND (item.Kind != "Icon" OR item.HasOwnProp("Tip"))))
             GDIp.FillRoundedRectangle(G, bHover, item.X, item.Y, item.W, item.H, this._Px(4))
          If (isOn)   ; a toggle that is on: pressed look, the hover fill and an accent outline
             GDIp.DrawRoundedRectangle(G, pOn, item.X, item.Y, item.W - 1, item.H - 1, this._Px(4))
@@ -2221,6 +2380,9 @@ Class ShapeBar extends DrawnBar {
                GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
                GDIpText.DrawString(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle, &rc)
                this._DrawCheck(G, item, C, bAccent)
+               Continue
+            Case "Spin":
+               this._DrawSpin(G, item, idx, C, bHover, fTitle, fList, fmtC, bTitle, bValue)
                Continue
          }
          d     := item.Def

@@ -1737,7 +1737,8 @@ Class Shapes {
          changed++
       }
       ; The next tag drawn continues the sequence
-      SnipObj.Counter := tags.Length
+      SnipObj.Counter    := tags.Length
+      SnipObj.CounterSet := false
       If (changed)
          SnipObj.Dirty++
       Return changed
@@ -1767,7 +1768,8 @@ Class Shapes {
 
    /**
     * @description Draws an auto-incrementing numbered tag at the current mouse position.
-    *   Resets the snip counter if no text shapes are present. The tag background color is
+    *   Its number is NextTagNumber (after the highest tag, 1 on a snip with no numbered
+    *   tags, or what the shape bar's Next cell set). The tag background color is
     *   sampled from the snip bitmap at the mouse location. The tag is centered on the
     *   mouse cursor after rendering. If the mouse button is still held, a callout
     *   tip follows the drag until it is released.
@@ -1778,11 +1780,11 @@ Class Shapes {
     *   (See RenumberTags to close gaps after tags are deleted.)
     */
    Static DrawTag(SnipObj, fColor, Factor:=1) {
-      if (this.VisibleTextShapes(SnipObj.hWnd) = 0)
-         SnipObj.Counter := 0
-      next := ++SnipObj.Counter
+      seq  := this.TagSequence(SnipObj)
+      next := this.NextTagNumber(SnipObj, seq)
+      SnipObj.Counter    := next
+      SnipObj.CounterSet := false
       ; Continue the scheme the snip's tags already use (the highest one), else the default
-      seq := this.TagSequence(SnipObj)
       scheme := seq.Length ? seq[-1].shape.TagScheme : TextShape.TagScheme
       nextChar := TextShape.TagLabel(next, scheme) ; a string: numbers cause an issue for render
 
@@ -1809,7 +1811,37 @@ Class Shapes {
          TextObj.PostAction(UnDo.ADD_SHAPE)
          SnipObj.lastDrawn := TextObj
       }
+      ; The shape bar's Next cell shows the number after this one
+      If (ShapeBar.SnipObj = SnipObj)
+         ShapeBar.Redraw()
       Return 1
+   }
+
+   /**
+    * @description Number the next tag drawn on a snip gets (SnipObj.Counter + 1). The
+    *   counter starts after the snip's highest numbered tag (a snip reopened from a file
+    *   or the history continues its tags), and starts over at 1 when the snip has no
+    *   numbered tags, unless the user set the next number (SetNextTag) since the last tag.
+    * @param {GuiSnip} SnipObj - The snip GUI object
+    * @param {Array} [seq] - TagSequence(SnipObj), if the caller has it
+    * @returns {Integer} The next tag number (1 or more)
+    */
+   Static NextTagNumber(SnipObj, seq?) {
+      seq := seq ?? this.TagSequence(SnipObj)
+      If (SnipObj.Counter = "" OR (seq.Length = 0 AND NOT SnipObj.CounterSet))
+         SnipObj.Counter := seq.Length ? seq[-1].n : 0
+      Return SnipObj.Counter + 1
+   }
+
+   /**
+    * @description Set the number the next tag drawn on a snip gets (shape bar Next
+    *   cell). Kept until a tag is drawn, even on a snip with no tags.
+    * @param {GuiSnip} SnipObj - The snip GUI object
+    * @param {Integer} n - The next tag number; less than 1 is taken as 1
+    */
+   Static SetNextTag(SnipObj, n) {
+      SnipObj.Counter    := Max(1, Integer(n)) - 1
+      SnipObj.CounterSet := true
    }
 
    /**
