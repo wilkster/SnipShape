@@ -8,7 +8,10 @@ The tool captures a screen region, window or sub-window, and immediately
 displays it as an **overlay GUI positioned directly over the captured area**.
 This overlay can be edited in place using annotation and shape tools, allowing
 you to quickly highlight or mark up the captured content without opening
-additional windows.
+additional windows. 
+
+Scrolling window captures along with screen recording to GIF/Mp4 is also
+supported.
 
 Editing works differently from most editors: moving the cursor over a shape
 shows its focus rectangle, and you can move or resize it right away without
