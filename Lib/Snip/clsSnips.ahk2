@@ -1169,9 +1169,31 @@ Class Snips {
       Return SavePath . SnipObj.BaseName . "." . ext
    }
    /**
+    * The file name is a PNG (the only type that keeps a snip's shapes for editing)
+    * @param {String} fileName
+    * @returns {Integer}
+    */
+   Static IsPngName(fileName) => (fileName ~= "i)\.png$") ? 1 : 0
+   /**
+    * Saving a snip with shapes to a type other than PNG flattens them into the picture (only
+    * a PNG keeps them for editing): ask first. Nothing to ask for a PNG or a snip without shapes.
+    * @param {GuiSnip} SnipObj - the snip being saved (the dialog's owner via PreDialog)
+    * @param {String} fileName - where it is to be saved
+    * @returns {Integer} true to save
+    */
+   Static _ConfirmFlatten(SnipObj, fileName) {
+      If (this.IsPngName(fileName) OR SnipObj.VisibleShapes.Length = 0)
+         Return true
+      SplitPath(fileName, &name, , &ext)
+      Return MsgBox("This snip has shapes. Saving it as " StrUpper(ext) " flattens them into the picture: "
+         . "they can't be edited when " name " is opened again (only a PNG keeps them).`n`nSave it flattened?",
+         "Save", 0x34) = "Yes"
+   }
+   /**
     * Save a picture to a file (asks before replacing one). With a snip, the name comes from
-    * SaveTarget, its shapes go into the file too (SaveSidecar), and the snip is then tied
-    * to the file it was saved to (its FileName, which also titles the window SnipShapeFile).
+    * SaveTarget, its shapes go into a PNG too (SaveSidecar; another type is saved flattened,
+    * after asking: _ConfirmFlatten), and the snip is then tied to the file it was saved to
+    * (its FileName, which also titles the window SnipShapeFile).
     * @param {Integer} hBitmap - the picture (premultiplied; not freed here)
     * @param {String} SavePath - folder, ending in "\"
     * @param {GuiSnip} [SnipObj] - the snip being saved
@@ -1192,7 +1214,9 @@ Class Snips {
             GDIp.GetImageDimensions(pBitmap, &W, &H)
             FileName := SavePath . Snips.timeTag . ' (' W 'x' H ')' . "." . SETTINGS.SavePath_Image_Ext
          }
-         If FileExist(FileName) {
+         If (IsSet(SnipObj) AND NOT this._ConfirmFlatten(SnipObj, FileName)) {
+            FileName := ""   ; not flattened: nothing saved
+         } Else If FileExist(FileName) {
             Switch MsgBox("The File Exists, do you want to replace it (Yes), Save as new (No), Skip (Cancel)?", FileName, 0x1033) {
                Case "Yes":
                Try {
@@ -1203,7 +1227,13 @@ Class Snips {
                   FileName := ""
                }
                Case "No":
-                  If (FileName := FileSelect("S", FileName)) {
+                  oldName := FileName
+                  FileName := FileSelect("S", FileName)
+                  ; Asked already for a non-PNG name; ask if a PNG name became another type
+                  If (FileName != "" AND IsSet(SnipObj) AND this.IsPngName(oldName)
+                     AND NOT this._ConfirmFlatten(SnipObj, FileName))
+                     FileName := ""
+                  If (FileName) {
                      ; New filename
                      SplitPath(FileName, , &SavePath, , &baseName)
                      SavePath .= "\"
@@ -1218,10 +1248,10 @@ Class Snips {
             ; Doesn't exist, go ahead and save
             Bitmap.SaveBitmapToFile(pBitmap, FileName)
          }
-         ; Save the Snip in Editable format as well if it has shapes
-         ; May be a different filename
-         If (FileExist(FileName)) {
-            If (this.SaveSidecar AND IsSet(SnipObj) AND SnipObj.VisibleShapes.Length > 0) {
+         ; Save the Snip in Editable format as well if it has shapes: PNG only (a JPG,
+         ; BMP... is saved flattened, _ConfirmFlatten). May be a different filename
+         If (FileName != "" AND FileExist(FileName)) {
+            If (this.SaveSidecar AND IsSet(SnipObj) AND SnipObj.VisibleShapes.Length > 0 AND this.IsPngName(FileName)) {
                if (NOT FileObject.SaveSnipMetaData(SnipObj, FileName))
                   warning("Failed to Save " FileName " Metadata")
             }
@@ -2610,7 +2640,9 @@ Class Snips {
                ans := MsgBox("Snip has unsaved changes with " activeShapes " Shapes, would you like to save it first?", "Confirm Close", 0x3|0x20)
                Switch ans, "Off" {
                   Case "Yes" :
-                     SnipObj.Snip2File(SETTINGS.SavePath_Image)
+                     ; Not saved (skipped, flattening declined, failed): keep it open
+                     If (SnipObj.Snip2File(SETTINGS.SavePath_Image) = "")
+                        Return
                   Case "No" :
                      ; Just close below
                   Case "Cancel" :

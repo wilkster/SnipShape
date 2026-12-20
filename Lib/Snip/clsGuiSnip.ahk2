@@ -873,12 +873,19 @@ Class GuiSnip extends Gui {
       get => this._FileName
    }
    /**
-    * Title the window by what the snip is: "SnipShapeFile - name" with a file of its own,
-    * "SnipShapeHistory - name" opened from history, else "SnipShapeWindow - name" (BaseName)
+    * Title the window by what the snip is: "SnipShapeFile - name.ext" with a file of its own,
+    * "SnipShapeHistory - name.png" opened from history (its history file's name), else
+    * "SnipShapeWindow - name" (BaseName: no file yet, so no extension)
     */
    UpdateTitle() {
-      prefix := this._FileName != "" ? GuiSnip.TitleFile : this.FromHistory ? GuiSnip.TitleHistory : GuiSnip.TitleNew
-      this.Title := prefix " - " this.BaseName
+      If (this._FileName != "") {
+         SplitPath(this._FileName, &name)
+         this.Title := GuiSnip.TitleFile " - " name
+      } Else If (this.FromHistory AND this.HistoryFile != "") {
+         SplitPath(this.HistoryFile, &name)
+         this.Title := GuiSnip.TitleHistory " - " name
+      } Else
+         this.Title := GuiSnip.TitleNew " - " this.BaseName
    }
    /**
     * Get the display base name for the snip.
@@ -1915,10 +1922,12 @@ Class GuiSnip extends Gui {
    }
 
    /**
-    * Save the snip's picture with its shapes, and its export edge, to a file
+    * Save the snip's picture with its shapes, and its export edge, to a file. Shapes and
+    * upload links are kept for editing in a PNG only; another type is saved flattened
+    * (after asking, Snips._ConfirmFlatten). The snip stays unsaved if nothing was written.
     * @param {String} SavePath - Directory path where the file should be saved
     *                            ("" = ask where: Export, picture only with no upload links)
-    * @returns {String} Full path of the saved file, or empty string on failure
+    * @returns {String} Full path of the saved file, or "" (skipped, declined or failed)
     */
    Snip2File(SavePath) {
       hBitmap := 0
@@ -1933,9 +1942,10 @@ Class GuiSnip extends Gui {
          ; Links of earlier uploads go into a saved PNG too (own chunk, with or without
          ; shapes). Not into an export: that is picture only, like a drag (the records can
          ; hold a site's delete key)
-         If (FileName AND savePath)
+         If (FileName AND savePath AND Snips.IsPngName(FileName))
             Upload.SaveMeta(this, FileName)
-         this.Dirty := 0
+         If (FileName)   ; skipped or declined: still unsaved
+            this.Dirty := 0
          Return FileName
       } Catch as E {
          FileName := ""
