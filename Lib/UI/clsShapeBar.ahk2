@@ -1939,7 +1939,9 @@ Class ShapeBar extends DrawnBar {
    /**
     * Draw mode, Arrow or Tapered Arrow tool: an arrow style of the other tool switches to
     * it. Tapered picks the tapered arrow tool and keeps the Arrow's style; any other style
-    * becomes the Arrow's style and picks the Arrow tool. The shape just drawn is left as it is.
+    * becomes the Arrow's style and picks the Arrow tool. The shape just drawn takes the
+    * style too (its type changes with it, one undo step) and stays the shape just drawn
+    * in the new tool, so later changes still follow it.
     * @param {String} value - arrow style name (LineShape.ArrowStyleNames)
     * @returns {Integer} true if the tool was switched (nothing more to do)
     */
@@ -1949,8 +1951,20 @@ Class ShapeBar extends DrawnBar {
       mode := (value = "Tapered") ? Shapes.SHAPE_TAPARROW : Shapes.SHAPE_OARROW
       If (mode = this.Shape)
          Return false
+      snip     := this.SnipObj
+      ShapeObj := this._LastDrawn()
+      If (ShapeObj AND ShapeObj.ArrowStyle != value) {
+         ShapeObj.PostAction(UnDo.SHAPE_STYLE, UnDo.NewTag("BarStyle"))
+         ShapeObj.SetStyle("ArrowStyle", value)
+         ShapeObj.Refresh()
+      } Else
+         ShapeObj := 0
       ShapeStyles.SetDefault("ArrowStyle", value)   ; (Tapered is ignored there)
-      Snips.SetDrawMode(mode, this.snipHwnd)
+      Snips.SetDrawMode(mode, this.snipHwnd)        ; (clears snip.lastDrawn)
+      If (ShapeObj AND IsObject(snip)) {
+         snip.lastDrawn := ShapeObj                 ; now of the new tool's type
+         this._Finish(snip, false)
+      }
       Return true
    }
    /**
