@@ -20,11 +20,13 @@
  *     space) to move it: on release it snaps to the nearer left/right edge of that monitor
  *     (saved: [Snip Dock] Edge, Monitor X/Y, Top).
  *   - Drop: picture files dropped on the dock (Explorer...) are pinned and listed (PinFiles).
+ *     An open snip Ctrl-dragged onto it is pinned, or minimized when it has no file
+ *     (PinDroppedSnip).
  *   - Tray icon: left click shows/hides the dock, right click = menu. A snip minimized while
  *     the dock is hidden shows it again.
  *   - Never in screen captures (WDA_EXCLUDEFROMCAPTURE).
  *   - At startup, with history on too (LoadHistory): history files from the last HistDays
- *     days ([Snip Dock] History Days, 1 = today) that aren't open
+ *     days ([Snip Dock] History Days, 0 = none, 1 = today) that aren't open
  *     are listed below the minimized snips (Disk entries, blue label). Not opened: a click
  *     opens one (Snips.CreateSnipFromFile), its X only takes it out of the dock. Their
  *     thumbnails are made only while in view (_QueueShown) and freed when scrolled out.
@@ -62,8 +64,8 @@ Class SnipDock extends DrawnBar {
    Static Entries  := []
    Static Enabled  := Integer(IniReadValue("Snip Dock", "Enabled", 1))
    Static ThumbW   := Integer(IniReadValue("Snip Dock", "Thumbnail Width", 160))   ; px at 96 DPI
-   ; History files listed: modified in the last N days (1 = today, 2 = today or yesterday...)
-   Static HistDays := Max(1, Integer(IniReadValue("Snip Dock", "History Days", 1)))
+   ; History files listed: modified in the last N days (0 = none, 1 = today, 2 = today or yesterday...)
+   Static HistDays := Max(0,Integer(IniReadValue("Snip Dock", "History Days", 1)))
    Static Edge     := IniReadValue("Snip Dock", "Edge", "Right")                   ; Left/Right
    ; A point on the dock's monitor ("" = the monitor under the mouse when it first shows)
    Static MonX     := IniReadValue("Snip Dock", "Monitor X", "")
@@ -208,9 +210,10 @@ Class SnipDock extends DrawnBar {
    /**
     * DropFiles handler for the dock: picture files (the types a snip takes) dropped on it are
     * pinned and listed among the history entries by their modified time (PinFiles). A file
-    * already listed or open as a snip is only pinned. Files from SnipShape's own drags
-    * (SnipDrag.TempDir, deleted at the next start) are ignored. Deferred with a timer so the
-    * drag source (Explorer) isn't kept waiting.
+    * already listed or open as a snip is only pinned. A Ctrl-drag of an open snip (the last
+    * SnipDrag file, from a snip that isn't minimized) pins that snip (PinDroppedSnip); other
+    * files from SnipShape's own drags (SnipDrag.TempDir, deleted at the next start) are
+    * ignored. Deferred with a timer so the drag source (Explorer) isn't kept waiting.
     * @param {Gui} GuiObj - the dock
     * @param {Gui.Control} GuiCtrlObj - unused (no controls)
     * @param {Array} FileArray - dropped files, full paths
@@ -219,11 +222,43 @@ Class SnipDock extends DrawnBar {
     */
    Static DropFiles(GuiObj, GuiCtrlObj, FileArray, X, Y) {
       files := []
-      For file in FileArray
-         If (file ~= Clipboard.ImageFileRegEx AND InStr(file, SnipDrag.TempDir "\") != 1)
+      For file in FileArray {
+         If (InStr(file, SnipDrag.TempDir "\") = 1) {
+            If (file = SnipDrag.LastFile AND (SnipObj := Snips.guiSnips.Get(SnipDrag.LastSource, 0))
+               AND WinGetMinMax(SnipObj.hWnd) != -1)
+               SetTimer(this.PinDroppedSnip.Bind(this, SnipObj, SnipDrag.LastDirty), -1)
+         } Else If (file ~= Clipboard.ImageFileRegEx)
             files.Push(file)
+      }
       If (files.Length)
          SetTimer(this.PinFiles.Bind(this, files), -1)
+   }
+   /**
+    * An open snip was Ctrl-dragged onto the dock (DropFiles): pin its file, its history file
+    * or else its saved file (_PinTarget). One with neither (history off, never saved) can't
+    * be pinned: it is minimized into the dock instead. The drag cleared the snip's unsaved
+    * mark as a copy would; it is put back, since the snip went nowhere outside SnipShape.
+    * @param {GuiSnip} SnipObj - the dragged snip
+    * @param {Integer} wasDirty - its Dirty before the drag (SnipDrag.LastDirty)
+    */
+   Static PinDroppedSnip(SnipObj, wasDirty) {
+      If (SnipDrag.Busy) {   ; still in the drag: wait for DoDrag to finish
+         SetTimer(this.PinDroppedSnip.Bind(this, SnipObj, wasDirty), -50)
+         Return
+      }
+      If NOT (this.Enabled AND Snips.guiSnips.Has(SnipObj.hWnd))
+         Return
+      If (wasDirty)
+         SnipObj.Dirty := 1
+      If ((file := this._PinTarget(SnipObj)) = "") {
+         SnipObj.Minimize()
+         Return
+      }
+      this.Pins[file] := file
+      this._SavePins()
+      History.SetHidden(file, 0)   ; a history file taken out of the dock earlier
+      this._HideCopiesOf(file)
+      this._Changed()
    }
    /**
     * Pin picture files and list them in the dock (DropFiles). A new one goes among the
@@ -506,8 +541,9 @@ Class SnipDock extends DrawnBar {
    ; Recent history at startup: thumbnails only, opened when clicked
    ;----------------------------------------------------------------------
    /**
-    * A file time is within the dock's history days (1 = today, 2 = today or yesterday...)
+    * A file time is within the dock's history days (0 = never, 1 = today, 2 = today or yesterday...)
     * @param {String} time - YYYYMMDDHH24MISS
+    * @returns {Integer}
     */
    Static _Recent(time) => DateDiff(SubStr(A_Now, 1, 8), SubStr(time, 1, 8), "Days") < this.HistDays
    /**
@@ -1418,6 +1454,7 @@ Class SnipDock extends DrawnBar {
       this._AddDockItems(m)
       ToolTip
       m.Show()
+      MenuModeCheck("Dock item menu")   ; MENUDEBUG
    }
    ; Pin to Dock / Unpin from Dock. A minimized snip with no file yet (history off and never
    ; saved) can't be pinned: the item is shown disabled.
@@ -1446,6 +1483,7 @@ Class SnipDock extends DrawnBar {
             m.Add()
             this._AddDockItems(m, false)
             m.Show()
+            MenuModeCheck("Dock menu")   ; MENUDEBUG
       }
       Return 0
    }

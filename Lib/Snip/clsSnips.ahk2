@@ -411,7 +411,6 @@ Class Snips {
     */
    Static VisibleSnips() {
       Vis := 0
-      ; for hWnd in WinGetList("SnipShapeWindow ahk_class AutoHotkeyGUI ahk_pid " DllCall("GetCurrentProcessId")) {
       For hWnd in this.guiSnips {
          If (WinGetMinMax(hWnd) >= 0)
             Vis++
@@ -582,7 +581,7 @@ Class Snips {
     */
    static SetSnipBorderColor(val, hWnd := 0) {
       if (NOT hWnd)
-         hWnd := WinExist("SnipShapeWindow")
+         hWnd := WinExist("ahk_group " GuiSnip.WinGroup)
       if ((SnipObj := this.IsValid(hWnd))) {
          nc := RGBval(val)
          if (SnipObj.DrawMode) {
@@ -1170,7 +1169,14 @@ Class Snips {
       Return SavePath . SnipObj.BaseName . "." . ext
    }
    /**
-    * @param {GuiSnip} [SnipObj]
+    * Save a picture to a file (asks before replacing one). With a snip, the name comes from
+    * SaveTarget, its shapes go into the file too (SaveSidecar), and the snip is then tied
+    * to the file it was saved to (its FileName, which also titles the window SnipShapeFile).
+    * @param {Integer} hBitmap - the picture (premultiplied; not freed here)
+    * @param {String} SavePath - folder, ending in "\"
+    * @param {GuiSnip} [SnipObj] - the snip being saved
+    * @param {Integer} [dpi=0] - resolution to record (0 = the snip's monitor, if a snip)
+    * @returns {String} full path of the saved file, or "" (skipped or failed)
     */
    Static SaveHBitMapFile(hBitmap, SavePath, SnipObj?, dpi := 0) {
       try {
@@ -1219,6 +1225,9 @@ Class Snips {
                if (NOT FileObject.SaveSnipMetaData(SnipObj, FileName))
                   warning("Failed to Save " FileName " Metadata")
             }
+            ; The snip now belongs to this file: Ctrl-S saves to it, pins and history use it
+            If (IsSet(SnipObj) AND SnipObj.FileName != FileName)
+               SnipObj.FileName := FileName
             ; Clipboard.AddFileToClipboard(filename)
          }
 

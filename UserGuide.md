@@ -310,7 +310,7 @@ it is pinned.
 - **Earlier snips:** when [snip history](#-snip-history) is on too, SnipShape lists recent history snips in the
   dock a few seconds after it starts, below any minimized snips, with their label in **blue** (they are only on
   disk, not open). **Dock history days** sets how far back: 1 (the default) is today only, 2 is today and
-  yesterday, and so on; a snip from an earlier day has its date in its label. The dock's title says how old they
+  yesterday, and so on; 0 lists none (history is still saved, and dock search and pins still work); a snip from an earlier day has its date in its label. The dock's title says how old they
   are (`5 earlier today`, `5 since yesterday`, `5 from the last 3 days`), and each one's tooltip says `Earlier
   today`, `Yesterday` or `3 days ago`; both change at midnight. A snip you close while SnipShape runs
   joins them as the newest history entry, and so does a capture that went to the clipboard only. Click one to open
@@ -337,6 +337,10 @@ it is pinned.
   days stays until it ages out. History never deletes
   a pinned file, however old. Pins are kept in
   `[Snip Dock Pins]` in the ini file; a pinned file that no longer exists is dropped at startup.
+- **Drag a snip onto the dock:** **Ctrl-drag** an open snip onto the dock to pin it (its history file, or its saved
+  file when history is off). The snip stays open and shows in the dock, pinned, once you minimize or close it. A snip
+  with no file yet (history off and never saved) can't be pinned, so it is minimized into the dock instead. Dropping
+  on the dock doesn't count as a copy: a snip with unsaved changes still asks to be saved when you close it.
 - **Drop pictures on the dock:** drag picture files (PNG, JPG, BMP... any type a snip opens) from Explorer onto the
   dock to pin them there. They are listed among the history thumbnails by the file's date (newest first, where they also
   return after being opened and closed), with the orange label of a file outside history; one already in the dock or open as a snip just gets the pin. The dock has to be showing (it
@@ -407,7 +411,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | Ctrl-C                   | Copy the snip and shapes to the clipboard (minimizing snip), see [💾 Copying and saving](#-copying-and-saving). With a shape's focus border showing (selected, or under the mouse), copies only that shape (see [Copying and pasting shapes](#copying-and-pasting-shapes)) |
 | Ctrl-X                   | Cut the snip and shapes to the clipboard (closing snip)                                                                  |
-| Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (Ctrl-dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it |
+| Ctrl-S                   | Save the snip and shapes to a file in the Screenshot folder. A snip opened from a file (Ctrl-dropped on a snip, copied in Explorer, or saved before) saves back to that file, asking before it replaces it. Window titles (taskbar, Alt-Tab) show what a snip is: `SnipShapeWindow` new, `SnipShapeFile` saved or opened from a file, `SnipShapeHistory` opened from history |
 | Save As... (right-click) | Save the snip and shapes as Ctrl-S does, to a folder and name you pick. The dialog starts in the folder used last time. The snip then belongs to that file: Ctrl-S saves back to it, and its history entry is linked to it. Export Snip, next to it, saves a picture-only copy instead |
 | F2                       | Rename the snip (also on the snip's right-click menu). Only the base name changes; if the snip has a file, it is renamed on disk (with its `.json` sidecar), otherwise Ctrl-S saves under the new name |
 | Ctrl-J                   | Save the snip to both the clipboard and Screenshot folder                                                                |

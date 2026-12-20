@@ -20,6 +20,20 @@
  * Extended GUI class that stores snip-specific metadata, brush caches, and bitmap state
  */
 Class GuiSnip extends Gui {
+   ; Window title prefixes: a new snip, one with a file of its own, one opened from history
+   Static TitleNew     := "SnipShapeWindow"
+   Static TitleFile    := "SnipShapeFile"
+   Static TitleHistory := "SnipShapeHistory"
+   ; Window group of every snip window: WinActive("ahk_group SnipShapeSnips") (AddWinGroup)
+   Static WinGroup     := "SnipShapeSnips"
+   /**
+    * Make the window group that matches any snip window, whatever its title prefix
+    * (WinGroup). Called once at startup, before any snip hotkey can fire.
+    */
+   Static AddWinGroup() {
+      For prefix in [this.TitleNew, this.TitleFile, this.TitleHistory]
+         GroupAdd(this.WinGroup, prefix " ahk_class AutoHotkeyGUI")
+   }
    /**
     * Create a new snip GUI window and register it in the global snip map
     * @param {Object} [objArea] - Area object with X, Y, W, H describing the captured region
@@ -41,8 +55,8 @@ Class GuiSnip extends Gui {
       this.HistoryFile          := ""  ; this snip's file in the history folder (clsHistory)
       this.FromHistory          := 0   ; opened from that file (History.Opened)
       this.Dirty                := 0
-      this.Title               := "SnipShapeWindow - " this.Time . ' (' this._Area.W 'x' this._Area.H ')'
       this._FileName            := ""
+      this.UpdateTitle()
       this.Uploads              := []   ; upload records (clsUpload), kept in a saved PNG
       this.BrushMap             := Map()
       this.BrushCount           := Map()
@@ -847,13 +861,24 @@ Class GuiSnip extends Gui {
          this._dirty := Value
       }
    }
+   /**
+    * The snip's own file ("" = none); setting it retitles the window (UpdateTitle)
+    * @type {String}
+    */
    FileName {
       set {
-         SplitPath(value,,,,&baseName)
-         this.Title := "SnipShapeWindow - " baseName
          this._FileName := value
+         this.UpdateTitle()
       }
       get => this._FileName
+   }
+   /**
+    * Title the window by what the snip is: "SnipShapeFile - name" with a file of its own,
+    * "SnipShapeHistory - name" opened from history, else "SnipShapeWindow - name" (BaseName)
+    */
+   UpdateTitle() {
+      prefix := this._FileName != "" ? GuiSnip.TitleFile : this.FromHistory ? GuiSnip.TitleHistory : GuiSnip.TitleNew
+      this.Title := prefix " - " this.BaseName
    }
    /**
     * Get the display base name for the snip.
@@ -1961,8 +1986,7 @@ Class GuiSnip extends Gui {
          this.FileName := oldFile
       } Else {
          ; Never saved before: back to the capture name (the setter titles by file name)
-         this._FileName := ""
-         this.Title := "SnipShapeWindow - " this.BaseName
+         this.FileName := ""
       }
       Return saved
    }
