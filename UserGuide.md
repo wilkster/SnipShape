@@ -213,7 +213,7 @@ The bar shows the height so far and what the last grab did:
 
 ### 🎬 Screen recording (GIF or MP4)
 
-Choose `Record Screen to GIF` or `Record Screen to MP4` from the tray menu (or set the `RecordScreen` hotkey, which
+Choose `Record Region to GIF` or `Record Region to MP4` from the tray menu (or set the `RecordScreen` hotkey, which
 records in the **Format** chosen on the Recording page of the [Settings window](#️-settings-window)), then drag the
 area to record.
 
@@ -1465,7 +1465,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Snip Last Area: repeat the last area or window capture (see [Snip the last area again](#-snip-the-last-area-again))
 - Delayed Capture: a snip or clipboard capture after 3, 5 or 10 seconds (see [Delayed capture](#-delayed-capture))
 - OCR selection to clipboard (Words, Lines or Table)
-- Record Screen to GIF / Record Screen to MP4: record an area of the screen (see [Screen recording](#-screen-recording-gif-or-mp4))
+- Record Region to GIF / Record Region to MP4: record an area of the screen (see [Screen recording](#-screen-recording-gif-or-mp4))
 - Screen Settings (submenu of toggles):
   - Freeze Active Screen Before Selection
   - Dim Screen When Selecting - similar to the built-in snipping tool
