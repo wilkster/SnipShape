@@ -1089,11 +1089,11 @@ Class TextShape extends CommonShape {
                If (this.FillOutline = "Rectangle") {
                   bodyPath := GDIp.Path(G)
                   bodyPath.AddPathRectangle(pw, pw, bodyW - pw * 2, bodyH - pw * 2)
-                  GDIp.SetPenLineJoin(outlinePen, 3)  ; sharp corners, clipped at the tail tip
+                  GDIp.SetPenLineJoin(outlinePen, 2)  ; rounded: softens the tail tip (and corners by pw)
                } Else If (this.FillOutline = "Ellipse") {
                   bodyPath := GDIp.Path(G)
                   bodyPath.AddPathEllipse(pw, pw, bodyW - pw * 2, bodyH - pw * 2)
-                  GDIp.SetPenLineJoin(outlinePen, 3)  ; clipped at the tail tip
+                  GDIp.SetPenLineJoin(outlinePen, 2)  ; rounded tail tip
                } Else { ; Rounded Rectangle, radius clamped as in GDIp.DrawRoundedRectangle
                   r := radius
                   If (bodyW <= bodyH && (r + pw > bodyW / 2))
@@ -1194,18 +1194,18 @@ Class TextShape extends CommonShape {
                bodyPath.AddPathEllipse(RCTextF.X1, RCTextF.Y1, RCTextF.X2, RCTextF.Y2)
                this._FillUnion(G, L, bodyPath, fillBrush)
                bodyPath := ""
-               ; Border: the ring between the pin grown by bw and shrunk half a pixel (it
-               ; overlaps the fill's edge by that, so no light seam shows between them).
-               ; Even-odd fill of the two outlines: no overlap with a see-through fill.
+               ; Border: stroked like a plain tag's and fill text's, a pen of width bw + 0.5
+               ; along the pin grown by (bw - 0.5) / 2, so it spans from half a pixel inside
+               ; the edge (no seam) to bw outside. A round join gives the tail a rounded tip
+               ; (as on fill text callouts), not a needle.
                If (bw > 0) {
-                  bdBrush := GDIp.BrushCreateSolid(this._TagBorderARGB)
+                  bdPen := GDIp.CreatePen(this._TagBorderARGB, bw + 0.5)
+                  GDIp.SetPenLineJoin(bdPen, 2)    ; rounded
                   ring := GDIp.Path(G)
-                  ring.SetPathFillMode(0)
-                  ring.AddPathArray(this._TagOutline(G, L, bw), 1)
-                  ring.AddPathArray(this._TagOutline(G, L, -0.5), 1)
-                  ring.FillPath(bdBrush)
+                  ring.AddPathArray(this._TagOutline(G, L, (bw - 0.5) / 2), 1)
+                  ring.DrawPath(bdPen)
                   ring := ""
-                  GDIp.DeleteBrush(bdBrush)
+                  GDIp.DeletePen(bdPen)
                }
             } Else {
                GDIp.FillEllipse(G, fillBrush, RCTextF.X1, RCTextF.Y1, RCTextF.X2, RCTextF.Y2)
