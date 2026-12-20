@@ -1190,7 +1190,7 @@ Class commonShape extends Gui.Pic {
       "FTOLOpacity", "FillOutline", "OLOpacity", "OLBlur", "OLFillThickness", "Roundness",
       "ArrowStart", "ArrowEnd", "ConnectStart", "ConnectEnd", "FTPadding", "FTOLFactor", "BDColor",
       "FillBorder", "MagnifyForm", "LineType", "TailFactor", "outlineColor",
-      "TagBDWidth", "TagBDColor", "TagBDOpacity", "BracketForm"]
+      "TagBDWidth", "TagBDColor", "TagBDOpacity", "BracketForm", "HeadSize"]
    ; Line types (LineType): dash and gap lengths in pen widths. The shape bar shows the
    ; LineTypeGlyphs instead of the names, to keep its menu narrow.
    Static LineTypes := Map("Solid", 0, "Dash", [4, 2], "Dot", [1, 2],
@@ -1247,24 +1247,29 @@ Class commonShape extends Gui.Pic {
     * Outlines are the widened pen path, so they follow these caps.
     * @param {Ptr} pen
     * @param {String} start - one of the ArrowStart values in ShapeStyles.Build
-    * @param {String} end - one of the ArrowEnd values (same choices)
+    * @param {String} [end="Arrow"] - one of the ArrowEnd values (same choices)
+    * @param {Number} [headSize=1] - size of the heads ("Arrow", "Open Arrow") x the original
     */
-   SetArrowCaps(pen, start, end := "Arrow") {
-      commonShape.SetArrowCap(pen, start, true)
-      commonShape.SetArrowCap(pen, end, false)
+   SetArrowCaps(pen, start, end := "Arrow", headSize := 1) {
+      commonShape.SetArrowCap(pen, start, true, headSize)
+      commonShape.SetArrowCap(pen, end, false, headSize)
    }
    /**
     * Set one end of an arrow pen (see SetArrowCaps)
     * @param {Ptr} pen
     * @param {String} kind - one of the ArrowStart values in ShapeStyles.Build
     * @param {Integer} atStart - true for the start of the line, false for its end
+    * @param {Number} [headSize=1] - size of a head ("Arrow", "Open Arrow") x the original;
+    *   the other ends keep their size. An open head's stroked point stays OpenHeadReach pen
+    *   widths past the end at any size (its angle doesn't change).
     */
-   Static SetArrowCap(pen, kind, atStart) {
+   Static SetArrowCap(pen, kind, atStart, headSize := 1) {
       ; LineCapFlat, Round, Triangle, RoundAnchor, SquareAnchor, DiamondAnchor
       Static stdCaps := Map("Flat", 0, "Round", 2, "Pointed", 3, "Circle", 0x12, "Square", 0x11, "Diamond", 0x13)
+      k := (IsNumber(headSize) AND headSize > 0) ? headSize : 1
       Switch kind {
-         Case "Arrow":      GDIp.CustomArrowCap(pen, 5, 4, 1, 1, atStart, NOT atStart)
-         Case "Open Arrow": GDIp.CustomArrowCap(pen, commonShape.OpenHeadH, commonShape.OpenHeadW, 0, 0, atStart, NOT atStart)
+         Case "Arrow":      GDIp.CustomArrowCap(pen, 5 * k, 4 * k, 1, k, atStart, NOT atStart)
+         Case "Open Arrow": GDIp.CustomArrowCap(pen, commonShape.OpenHeadH * k, commonShape.OpenHeadW * k, 0, 0, atStart, NOT atStart)
          Default:
             If (atStart)
                GDIp.SetPenStartCap(pen, stdCaps.Get(kind, 0))

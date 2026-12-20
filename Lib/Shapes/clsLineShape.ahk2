@@ -20,6 +20,86 @@ Class LineShape extends commonShape {
    ; Tension of the cardinal curve of bent lines when "Use Bezier curve" is off
    ; (0 = two straight segments, 0.5 = GDI+ default); see _BendSegs
    Static CurveTension := 0.50
+   ; Arrow styles (the shape bar's Style pictures, ArrowStyle): both ends of an Arrow as one
+   ; choice, name -> [ArrowStart, ArrowEnd]. "Tapered" is the tapered arrow (another shape
+   ; type, no ends). Names in picture order (3 per row); saved in the ini (Arrow Style).
+   Static ArrowStyleNames := ["Tapered", "Flat Start", "Diamond Start", "Round Start", "Circle Start", "Square Start"
+      , "Open, Flat Start", "Open, Circle Start", "Open, Square Start", "Open, Diamond Start", "Double", "Double Open"]
+   Static ArrowStyles := Map("Flat Start", ["Flat", "Arrow"], "Diamond Start", ["Diamond", "Arrow"]
+      , "Round Start", ["Round", "Arrow"], "Circle Start", ["Circle", "Arrow"], "Square Start", ["Square", "Arrow"]
+      , "Open, Flat Start", ["Flat", "Open Arrow"], "Open, Circle Start", ["Circle", "Open Arrow"]
+      , "Open, Square Start", ["Square", "Open Arrow"], "Open, Diamond Start", ["Diamond", "Open Arrow"], "Double", ["Arrow", "Arrow"], "Double Open", ["Open Arrow", "Open Arrow"])
+   /**
+    * Arrow style of a pair of ends
+    * @param {String} start - ArrowStart value
+    * @param {String} end - ArrowEnd value
+    * @returns {String} the style name (ArrowStyles), "" if no style has these ends
+    *   (arrows saved with a Pointed start, say)
+    */
+   Static StyleOf(start, end) {
+      For name, ends in LineShape.ArrowStyles
+         If (ends[1] = start AND ends[2] = end)
+            Return name
+      Return ""
+   }
+   /**
+    * Arrow style of an Arrow or tapered arrow (shape bar Style): "Tapered", a name from
+    * ArrowStyles, or "" for ends no style has. Setting it sets both ends, and turns a
+    * tapered arrow into an Arrow or back (_SetArrowType); the shape bar posts the undo
+    * step first (SHAPE_STYLE: StyleInfo holds the type).
+    * @type {String}
+    */
+   ArrowStyle {
+      get {
+         If (this.Shape = Shapes.SHAPE_TAPARROW)
+            Return "Tapered"
+         start := (this.Shape = Shapes.SHAPE_ODARROW) ? "Arrow" : (this.ArrowStart ?? "Flat")
+         Return LineShape.StyleOf(start, this.ArrowEnd ?? "Arrow")
+      }
+      set {
+         If (value = "Tapered") {
+            this._SetArrowType(Shapes.SHAPE_TAPARROW)
+         } Else If (ends := LineShape.ArrowStyles.Get(value, 0)) {
+            this._SetArrowType(Shapes.SHAPE_OARROW)
+            this.ArrowStart := ends[1], this.ArrowEnd := ends[2]
+         }
+      }
+   }
+   /**
+    * Make an Arrow a tapered arrow or back, keeping its place, curve points, color and
+    * head size. A tapered arrow's thickness is twice the Arrow's (Init); a property the
+    * new type has and this shape doesn't (tail, line type) gets its default.
+    * @param {Integer} newShape - Shapes.SHAPE_OARROW or SHAPE_TAPARROW
+    */
+   _SetArrowType(newShape) {
+      If (this.Shape = newShape)
+         Return
+      If (newShape = Shapes.SHAPE_TAPARROW) {
+         this.shapeThickness *= 2
+         If NOT this.HasOwnProp("TailFactor")
+            this.TailFactor := Shapes.TailFactor
+      } Else {
+         If (this.Shape = Shapes.SHAPE_TAPARROW)
+            this.shapeThickness /= 2
+         If NOT this.HasOwnProp("LineType")
+            this.LineType := Shapes.ArrowLineType
+      }
+      this.Shape     := newShape
+      this.ShapeName := commonShape.TypeName(newShape)
+   }
+   /**
+    * Style info for undo/redo; an Arrow's or tapered arrow's holds its type too (the Style
+    * pictures switch between them)
+    * @returns {Object}
+    */
+   StyleInfo() {
+      info := super.StyleInfo()
+      If (this.Shape = Shapes.SHAPE_OARROW OR this.Shape = Shapes.SHAPE_TAPARROW) {
+         info.Shape     := this.Shape
+         info.ShapeName := this.ShapeName
+      }
+      Return info
+   }
 
    /**
     * Initializes the LineShape instance with default values based on the specific shape type
@@ -35,11 +115,16 @@ Class LineShape extends commonShape {
             this.shapeOpacity := Shapes.arrowOpacity
             this.shapeThickness := Shapes.arrowLineThickness * this.Factor * this.DPIFactor * 2
             this.TailFactor := Shapes.TailFactor
+            this.HeadSize := Shapes.HeadSize
          Case Shapes.SHAPE_ARROW, Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
             this.shapeOpacity := Shapes.arrowOpacity
             this.shapeThickness := Shapes.arrowLineThickness * this.Factor * this.DPIFactor
-            If (this.Shape = Shapes.SHAPE_OARROW)
-               this.ArrowStart := Shapes.ArrowStart, this.ArrowEnd := Shapes.ArrowEnd
+            If (this.Shape = Shapes.SHAPE_OARROW) {
+               ; Both ends from the arrow style (the arc arrow keeps ArrowStart/ArrowEnd)
+               ends := LineShape.ArrowStyles.Get(Shapes.ArrowStyle, ["Flat", "Arrow"])
+               this.ArrowStart := ends[1], this.ArrowEnd := ends[2]
+               this.HeadSize := Shapes.HeadSize
+            }
             this.LineType := Shapes.ArrowLineType
          Case Shapes.SHAPE_LINE, Shapes.SHAPE_BRACKET, Shapes.SHAPE_CONNECT:
             this.shapeThickness := Shapes.rawLineThickness * this.Factor * this.DPIFactor
@@ -84,7 +169,7 @@ Class LineShape extends commonShape {
             ; default), rounded... The retired double arrow has heads at both.
             ; The outline is the widened pen path, so it follows the caps.
             start := (this.shape = Shapes.SHAPE_ODARROW) ? "Arrow" : (this.ArrowStart ?? "Flat")
-            this.SetArrowCaps(this.pPrime, start, this.ArrowEnd ?? "Arrow")
+            this.SetArrowCaps(this.pPrime, start, this.ArrowEnd ?? "Arrow", this.HeadSize ?? 1)
             ; GDIp.CustomArrowCap(this.pOutline, 5, 4, 1, 1, this.shape = Shapes.SHAPE_ODARROW) ; This isn't necessary since we are drawing along a path
 
          Case Shapes.SHAPE_BRACKET:
@@ -132,13 +217,17 @@ Class LineShape extends commonShape {
    /**
     * Set a style property (shape bar). An arrow head on a connector end is wider than
     * the circle: make room for it first, since Refresh only trims padding it doesn't need.
+    * The same for an Arrow's wider ends, its style (ArrowStyle) and a bigger Head Size.
     * @param {String} prop
     * @param {Any} value
     */
    SetStyle(prop, value) {
-      ; (also an Arrow's ends: a head or a circle)
+      ; (also an Arrow's ends: a head or a circle; its style, both ends or the tapered
+      ; type; a bigger head)
       If ((((prop = "ConnectStart" OR prop = "ConnectEnd") AND value = "Arrow")
-          OR ((prop = "ArrowStart" OR prop = "ArrowEnd") AND commonShape.WideArrowCap(value)))
+          OR ((prop = "ArrowStart" OR prop = "ArrowEnd") AND commonShape.WideArrowCap(value))
+          OR prop = "ArrowStyle"
+          OR (prop = "HeadSize" AND IsNumber(value) AND value > (this.HeadSize ?? 1)))
           AND (this.%prop% ?? "") != value) {
          g := Ceil(this.shapeThickness * 3) + 2
          P := this.sPad
@@ -221,9 +310,10 @@ Class LineShape extends commonShape {
                GDIp.DrawLine(G, this.pGrab, X1, Y1, X2, Y2)
             ; Create the arrow left to right on the 0 X centerline then rotate/translate into the graphics space
             T := GDIp.GetPenWidth(this.pPrime) ; Everything scales off the primary thickness
-            W := T * 2 ; width of tip (Y dimension)
-            H := T * 2 ; length of tip (X dimension)
-            I := T * 0.25 ; Inset of tip from length (X dimension)
+            k := this.HeadSize ?? 1 ; Head Size: the head grows, the shaft stays
+            W := T * 2 * k ; width of tip (Y dimension)
+            H := T * 2 * k ; length of tip (X dimension)
+            I := T * 0.25 * k ; Inset of tip from length (X dimension)
             ; Flat tail (Tail Factor): its width, % of the shaft width T at the head's base
             F := T * Min(Max(this.TailFactor ?? 0, 0), 100) / 100
             L := Sqrt((X1 - X2) ** 2 + (Y1 - Y2) ** 2)
@@ -371,6 +461,9 @@ Class LineShape extends commonShape {
                + (this.Shape = Shapes.SHAPE_ODARROW ? 5 : heads.Get(this.ArrowStart ?? "Flat", 1))
          Default: Return 1
       }
+      ; Head Size: the heads are longer or shorter by it (the other ends roughly too)
+      k := this.HeadSize ?? 1
+      hl *= (IsNumber(k) AND k > 0) ? k : 1
       ; NOTE: Adjust the constant below to determine when they hit their target size, smaller is sooner
       full := 2 * hl * GDIp.GetPenWidth(this.pPrime)
       ; Curved: the length through the curve points (a little less than the curve's)

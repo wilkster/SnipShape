@@ -22,11 +22,12 @@ Class StylePics {
    ; Param -> drawer method name
    Static _Drawers := Map("ConnectStart", "_End", "ConnectEnd", "_End", "ArrowStart", "_End", "ArrowEnd", "_End",
       "MagnifyForm", "_Form", "Alignment", "_Align", "LineType", "_Line", "FontStyle", "_FontStyle", "FontName", "_FontName", "FillOutline", "_Form",
-      "BracketForm", "_Bracket")
+      "BracketForm", "_Bracket", "ArrowStyle", "_ArrowStyle")
    ; Picture popups (ShapeStyles Show "Gallery"), by Param: columns, cell size in the popup
    ; and the bar cell's width (96 DPI). Line width in the popup: Pen (x scale).
    Static Gallery := Map(
-      "ArrowStart", { Cols: 4, W: 48, H: 30, BarW: 58, Pen: 3.5 },
+      "ArrowStyle", { Cols: 3, W: 76, H: 30, BarW: 74, Pen: 3 },
+      "ArrowStart",{ Cols: 4, W: 48, H: 30, BarW: 58, Pen: 3.5 },
       "ArrowEnd",   { Cols: 4, W: 48, H: 30, BarW: 58, Pen: 3.5 },
       "LineType",   { Cols: 1, W: 100, H: 24, BarW: 78, Pen: 2.5 },
       "FontStyle",  { Cols: 1, W: 130, H: 30, BarW: 56, Pen: 0 },
@@ -114,6 +115,46 @@ Class StylePics {
       cy := rc.Y + rc.H / 2
       x1 := rc.X + inset, x2 := rc.X + rc.W - inset
       GDIp.DrawLine(G, pen, x1, cy, x2, cy)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Arrow style: a whole arrow pointing right, with both ends of that style
+    * (LineShape.ArrowStyles, drawn by commonShape.SetArrowCaps as the Arrow draws them), or
+    * for "Tapered" a tapered arrow (its outline as LineShape draws it, pointed tail)
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - an arrow style name
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width
+    */
+   Static _ArrowStyle(G, d, value, rc, argb, scale, pw) {
+      ; a head is 4 pen widths across: keep it inside the cell
+      pw := Min(pw, rc.H / 4.5)
+      cy := rc.Y + rc.H / 2
+      x1 := rc.X + pw * 2, x2 := rc.X + rc.W - pw
+      If (value = "Tapered") {
+         ; LineShape's outline with T = 2 pen widths (its thickness is twice the Arrow's)
+         T := pw * 1.6, W := T * 2, H := T * 2, I := T * 0.25, L := x2 - x1
+         pts := [x1, cy, x1 + L - H + I, cy - T / 2, x1 + L - H, cy - W / 2, x2, cy
+               , x1 + L - H, cy + W / 2, x1 + L - H + I, cy + T / 2]
+         buf := Buffer(pts.Length * 4)
+         For i, v in pts
+            NumPut("Float", v, buf, (i - 1) * 4)
+         brush := GDIp.BrushCreateSolid(argb)
+         GDIp.FillPolygon(G, brush, buf, pts.Length // 2)
+         GDIp.DeleteBrush(brush)
+         Return
+      }
+      If NOT (ends := LineShape.ArrowStyles.Get(value, 0))
+         Return
+      pen := GDIp.CreatePen(argb, pw)
+      commonShape.SetArrowCap(pen, ends[1], true)
+      commonShape.SetArrowCap(pen, ends[2], false)
+      ; an open head's stroked point reaches past the end (LineShape._OpenHeadTrim)
+      reach := pw * commonShape.OpenHeadReach
+      GDIp.DrawLine(G, pen, x1 + (ends[1] = "Open Arrow" ? reach : 0), cy, x2 - (ends[2] = "Open Arrow" ? reach : 0), cy)
       GDIp.DeletePen(pen)
    }
    /**

@@ -78,10 +78,16 @@ Class ShapeStyles {
       sizes    := [8, 10, 12, 13, 14, 15, 16, 17, 18, 20, 24, 28, 32]
 
       ; Arguments: key, title, param, prop, shapes, values, range, unit, scale, owner
-      ; Arrow ends, the two heads first (drawn by commonShape.SetArrowCaps)
+      ; Arrow and tapered arrow: one Style for both ends (LineShape.ArrowStyles); picking
+      ; Tapered or a non-tapered style changes the type (LineShape.ArrowStyle, ShapeBar)
+      taper := [S.SHAPE_OARROW, S.SHAPE_TAPARROW]
+      this._Style("ArrowStyle",         "Style", "ArrowStyle", "ArrowStyle", taper, LineShape.ArrowStyleNames, 0, "")
+      ; Their head size, x the original head
+      this._Style("HeadSize",           "Head Size", "HeadSize", "HeadSize", taper, [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], [0.5, 2, 0.1], "x")
+      ; Arc arrow ends, the two heads first (drawn by commonShape.SetArrowCaps)
       arrowEnds := ["Arrow", "Open Arrow", "Flat", "Round", "Pointed", "Circle", "Square", "Diamond"]
-      this._Style("ArrowStart",         "Start", "ArrowStart", "ArrowStart", [S.SHAPE_OARROW, S.SHAPE_ARCARROW], arrowEnds, 0, "")
-      this._Style("ArrowEnd",           "End",   "ArrowEnd",   "ArrowEnd",   [S.SHAPE_OARROW, S.SHAPE_ARCARROW], arrowEnds, 0, "")
+      this._Style("ArrowStart",         "Start", "ArrowStart", "ArrowStart", [S.SHAPE_ARCARROW], arrowEnds, 0, "")
+      this._Style("ArrowEnd",           "End",   "ArrowEnd",   "ArrowEnd",   [S.SHAPE_ARCARROW], arrowEnds, 0, "")
       ; Connector ends: an arrow head (as the arrow's) or a circle
       this._Style("ConnectStart",       "Start", "ConnectStart", "ConnectStart", [S.SHAPE_CONNECT], ["Arrow", "Circle"], 0, "")
       this._Style("ConnectEnd",         "End",   "ConnectEnd",   "ConnectEnd",   [S.SHAPE_CONNECT], ["Arrow", "Circle"], 0, "")
@@ -96,6 +102,9 @@ Class ShapeStyles {
       this.Defs["ArrowLineType"].Labels := commonShape.LineTypeGlyphs
       this.Defs["ShapeLineType"].Labels := commonShape.LineTypeGlyphs
       this.Defs["PenLineType"].Labels := commonShape.LineTypeGlyphs
+      ; Tapered arrow tail: a flat start this % of the shaft width at the head's base (0 = a
+      ; point). Here, before Thickness: it takes the place the Arrow's Line has on the bar
+      this._Style("TailFactor",         "Tail Factor", "TailFactor", "TailFactor", [S.SHAPE_TAPARROW], [0, 10, 20, 30, 40, 50, 60, 80, 100], [0, 100, 1], "%")
       ; Thickness
       this._Style("rawLineThickness",   "Thickness", "Thickness", "shapeThickness", lineBody, thin, [0.5, 20, 0.5], "px", true)
       this._Style("arrowLineThickness", "Thickness", "Thickness", "shapeThickness", arrows, [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20], [1, 30, 0.5], "px", true)
@@ -105,8 +114,6 @@ Class ShapeStyles {
       this._Style("highLightThickness", "Thickness", "Thickness", "shapeThickness", hlPens, [10, 12, 14, 16, 18, 20, 24, 28, 32, 36], [4, 60, 1], "px", true)
       ; Rectangle corners: radius = shorter side x 0.05 x Roundness (0 square, 10 round ends)
       this._Style("Roundness",          "Roundness", "Roundness", "Roundness", [S.SHAPE_RORECT], [0, 0.5, 1, 2, 3, 5, 7.5, 10], [0, 10, 0.1], "")
-      ; Tapered arrow tail: a flat start this % of the shaft width at the head's base (0 = a point)
-      this._Style("TailFactor",         "Tail Factor", "TailFactor", "TailFactor", [S.SHAPE_TAPARROW], [0, 10, 20, 30, 40, 50, 60, 80, 100], [0, 100, 1], "%")
       ; Blur and pixelate: one amount in picture pixels (normalized in ObscureShape), so the
       ; same Param: a group of both shares the cell and the Type list keeps the value
       amount := [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60]
@@ -181,7 +188,7 @@ Class ShapeStyles {
       this.Defs["FillOutline"].NoneValue := "None"   ; no border: no shape selected
       ; More choices, as pictures in a popup grid (PickPop); the Labels stay for the
       ; right-click list
-      For key in ["ArrowStart", "ArrowEnd", "ArrowLineType", "ShapeLineType", "PenLineType", "FillFontStyle", "OLFontStyle", "TagFontStyle"
+      For key in ["ArrowStyle", "ArrowStart", "ArrowEnd", "ArrowLineType", "ShapeLineType", "PenLineType", "FillFontStyle", "OLFontStyle", "TagFontStyle"
             , "FillFontName", "OLFontName", "TagFontName"]
          this.Defs[key].Show := "Gallery"
       ; Thickness: a narrow cell showing the width; presets and the slider in a popup
@@ -189,7 +196,8 @@ Class ShapeStyles {
       ; opacities that have no color cell to carry them (a swatch per preset, the color
       ; fading in above the slider), fill text border width and padding (an A in a frame)
       ; the outline text edge width and blur (an outlined A), and roundness (square to pill)
-      ; and the tapered arrow's tail (an arrow with that tail)
+      ; and the tapered arrow's tail (an arrow with that tail), and the head size (an arrow
+      ; head that size)
       quarters := [0, 64, 128, 192, 255]
       fontPresets := [12, 14, 18, 24, 36, 40]
       For key, presets in Map("rawLineThickness", [1, 2, 3, 5, 8]
@@ -211,6 +219,7 @@ Class ShapeStyles {
             , "OLBlur", [1, 3, 6, 12, 25]
             , "Roundness", [0, 1, 3, 6, 10]
             , "TailFactor", [0, 20, 40, 70, 100]
+            , "HeadSize", [0.5, 1, 1.5, 2]
          ) {
          this.Defs[key].Show := "Slider"
          this.Defs[key].Presets := presets
@@ -295,7 +304,15 @@ Class ShapeStyles {
       d := this.Defs[key]
       Return d.Owner.%d.Key%
    }
+   /**
+    * Set the default for new shapes. The Arrow's style is never "Tapered" (that is the
+    * tapered arrow tool): such a value, or one with no ends, is ignored.
+    * @param {String} key - definition key
+    * @param {Any} value - in the units of the default
+    */
    Static SetDefault(key, value) {
+      If (key = "ArrowStyle" AND NOT LineShape.ArrowStyles.Has(value))
+         Return
       d := this.Defs[key]
       d.Owner.%d.Key% := IsNumber(value) ? Number(value) : value
    }
@@ -425,6 +442,9 @@ Class ShapeStyles {
          If NOT c.Values.Has(d.Param)
             Continue
          v := c.Values[d.Param]
+         ; A style doesn't change the type: Tapered stays tapered, an Arrow an Arrow
+         If (d.Param = "ArrowStyle" AND (v = "Tapered") != (ShapeObj.Shape = Shapes.SHAPE_TAPARROW))
+            Continue
          ; A value outside this shape's slider range (a thick arrow onto a line): its limit
          If (IsNumber(v) AND IsObject(d.Range))
             v := Min(Max(v, d.Range.Min), d.Range.Max)

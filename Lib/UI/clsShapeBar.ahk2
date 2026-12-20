@@ -74,7 +74,7 @@ Class ShapeBar extends DrawnBar {
    ; Cell widths (at 96 DPI) of lists, by Param
    Static ListWidths := Map("FontName", 124, "FillOutline", 116, "Type", 128)
    ; Cell widths (at 96 DPI) of drop-down slider cells (Pop) whose title is longer, by key
-   Static PopWidths := Map("outlineThickFactor", 94, "fillOpacity", 86, "FTOpacity", 86, "TCOpacity", 98, "OLOpacity", 92, "FTOLFactor", 90, "TagBDWidth", 90, "FTPadding", 98, "OLFillThickness", 86, "OLBlur", 84, "TailFactor", 86)
+   Static PopWidths := Map("outlineThickFactor", 94, "fillOpacity", 86, "FTOpacity", 86, "TCOpacity", 98, "OLOpacity", 92, "FTOLFactor", 90, "TagBDWidth", 90, "FTPadding", 98, "OLFillThickness", 86, "OLBlur", 84, "TailFactor", 86, "HeadSize", 84)
    ; Opacity of the main color, by Param: set in the color popup (no slider cell), first one
    ; found in the definitions. A tag's is its circle's (Tag Center Opacity, in the tag color).
    Static OpacityParams := Map("Opacity", 1, "TextOpacity", 1, "TCOpacity", 1)
@@ -1194,7 +1194,8 @@ Class ShapeBar extends DrawnBar {
     * opacity a swatch of the color it applies to at that opacity (_OpacityRGB); for the
     * fill text border width and padding an A in a frame (_PopBoxPicture); for the
     * outline text edge width and blur an outlined A (_PopEdgePicture); for roundness a
-    * rounded rectangle, square to pill; for the tail factor a tapered arrow with that tail
+    * rounded rectangle, square to pill; for the tail factor a tapered arrow with that tail;
+    * for the head size an arrow head that size (open if the bar's arrow style has one)
     * @param {Ptr} G - Graphics
     * @param {Object} d - definition
     * @param {Number} value - the width, outline factor, font size, opacity or %
@@ -1235,6 +1236,20 @@ Class ShapeBar extends DrawnBar {
             NumPut("Float", v, buf, (i - 1) * 4)
          GDIp.FillPolygon(G, brush, buf, pts.Length // 2)
          GDIp.DeleteBrush(brush)
+         Return
+      }
+      If (d.Param = "HeadSize") {
+         ; an arrow head that size on a short line, as the Arrow draws it (the open head
+         ; when the bar's style has one); 2x fills maxW
+         style := this._CellValue("ArrowStyle")
+         ends  := LineShape.ArrowStyles.Get(style, 0)
+         kind  := (ends AND ends[2] = "Open Arrow") ? "Open Arrow" : "Arrow"
+         pw    := maxW / 8
+         pen   := GDIp.CreatePen(this._MainARGB(), pw)
+         commonShape.SetArrowCap(pen, kind, false, value)
+         x2e   := x2 - (kind = "Open Arrow" ? pw * commonShape.OpenHeadReach : 0)
+         GDIp.DrawLine(G, pen, x1, cy, x2e, cy)
+         GDIp.DeletePen(pen)
          Return
       }
       If (d.Param = "Roundness") {   ; the rectangle's own rule: radius = shorter side x 0.05 x Roundness
@@ -1833,6 +1848,9 @@ Class ShapeBar extends DrawnBar {
    Static _Values(d) {
       If (NOT this.Group AND d.Key = "TagScheme")
          Return [this._SnipTagScheme()]
+      ; The tapered arrow tool's style is Tapered (the default is the Arrow's style)
+      If (NOT this.Group AND d.Key = "ArrowStyle" AND this.Shape = Shapes.SHAPE_TAPARROW)
+         Return ["Tapered"]
       If NOT this.Group
          Return [ShapeStyles.GetDefault(d.Key)]
       list := []
@@ -1895,6 +1913,9 @@ Class ShapeBar extends DrawnBar {
          this.Redraw()
          Return
       }
+      If (d.Key = "ArrowStyle" AND this._ArrowStyleTool(value))
+         Return
+      typeBefore := (d.Key = "ArrowStyle") ? this._TypeSig() : ""
       If (this._Get(d, &mixed) = value AND NOT mixed AND NOT this._Differs(d, value))
          Return
       If NOT this._Differs(d, value) {
@@ -1908,8 +1929,39 @@ Class ShapeBar extends DrawnBar {
          this._PostUndo(d)
       this._wheel := wheel ? { Key: d.Key, Tick: A_TickCount, Id: hist.TopId } : 0
       this._SetAll(d, value)
+      ; An arrow style turned arrows tapered or back: the new type has other cells
+      ; (Tail Factor or Line), and the shape icon changes
+      If (typeBefore != "" AND this._TypeSig() != typeBefore)
+         this.Update(this.SnipObj)
       If NOT wheel
          this._Finish()   ; also the auto clipboard copy, too slow for each notch
+   }
+   /**
+    * Draw mode, Arrow or Tapered Arrow tool: an arrow style of the other tool switches to
+    * it. Tapered picks the tapered arrow tool and keeps the Arrow's style; any other style
+    * becomes the Arrow's style and picks the Arrow tool. The shape just drawn is left as it is.
+    * @param {String} value - arrow style name (LineShape.ArrowStyleNames)
+    * @returns {Integer} true if the tool was switched (nothing more to do)
+    */
+   Static _ArrowStyleTool(value) {
+      If (this.Group OR NOT this.snipHwnd)
+         Return false
+      mode := (value = "Tapered") ? Shapes.SHAPE_TAPARROW : Shapes.SHAPE_OARROW
+      If (mode = this.Shape)
+         Return false
+      ShapeStyles.SetDefault("ArrowStyle", value)   ; (Tapered is ignored there)
+      Snips.SetDrawMode(mode, this.snipHwnd)
+      Return true
+   }
+   /**
+    * The selected shapes' types as a string, so SetValue can tell an arrow style changed a type
+    * @returns {String}
+    */
+   Static _TypeSig() {
+      sig := ""
+      For ShapeObj in this._List()
+         sig .= ShapeObj.Shape ","
+      Return sig
    }
    /**
     * Change the selected shapes (text, or pixelate/blur) to another type of their family,
