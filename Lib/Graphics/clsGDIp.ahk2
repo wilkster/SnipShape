@@ -1376,13 +1376,14 @@ Class GDIp {
       return res
    }
    /**
-    * Create a GDI+ bitmap by loading an image file from disk. GDI+ has no WebP codec: a
-    * .webp file, or any file GDI+ can't read, is loaded through WIC (CreateBitmapFromFileWIC)
+    * Create a GDI+ bitmap by loading an image file from disk. GDI+ has no WebP or AVIF
+    * codec: a .webp or .avif file, or any file GDI+ can't read, is loaded through WIC
+    * (CreateBitmapFromFileWIC)
     * @param sFile Path to the image file
     * @returns {Ptr} Handle to the GDI+ bitmap, 0 on failure
     */
    Static CreateBitmapFromFile(sFile) {
-      If (sFile ~= "i)\.webp$")
+      If (sFile ~= "i)\.(webp|avif)$")
          Return this.CreateBitmapFromFileWIC(sFile)
       if (res := DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", sFile, "Ptr*", &pBitmap:=0)) {
          ; A format GDI+ can't read may still have a WIC decoder installed
@@ -1394,10 +1395,10 @@ Class GDIp {
    }
    /**
     * Load an image file with the Windows Imaging Component, for formats GDI+ has no codec
-    * for: WebP (the WebP Image Extension, part of Windows 11), and HEIF, AVIF or JPEG XL
-    * when their codecs are installed. The first frame is converted to premultiplied BGRA
-    * and copied into a new bitmap, so the file is not kept open. The WIC objects are
-    * released before returning.
+    * for: WebP (the WebP Image Extension, part of Windows 11), AVIF (the AV1 Video
+    * Extension), and HEIF or JPEG XL when their codecs are installed. The first frame is
+    * converted to premultiplied BGRA and copied into a new bitmap, so the file is not kept
+    * open. The WIC objects are released before returning.
     * @param {String} sFile - path to the image file
     * @returns {Integer} GDI+ bitmap (PARGB 0xE200B, caller disposes), 0 if no decoder or it failed
     */

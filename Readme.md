@@ -63,7 +63,7 @@ mark up the snip.
   an MP4 video, with pause, the mouse pointer drawn in, and Open, Folder and Copy when it is saved.
 - Capture straight to the clipboard, or OCR the selected area to text or a table (HTML and tab-separated text; tilted photos and scans are straightened first).
 - Open pictures from the clipboard, a file dialog, or Explorer's right-click menu as snips
-  (png, jpg, bmp, gif, tif, ico and webp).
+  (png, jpg, bmp, gif, tif, ico, webp and avif).
 
 See [Snipping Overview](UserGuide.md#-snipping-overview).
 
