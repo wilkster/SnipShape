@@ -473,7 +473,7 @@ One option is to paste in a small picture from the Stickies subfolder of the dis
 | Ctrl-J                   | Save the snip to both the clipboard and Screenshot folder                                                                |
 | Ctrl-V                   | Paste at the mouse: shapes copied in SnipShape (see [Copying and pasting shapes](#copying-and-pasting-shapes)), else text as a new text shape, else an image as a picture shape |
 | Ctrl-P                   | Open a dialog box to add a picture from a file as a new shape                                                            |
-| Drop image files         | Dropped on a snip (from Explorer, a browser...), each picture is added as a picture shape at the drop point, one undo step |
+| Drop image files         | Dropped on a snip (files from Explorer, or a picture dragged straight off a web page or out of another app), each picture is added as a picture shape at the drop point, one undo step |
 | Ctrl + drop image files  | Hold Ctrl when dropping: each picture opens as a new snip instead (a saved snip opens with its shapes editable)          |
 | Alt + drop image files   | Hold Alt when dropping: each picture is stitched onto the side of the snip nearest the drop point, which grows to fit. See [Stitching snips together](#stitching-snips-together) |
 | Ctrl-D                   | Clone the current snip and shapes if on the snip background; if focus is on a shape, duplicate the shape                 |
@@ -617,7 +617,7 @@ in a drawing tool Alt draws at 2x size), then drop it on the other snip. You can
 snip you dragged from stays open and unchanged.
 
 Hold **Alt** while you drop a picture on a snip to stitch it the same way. That works for picture files from Explorer,
-thumbnails dragged from the snip dock, and a snip Ctrl-dragged onto this one (press Alt before you drop; letting go of
+pictures dragged off a web page, thumbnails dragged from the snip dock, and a snip Ctrl-dragged onto this one (press Alt before you drop; letting go of
 Ctrl first avoids AltGr on some keyboards).
 
 - **Which side:** the side of the snip nearest the drop point. Imagine lines from corner to corner: dropped in the

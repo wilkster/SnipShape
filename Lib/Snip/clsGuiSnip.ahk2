@@ -78,8 +78,11 @@ Class GuiSnip extends Gui {
       ; RMB menu is on the screenshot picture control
       super.OnEvent("Close", this.Destroy.Bind(this))
       super.OnEvent("Escape", Snips.Close.Bind(Snips, this))
-      ; Image files dropped on the snip (or any of its shapes) open as new snips
+      ; Pictures dropped on the snip (or any of its shapes): files, and pictures dragged
+      ; off a web page (virtual files), through an OLE drop target (SnipDrop). The Gui
+      ; event is the fallback for files if that can't be registered.
       super.OnEvent("DropFiles", Snips.DropFiles.Bind(Snips))
+      SnipDrop.Register(this.hWnd, Snips.DropFiles.Bind(Snips))
       ; Minimized by any route (button, Minimize All, taskbar): a thumbnail in the snip dock;
       ; restored by any route: out of it
       super.OnEvent("Size", this._SizeEvent.Bind(this))
@@ -153,6 +156,7 @@ Class GuiSnip extends Gui {
          hwnd := this.hWnd
          If (ShapeBar.snipHwnd = hwnd)
             ShapeBar.Hide()
+         SnipDrop.Revoke(hwnd)   ; while the window still exists
          super.Destroy()
          GDI.DeleteObject(this.myHandle)
          if (this._base AND this._base != this.myHandle)   ; one bitmap at 100% zoom

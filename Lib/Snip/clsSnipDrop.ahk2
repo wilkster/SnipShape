@@ -1,0 +1,513 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description Drop pictures onto a snip from any app (OLE drop target)
+ *
+ * The Gui DropFiles event only takes real files (CF_HDROP through WM_DROPFILES).
+ * A browser dragging a picture off a web page offers no file: it offers a virtual
+ * file (FileGroupDescriptorW + FileContents), which Explorer turns into a file on
+ * the desktop, but a plain DropFiles window refuses (the no-drop cursor).
+ *
+ * SnipDrop registers an IDropTarget (RegisterDragDrop) on a window, built here from
+ * a vtable of callbacks. It takes, in this order:
+ *   - CF_HDROP: image files (Explorer, the desktop, SnipShape's own Ctrl-drag)
+ *   - FileGroupDescriptorW + FileContents: virtual files (browsers, Outlook, zip
+ *     folders), read as HGLOBAL or IStream
+ *   - "PNG": apps that drag a picture as data
+ * Virtual and PNG data are written to %TEMP%\SnipShape\Drop (the type from the bytes
+ * when the name doesn't say), then the window's handler gets the file list just as
+ * from Gui DropFiles: handler(GuiObj, 0, files, X, Y), X/Y in client coordinates.
+ * Keys held at the drop (Ctrl, Alt) are read by the handler as before.
+ *
+ * Once a window has an OLE drop target, Windows no longer sends it WM_DROPFILES, so
+ * file drops come through here too. The Gui DropFiles event stays as the fallback if
+ * RegisterDragDrop fails. Only DROPEFFECT_COPY (or LINK) is returned, never MOVE, so a
+ * drag from Explorer never deletes the source file.
+ *
+ * Temp files are kept until SnipShape next starts (a deferred load reads them).
+ * The drag image is drawn with IDropTargetHelper (made per drag, released after).
+ ***********************************************************************/
+#include ..\Core\libMisc.ahk2
+#include ..\Graphics\clsClipboard.ahk2
+#include clsSnipDrag.ahk2
+Class SnipDrop {
+   Static TempDir  := A_Temp "\SnipShape\Drop"
+   Static MaxBytes := 256 * 1024 * 1024   ; largest virtual file read
+   Static MaxItems := 20                  ; most virtual files taken from one drop
+   Static Targets  := Map()   ; IDropTarget pointer -> state {Buf, hWnd, Refs, Kind, Revoked, Handler}
+   Static ByHwnd   := Map()   ; hWnd -> IDropTarget pointer
+   Static Vtbl     := 0       ; shared IDropTarget vtable (callbacks, made once)
+   Static Helper   := 0       ; IDropTargetHelper during a drag over one of our windows
+
+   Static __New() {
+      ; Files from an earlier session: their loads are long done
+      If (this = SnipDrop)
+         Try DirDelete(this.TempDir, true)
+   }
+
+   /**
+    * Make a window an OLE drop target for pictures. The handler is called as a Gui
+    * DropFiles handler: handler(GuiObj, 0, files, X, Y).
+    * @param {Integer} hWnd - window (on this thread) to take drops
+    * @param {Func} handler - called with the dropped image files
+    * @returns {Integer} true if registered (also when it already was)
+    */
+   Static Register(hWnd, handler) {
+      If (this.ByHwnd.Has(hWnd))
+         Return true
+      this._MakeVtbl()
+      DllCall("Ole32\OleInitialize", "Ptr", 0, "Int")   ; S_FALSE when already done on this thread
+      buf := Buffer(A_PtrSize, 0)                       ; the object: just its vtable pointer
+      NumPut("Ptr", this.Vtbl.Ptr, buf)
+      p := buf.Ptr
+      this.Targets[p] := { Buf: buf, hWnd: hWnd, Refs: 1, Kind: "", Revoked: false, Handler: handler }
+      If (hr := DllCall("Ole32\RegisterDragDrop", "Ptr", hWnd, "Ptr", p, "Int")) {
+         this.Targets.Delete(p)
+         warning("SnipDrop: RegisterDragDrop failed " Format("0x{:08X}", hr & 0xFFFFFFFF))
+         Return false
+      }
+      this.ByHwnd[hWnd] := p
+      Return true
+   }
+
+   /**
+    * Stop taking drops on a window (before it is destroyed). OLE lets go of the
+    * target; it is freed when the last reference goes.
+    * @param {Integer} hWnd - window given to Register
+    */
+   Static Revoke(hWnd) {
+      If NOT (p := this.ByHwnd.Get(hWnd, 0))
+         Return
+      this.ByHwnd.Delete(hWnd)
+      DllCall("Ole32\RevokeDragDrop", "Ptr", hWnd, "Int")
+      If (st := this.Targets.Get(p, 0)) {
+         st.Revoked := true
+         this._Release(p)   ; our own reference from Register
+      }
+   }
+
+   ;----------------------------------------------------------------------
+   ; IDropTarget
+   ;----------------------------------------------------------------------
+   /**
+    * Build the IDropTarget vtable once. POINTL is passed by value: one 64-bit
+    * register on x64, two ints on x86 (wrapped to the x64 form).
+    */
+   Static _MakeVtbl() {
+      If (this.Vtbl)
+         Return
+      m := (name) => ObjBindMethod(this, name)
+      If (A_PtrSize = 8)
+         fns := [[m("_QI"), 3], [m("_AddRef"), 1], [m("_Release"), 1]
+               , [m("_DragEnter"), 5], [m("_DragOver"), 4], [m("_DragLeave"), 1], [m("_Drop"), 5]]
+      Else
+         fns := [[m("_QI"), 3], [m("_AddRef"), 1], [m("_Release"), 1]
+               , [(t, d, k, x, y, e) => this._DragEnter(t, d, k, this._PtX86(x, y), e), 6]
+               , [(t, k, x, y, e) => this._DragOver(t, k, this._PtX86(x, y), e), 5]
+               , [m("_DragLeave"), 1]
+               , [(t, d, k, x, y, e) => this._Drop(t, d, k, this._PtX86(x, y), e), 6]]
+      ; Made once and kept for the session (seven small callbacks)
+      vt := Buffer(fns.Length * A_PtrSize)
+      For f in fns
+         NumPut("Ptr", CallbackCreate(f[1], , f[2]), vt, (A_Index - 1) * A_PtrSize)
+      this.Vtbl := vt
+   }
+   ; x86 POINTL halves as the x64 Int64 form
+   Static _PtX86(x, y) => (y << 32) | (x & 0xFFFFFFFF)
+
+   /**
+    * IUnknown::QueryInterface: IUnknown and IDropTarget
+    * @returns {Integer} HRESULT
+    */
+   Static _QI(pThis, riid, ppv) {
+      Static IID_IUnknown    := SnipDrag.GUID("{00000000-0000-0000-C000-000000000046}")
+           , IID_IDropTarget := SnipDrag.GUID("{00000122-0000-0000-C000-000000000046}")
+      If (this._SameGUID(riid, IID_IUnknown) OR this._SameGUID(riid, IID_IDropTarget)) {
+         NumPut("Ptr", pThis, ppv)
+         this._AddRef(pThis)
+         Return 0
+      }
+      NumPut("Ptr", 0, ppv)
+      Return 0x80004002   ; E_NOINTERFACE
+   }
+   Static _SameGUID(p, buf) => DllCall("Ntdll\RtlCompareMemory", "Ptr", p, "Ptr", buf, "UPtr", 16, "UPtr") = 16
+
+   /**
+    * IUnknown::AddRef
+    * @returns {Integer} new count
+    */
+   Static _AddRef(pThis) {
+      If NOT (st := this.Targets.Get(pThis, 0))
+         Return 0
+      Return ++st.Refs
+   }
+
+   /**
+    * IUnknown::Release: the object is freed at 0 once revoked
+    * @returns {Integer} new count
+    */
+   Static _Release(pThis) {
+      If NOT (st := this.Targets.Get(pThis, 0))
+         Return 0
+      n := --st.Refs
+      If (n <= 0 AND st.Revoked)
+         this.Targets.Delete(pThis)
+      Return Max(n, 0)
+   }
+
+   /**
+    * IDropTarget::DragEnter: see what the drag offers (Kind) and answer with the effect
+    * @param {Ptr} pThis
+    * @param {Ptr} pData - IDataObject
+    * @param {Integer} keys - MK_* key state
+    * @param {Integer} pt - POINTL, screen
+    * @param {Ptr} pEffect - in: effects the source allows, out: ours
+    * @returns {Integer} HRESULT
+    */
+   Static _DragEnter(pThis, pData, keys, pt, pEffect) {
+      eff := 0
+      If (st := this.Targets.Get(pThis, 0)) {
+         Try st.Kind := this._Kind(pData)
+         Catch
+            st.Kind := ""
+         eff := this._Effect(st, NumGet(pEffect, "UInt"))
+         Try {
+            this.Helper := ComObject("{4657278A-411B-11D2-839A-00C04FD918D0}"    ; CLSID_DragDropHelper
+                                   , "{4657278B-411B-11D2-839A-00C04FD918D0}")   ; IID_IDropTargetHelper
+            ComCall(3, this.Helper, "Ptr", st.hWnd, "Ptr", pData, "Int64*", pt, "UInt", eff, "Int")   ; DragEnter
+         } Catch
+            this.Helper := 0
+      }
+      NumPut("UInt", eff, pEffect)
+      Return 0
+   }
+
+   /**
+    * IDropTarget::DragOver
+    * @returns {Integer} HRESULT
+    */
+   Static _DragOver(pThis, keys, pt, pEffect) {
+      eff := (st := this.Targets.Get(pThis, 0)) ? this._Effect(st, NumGet(pEffect, "UInt")) : 0
+      NumPut("UInt", eff, pEffect)
+      If (this.Helper)
+         Try ComCall(5, this.Helper, "Int64*", pt, "UInt", eff, "Int")   ; DragOver
+      Return 0
+   }
+
+   /**
+    * IDropTarget::DragLeave
+    * @returns {Integer} HRESULT
+    */
+   Static _DragLeave(pThis) {
+      If (this.Helper)
+         Try ComCall(4, this.Helper, "Int")   ; DragLeave
+      this.Helper := 0
+      If (st := this.Targets.Get(pThis, 0))
+         st.Kind := ""
+      Return 0
+   }
+
+   /**
+    * IDropTarget::Drop: read the pictures now (the data object is only good during the
+    * call) and hand the files to the window's handler
+    * @returns {Integer} HRESULT
+    */
+   Static _Drop(pThis, pData, keys, pt, pEffect) {
+      eff := (st := this.Targets.Get(pThis, 0)) ? this._Effect(st, NumGet(pEffect, "UInt")) : 0
+      NumPut("UInt", eff, pEffect)
+      If (this.Helper)
+         Try ComCall(6, this.Helper, "Ptr", pData, "Int64*", pt, "UInt", eff, "Int")   ; Drop
+      this.Helper := 0
+      If NOT eff
+         Return 0
+      Try {
+         files := this._Files(pData, st.Kind)
+         st.Kind := ""
+         If (files.Length AND (GuiObj := GuiFromHwnd(st.hWnd))) {
+            DllCall("User32\ScreenToClient", "Ptr", st.hWnd, "Int64*", &pt)
+            st.Handler.Call(GuiObj, 0, files, pt << 32 >> 32, pt >> 32)   ; signed: monitors left of / above the primary
+         } Else If (NOT files.Length)
+            qTrayTip("Nothing in that drop could be read as a picture", 2)
+      } Catch as E {
+         elog(E, "Snip drop")
+      }
+      Return 0
+   }
+
+   /**
+    * Our effect for what the source allows: copy (or link), never move
+    * @param {Object} st - target state (Kind "" = nothing we take)
+    * @param {Integer} allowed - DROPEFFECT_* the source allows
+    * @returns {Integer} DROPEFFECT_COPY, DROPEFFECT_LINK or 0
+    */
+   Static _Effect(st, allowed) {
+      If (st.Kind = "")
+         Return 0
+      Return (allowed & 1) ? 1 : (allowed & 4) ? 4 : 0
+   }
+
+   ;----------------------------------------------------------------------
+   ; Reading the data object
+   ;----------------------------------------------------------------------
+   Static cfDescriptor => Clipboard.RegisterClipboardFormat("FileGroupDescriptorW")
+   Static cfContents   => Clipboard.RegisterClipboardFormat("FileContents")
+
+   /**
+    * What a drag offers that a snip takes
+    * @param {Ptr} pData - IDataObject
+    * @returns {String} "hdrop" (image files), "virtual", "png" or "" (nothing)
+    */
+   Static _Kind(pData) {
+      If (this._HasFormat(pData, 15) AND this._HDropFiles(pData).Length)   ; CF_HDROP
+         Return "hdrop"
+      ; HGLOBAL | ISTREAM, item 0 (some sources only answer for lindex -1)
+      If (this._HasFormat(pData, this.cfDescriptor)
+          AND (this._HasFormat(pData, this.cfContents, 1 | 4, 0) OR this._HasFormat(pData, this.cfContents, 1 | 4)))
+         Return "virtual"
+      If (this._HasFormat(pData, Clipboard.png))
+         Return "png"
+      Return ""
+   }
+
+   /**
+    * The dropped pictures as files (temp files for virtual and PNG data)
+    * @param {Ptr} pData - IDataObject
+    * @param {String} kind - from _Kind
+    * @returns {Array} image file paths (empty if none could be read)
+    */
+   Static _Files(pData, kind) {
+      Switch kind {
+         Case "hdrop":   Return this._HDropFiles(pData)
+         Case "virtual": Return this._VirtualFiles(pData)
+         Case "png":
+            If (buf := this._ReadHGlobal(pData, Clipboard.png))
+               If ((f := this._SaveBytes("dropped.png", buf)) != "")
+                  Return [f]
+      }
+      Return []
+   }
+
+   /**
+    * IDataObject::QueryGetData for one format
+    * @param {Ptr} pData - IDataObject
+    * @param {Integer} cf - clipboard format
+    * @param {Integer} [tymed=1] - TYMED_* accepted (1 = HGLOBAL)
+    * @param {Integer} [lindex=-1] - item (virtual files), -1 = all
+    * @returns {Integer} true if offered
+    */
+   Static _HasFormat(pData, cf, tymed := 1, lindex := -1) {
+      fe := this._FormatEtc(cf, tymed, lindex)
+      Return ComCall(5, pData, "Ptr", fe.Ptr, "Int") = 0   ; QueryGetData
+   }
+
+   /**
+    * IDataObject::GetData. The caller releases the medium with ReleaseStgMedium.
+    * @param {Ptr} pData - IDataObject
+    * @param {Integer} cf - clipboard format
+    * @param {Integer} [tymed=1] - TYMED_* accepted
+    * @param {Integer} [lindex=-1] - item (virtual files), -1 = all
+    * @returns {tagSTGMEDIUM|Integer} the medium, or 0
+    */
+   Static _GetData(pData, cf, tymed := 1, lindex := -1) {
+      fe := this._FormatEtc(cf, tymed, lindex)
+      sm := tagSTGMEDIUM()
+      Return (ComCall(3, pData, "Ptr", fe.Ptr, "Ptr", sm.Ptr, "Int") = 0) ? sm : 0   ; GetData
+   }
+
+   /**
+    * A FORMATETC for DVASPECT_CONTENT
+    * @returns {tagFORMATETC}
+    */
+   Static _FormatEtc(cf, tymed, lindex) {
+      fe := tagFORMATETC()   ; ptd stays NULL
+      fe.cfFormat := cf
+      fe.dwAspect := 1       ; DVASPECT_CONTENT
+      fe.lindex   := lindex
+      fe.tymed    := tymed
+      Return fe
+   }
+   Static _ReleaseMedium(sm) => DllCall("Ole32\ReleaseStgMedium", "Ptr", sm.Ptr)
+
+   /**
+    * Image files in the drag's CF_HDROP
+    * @param {Ptr} pData - IDataObject
+    * @returns {Array} paths
+    */
+   Static _HDropFiles(pData) {
+      If NOT (sm := this._GetData(pData, 15))
+         Return []
+      Try Return Clipboard.HDropImageFiles(sm.hGlobal)
+      Finally this._ReleaseMedium(sm)
+   }
+
+   /**
+    * Copy an HGLOBAL format's bytes
+    * @param {Ptr} pData - IDataObject
+    * @param {Integer} cf - clipboard format
+    * @returns {Buffer|Integer} the bytes, or 0
+    */
+   Static _ReadHGlobal(pData, cf) {
+      If NOT (sm := this._GetData(pData, cf))
+         Return 0
+      Try Return this._GlobalBytes(sm.hGlobal)
+      Finally this._ReleaseMedium(sm)
+   }
+
+   /**
+    * Copy the bytes of an HGLOBAL
+    * @param {Ptr} hGlobal
+    * @param {Integer} [size=-1] - bytes wanted (-1 = all of it)
+    * @returns {Buffer|Integer} the bytes, or 0
+    */
+   Static _GlobalBytes(hGlobal, size := -1) {
+      If NOT (hGlobal AND (gSize := Clipboard.GlobalSize(hGlobal)))
+         Return 0
+      n := (size >= 0) ? Min(size, gSize) : gSize
+      If (n <= 0 OR n > this.MaxBytes OR NOT (p := Clipboard.GlobalLock(hGlobal)))
+         Return 0
+      buf := Buffer(n)
+      Clipboard.RtlMoveMemory(buf.Ptr, p, n)
+      Clipboard.GlobalUnlock(hGlobal)
+      Return buf
+   }
+
+   /**
+    * Virtual files (FileGroupDescriptorW + FileContents): each picture is written to a
+    * temp file. FILEDESCRIPTORW is 592 bytes: dwFlags at 0, dwFileAttributes at 36,
+    * nFileSizeHigh/Low at 64/68, cFileName (260 WCHAR) at 72.
+    * @param {Ptr} pData - IDataObject
+    * @returns {Array} temp file paths
+    */
+   Static _VirtualFiles(pData) {
+      Static FD_FILESIZE := 0x40, FILE_ATTRIBUTE_DIRECTORY := 0x10
+      items := []
+      If NOT (sm := this._GetData(pData, this.cfDescriptor))
+         Return items
+      Try {
+         If (p := Clipboard.GlobalLock(sm.hGlobal)) {
+            Loop Min(NumGet(p, "UInt"), this.MaxItems) {
+               fd    := p + 4 + (A_Index - 1) * 592
+               flags := NumGet(fd, 0, "UInt")
+               If (NumGet(fd, 36, "UInt") & FILE_ATTRIBUTE_DIRECTORY)
+                  Continue
+               size := (flags & FD_FILESIZE) ? (NumGet(fd, 64, "UInt") << 32) | NumGet(fd, 68, "UInt") : -1
+               items.Push({ Index: A_Index - 1, Name: StrGet(fd + 72, 260, "UTF-16"), Size: size })
+            }
+            Clipboard.GlobalUnlock(sm.hGlobal)
+         }
+      } Finally
+         this._ReleaseMedium(sm)
+      files := []
+      For it in items
+         If ((buf := this._Contents(pData, it.Index, it.Size)) AND (f := this._SaveBytes(it.Name, buf)) != "")
+            files.Push(f)
+      Return files
+   }
+
+   /**
+    * One virtual file's bytes (FileContents, item index), as HGLOBAL or IStream
+    * @param {Ptr} pData - IDataObject
+    * @param {Integer} index - item
+    * @param {Integer} size - size from the descriptor (-1 = unknown)
+    * @returns {Buffer|Integer} the bytes, or 0
+    */
+   Static _Contents(pData, index, size) {
+      Static TYMED_HGLOBAL := 1, TYMED_ISTREAM := 4
+      If NOT (sm := this._GetData(pData, this.cfContents, TYMED_HGLOBAL | TYMED_ISTREAM, index))
+         Return 0
+      Try {
+         Switch sm.tymed {
+            Case TYMED_HGLOBAL: Return this._GlobalBytes(sm.hGlobal, size)
+            Case TYMED_ISTREAM: Return this._StreamBytes(sm.hGlobal, size)   ; union: pstm
+         }
+         Return 0
+      } Finally
+         this._ReleaseMedium(sm)
+   }
+
+   /**
+    * Read an IStream to its end (IStream::Read), at most MaxBytes
+    * @param {Ptr} pStream - IStream (not released here)
+    * @param {Integer} [size=-1] - expected size (-1 = unknown)
+    * @returns {Buffer|Integer} the bytes, or 0
+    */
+   Static _StreamBytes(pStream, size := -1) {
+      If NOT pStream
+         Return 0
+      buf   := Buffer((size > 0 AND size <= this.MaxBytes) ? size : 1024 * 1024)
+      total := 0
+      Loop {
+         If (total = buf.Size) {
+            If (buf.Size >= this.MaxBytes)
+               Return 0
+            buf.Size := Min(buf.Size * 2, this.MaxBytes)
+         }
+         hr := ComCall(3, pStream, "Ptr", buf.Ptr + total, "UInt", buf.Size - total, "UInt*", &got := 0, "Int")   ; Read
+         total += got
+         If (hr < 0 OR got = 0)
+            Break
+      }
+      If (total = 0)
+         Return 0
+      buf.Size := total
+      Return buf
+   }
+
+   /**
+    * Write dropped bytes to a temp file named after the source. The extension comes
+    * from the bytes when they are a known picture type (a browser may name a WebP
+    * ".jpg", or give no extension); otherwise the name must already be an image file.
+    * @param {String} name - file name from the source (may be "" or include a path)
+    * @param {Buffer} buf - the bytes
+    * @returns {String} temp file path, or "" (not a picture, or the write failed)
+    */
+   Static _SaveBytes(name, buf) {
+      name := RegExReplace(name, ".*[\\/]")                         ; no folders
+      name := RegExReplace(name, '[<>:"|?*\x00-\x1F]', "_")
+      name := RTrim(name, ". ")
+      SplitPath(name, , , &ext, &base)
+      If (base = "")
+         base := "dropped"
+      If ((type := this._Sniff(buf)) != "") {
+         If NOT ((type = "jpg" AND ext ~= "i)^jpe?g$") OR (type = "tif" AND ext ~= "i)^tiff?$"))
+            ext := type
+      } Else If NOT (("." ext) ~= Clipboard.ImageFileRegEx)
+         Return ""
+      Try {
+         DirCreate(this.TempDir)
+         path := this.TempDir "\" base "." ext
+         While FileExist(path)
+            path := this.TempDir "\" base " (" A_Index ")." ext
+         f := FileOpen(path, "w")
+         f.RawWrite(buf, buf.Size)
+         f.Close()
+         Return path
+      } Catch as E {
+         elog(E, "Snip drop temp file")
+         Return ""
+      }
+   }
+
+   /**
+    * Picture type from the first bytes
+    * @param {Buffer} buf
+    * @returns {String} "png", "jpg", "gif", "bmp", "webp", "avif", "tif", "ico" or ""
+    */
+   Static _Sniff(buf) {
+      If (buf.Size < 12)
+         Return ""
+      u32 := NumGet(buf, 0, "UInt")
+      s4  := StrGet(buf.Ptr, 4, "CP28591")
+      Switch {
+         Case u32 = 0x474E5089:                                     Return "png"
+         Case (u32 & 0xFFFFFF) = 0xFFD8FF:                          Return "jpg"
+         Case s4 = "GIF8":                                          Return "gif"
+         Case SubStr(s4, 1, 2) = "BM":                              Return "bmp"
+         Case s4 = "RIFF" AND StrGet(buf.Ptr + 8, 4, "CP28591") = "WEBP": Return "webp"
+         Case StrGet(buf.Ptr + 4, 8, "CP28591") ~= "^ftypavi[fs]$": Return "avif"
+         Case u32 = 0x002A4949 OR u32 = 0x2A004D4D:                 Return "tif"
+         Case u32 = 0x00010000:                                     Return "ico"
+      }
+      Return ""
+   }
+}
+logGDI(BFN(Error("", -1).File) " loaded...")

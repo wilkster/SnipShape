@@ -842,18 +842,28 @@ Class Clipboard {
          Return files
       If NOT this.OpenClipboard(A_ScriptHwnd)
          Return files
-      If (hDrop := this.GetClipboardData(CF_HDROP)) {
-         n := DllCall("shell32\DragQueryFileW", "Ptr", hDrop, "UInt", 0xFFFFFFFF, "Ptr", 0, "UInt", 0, "UInt")
-         Loop n {
-            len := DllCall("shell32\DragQueryFileW", "Ptr", hDrop, "UInt", A_Index - 1, "Ptr", 0, "UInt", 0, "UInt")
-            buf := Buffer((len + 1) * 2)
-            DllCall("shell32\DragQueryFileW", "Ptr", hDrop, "UInt", A_Index - 1, "Ptr", buf, "UInt", len + 1, "UInt")
-            sFile := StrGet(buf, "UTF-16")
-            If ((sFile ~= this.ImageFileRegEx) AND (attr := FileExist(sFile)) AND NOT InStr(attr, "D"))
-               files.Push(sFile)
-         }
-      }
+      If (hDrop := this.GetClipboardData(CF_HDROP))
+         files := this.HDropImageFiles(hDrop)
       this.CloseClipboard()
+      Return files
+   }
+   /**
+    * The existing image files (ImageFileRegEx) in a CF_HDROP block: the clipboard's
+    * (ImageFileNames) or a drop's (SnipDrop)
+    * @param {Ptr} hDrop - HDROP (not freed here)
+    * @returns {Array} full paths (empty if none)
+    */
+   Static HDropImageFiles(hDrop) {
+      files := []
+      n := DllCall("shell32\DragQueryFileW", "Ptr", hDrop, "UInt", 0xFFFFFFFF, "Ptr", 0, "UInt", 0, "UInt")
+      Loop n {
+         len := DllCall("shell32\DragQueryFileW", "Ptr", hDrop, "UInt", A_Index - 1, "Ptr", 0, "UInt", 0, "UInt")
+         buf := Buffer((len + 1) * 2)
+         DllCall("shell32\DragQueryFileW", "Ptr", hDrop, "UInt", A_Index - 1, "Ptr", buf, "UInt", len + 1, "UInt")
+         sFile := StrGet(buf, "UTF-16")
+         If ((sFile ~= this.ImageFileRegEx) AND (attr := FileExist(sFile)) AND NOT InStr(attr, "D"))
+            files.Push(sFile)
+      }
       Return files
    }
    /**
