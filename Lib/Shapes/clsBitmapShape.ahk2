@@ -218,6 +218,38 @@ Class BMShape extends commonShape {
       this._Render(OrientedBox.FromRect(C.X, C.Y, Max(1, Round(W * factor)), Max(1, Round(H * factor))))
    }
    /**
+    * The picture's box one wheel notch bigger or smaller: about its centre, keeping its
+    * proportions and turn. Starts from the exact box of the last draw (_geo), not the
+    * rounded shapeCoord, so a run of notches doesn't creep or change the proportions.
+    * @param {Integer} dir - +1 bigger, -1 smaller
+    * @returns {OrientedBox|Integer} 0 at the size limits
+    */
+   WheelBox(dir) {
+      Static STEP := 1.05, MIN_SIDE := 16, MAX_SIDE := 4096   ; limits are for the longest side
+      box := this.Box, C := this.sCoord, g := this._geo ?? 0
+      If (g AND NOT box.Angle AND NOT g.Angle AND g.W = C.W AND g.H = C.H)
+         box := OrientedBox(g.CX + C.X - g.X, g.CY + C.Y - g.Y, g.BoxW, g.BoxH)
+      fact := dir > 0 ? STEP : 1 / STEP
+      side := Max(box.W, box.H) * fact
+      If (dir < 0 AND side < MIN_SIDE)
+         Return 0
+      If (dir > 0 AND side > MAX_SIDE) {
+         ; A picture that is bigger than that itself can grow to its own size
+         GDI.GetHBitmapDimensions(this._Shown(), &W, &H)
+         If (side > Max(W, H))
+            Return 0
+      }
+      Return box.Resized(box.W * fact, box.H * fact)
+   }
+   /**
+    * Scale the picture one wheel notch (WheelBox). The caller posts the undo.
+    * @param {Integer} dir - +1 bigger, -1 smaller
+    */
+   WheelScale(dir) {
+      If (box := this.WheelBox(dir))
+         this._Render(box)
+   }
+   /**
     * Redraw the picture from its geometry and picture (undo/redo, recreate, a new picture)
     */
    Refresh() {

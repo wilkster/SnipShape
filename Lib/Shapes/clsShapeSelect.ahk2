@@ -8,6 +8,7 @@
  * the shape bar shows its properties. Hovering another shape still moves the border
  * there, so that shape can be resized etc. without a click; it returns afterwards.
  * Keys (Del, arrows, Ctrl-D) act on the shape with the border.
+ * The wheel scales a selected picture (WheelPicture) with the mouse anywhere on the snip.
  *
  * Deselected by: a click on the snip background, Esc, a draw mode, a shape group,
  * another window or snip, deleting the shape. Selecting another shape replaces it.
@@ -99,6 +100,33 @@ Class ShapeSelect {
       this.ShapeObj := 0
       this.SnipObj  := 0
       this.snipHwnd := 0
+   }
+   /**
+    * The selected picture shape if the wheel should scale it now: the mouse is on its
+    * snip and not over another shape (the wheel changes that one)
+    * @type {BMShape|Integer}
+    */
+   Static WheelPicture {
+      get {
+         If (NOT ((s := this.Current) AND s is BMShape) OR GetKeyState("LButton", "P"))
+            Return 0
+         If (focusBorder.Hover AND focusBorder.ShapeObj != s)
+            Return 0
+         MouseGetPos(,, &over)
+         Return over = this.snipHwnd ? s : 0
+      }
+   }
+   /**
+    * Wheel: scale the selected picture one notch about its centre, one undo step per run
+    * @param {Integer} dir - +1 bigger, -1 smaller
+    */
+   Static ScalePicture(dir) {
+      Critical("On")
+      If (NOT (s := this.Current) OR NOT s.WheelBox(dir))   ; none, or at a size limit
+         Return
+      s.PostRun(UnDo.RESIZE_SHAPE)
+      s.WheelScale(dir)
+      focusBorder.ShowSelected(true)
    }
    /**
     * Delete the selected shape

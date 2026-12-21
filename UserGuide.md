@@ -1285,6 +1285,8 @@ mouse. Movement snaps to the grid.
   - Line thickness for drawn shapes
   - Text size for text shapes
   - Blur or pixelation level for obscure shapes
+- Click a picture shape to select it, then turn the wheel to scale it, 5% a notch. It keeps its center, proportions and
+  rotation. The mouse can be anywhere on the snip, except over another shape. A picture that isn't selected doesn't change.
 - Arrow key and scroll wheel changes can be undone. A run of key presses or wheel notches is a single undo step.
 - Everything for one shape is on its [shape bar](#️-shape-bar): click the shape to select it. Right-clicking a shape
   copies and pastes styles (see [Clicking on Shapes](#clicking-on-shapes)). You can also use keyboard shortcuts to
@@ -1301,7 +1303,7 @@ dashes than the one on a shape the mouse is only over.
 - You can still hover over any other shape to move or resize it without selecting it first. The focus rectangle goes to
   the shape under the mouse and returns to the selected shape afterwards; pressing the mouse on a shape selects that one.
 - With the mouse away from any shape, Del, the arrow keys and Ctrl-D act on the selected shape. The mouse wheel only
-  changes a shape under the mouse.
+  changes a shape under the mouse, except that it scales a selected picture from anywhere on the snip.
 - Shift-click another shape to make a group of both.
 - Deselect with Esc (a second Esc closes the snip), a click on the snip background, a drawing tool, or by switching to
   another snip or program.
@@ -1447,7 +1449,7 @@ aspect ratio.
 | Action                     | Result                                                                                       |
 |----------------------------|----------------------------------------------------------------------------------------------|
 | Drag inside the box        | Moves all the shapes together (callout tips move with their text)                            |
-| Up/Down or the mouse wheel | Changes each shape's size the way it does for a single shape: line width, font size, blur amount |
+| Up/Down or the mouse wheel | Changes each shape's size the way it does for a single shape: line width, font size, blur amount. Pictures scale about their centers |
 | 1-9 color keys             | Recolors the group                                                                           |
 | Del                        | Deletes the group                                                                            |
 | Ctrl-C                     | Copies the group, with the snip picture under it, to the clipboard (a group of only picture shapes is copied alone, keeping its transparency). Ctrl-V on any snip pastes the shapes themselves (see [Copying and pasting shapes](#copying-and-pasting-shapes)) |
