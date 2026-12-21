@@ -8,7 +8,7 @@ requirements, see the [Readme](Readme.md).
     - [⚡ One step capture - hold down activation keys](#-one-step-capture---hold-down-activation-keys)
     - [Two Step capture - Hotkey to initiate snipping, then click-drag to select, similar to the built-in snipper](#two-step-capture---hotkey-to-initiate-snipping-then-click-drag-to-select-similar-to-the-built-in-snipper)
     - [🖱️ While dragging the mouse to create a snip](#️-while-dragging-the-mouse-to-create-a-snip)
-    - [🪟 Snip a window or control by pointing at it](#-snip-a-window-or-control-by-pointing-at-it)
+    - [🪟 Quick Capture: a window, control or region](#-quick-capture-a-window-control-or-region)
     - [🔁 Snip the last area again](#-snip-the-last-area-again)
     - [⏳ Delayed capture](#-delayed-capture)
     - [📜 Scrolling capture](#-scrolling-capture)
@@ -109,9 +109,10 @@ Current key assignments for screen selection (can be modified in the `SnipShape.
 - The `Esc` key aborts the snipping operation.
 - If the selected area is very small, the snip is ignored.
 
-### 🪟 Snip a window or control by pointing at it
+### 🪟 Quick Capture: a window, control or region
 
-Choose `Snip Window or Control` from the tray menu (or set the `SnipWindowPick` hotkey).
+Choose `Quick Capture` from the tray menu (or set the `SnipWindowPick` hotkey). Point at a window or control and click to
+snip it, or drag to snip any region.
 
 - The window or control under the cursor is outlined, with its size and name.
 - Click to snip the outlined rectangle. A whole window keeps its Windows 11 rounded corners.
@@ -130,7 +131,7 @@ Choose `Snip Last Area` from the tray menu (or set the `SnipLastArea` hotkey) to
 selecting anything. It is captured the same way as before: a snip (Win-S) or the clipboard only (Win-Z).
 
 - After a dragged selection or Snip Active Monitor, the same area is captured again.
-- After a window snip (Alt-PrtScn, Ctrl-Alt-PrtScn, or a whole window from Snip Window or Control), that window is
+- After a window snip (Alt-PrtScn, Ctrl-Alt-PrtScn, or a whole window from Quick Capture), that window is
   snipped again where it is now, at its current size, and brought to the top first. If the window has been closed,
   the area it was in is captured. A minimized window is not restored; you get a message instead.
 - Useful for before/after pictures, retaking a capture that caught a tooltip or the cursor, or a series of steps
@@ -1500,7 +1501,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 <img src="Snips/traymenu.png" alt="Tray Icon Menu" width="300">
 
 - Initiate snip or clipboard selection
-- Snip Window or Control: outline what is under the cursor, click to snip it
+- Quick Capture: outline the window or control under the cursor and click to snip it, or drag to snip a region
 - Snip Last Area: repeat the last area or window capture (see [Snip the last area again](#-snip-the-last-area-again))
 - Delayed Capture: a snip or clipboard capture after 3, 5 or 10 seconds (see [Delayed capture](#-delayed-capture))
 - OCR selection to clipboard (Words, Lines or Table)
@@ -1614,7 +1615,7 @@ Choose `Settings...` from the tray menu to change SnipShape's settings without e
 | `SnipArea2Step1=<#S`             | Start a snip of an area of the screen using the two step method                                     |
 | `ClipArea2Step=<#Z`              | Start the clipboard capture of an area of the screen using the two step method                      |
 | `OCRArea2Step1=<#O`              | Start an OCR of an area of the screen using the two step method                                     |
-| `SnipWindowPick=`                | Start Snip Window or Control (no default key)                                                       |
+| `SnipWindowPick=`                | Start Quick Capture (no default key)                                                                |
 | `SnipLastArea=`                  | Repeat the last area or window capture (no default key)                                             |
 | `SnipDelayed=`                   | Start a delayed capture (snip) after `[Snips] Capture Delay=5` seconds (no default key)             |
 | `OpenHistory=`                   | Open the file dialog on the [snip history](#-snip-history) folder (no default key)                  |
