@@ -71,8 +71,8 @@ See [Snipping Overview](UserGuide.md#-snipping-overview).
 
 - Arrows (outlined, tapered, arc, with 12 arrow styles picked from pictures and an adjustable head size), lines, connectors, brackets and braces, rectangles and ellipses, with
   dashed and dotted line types.
-- Freehand pens and markers, with smoothing, line types, and convert to line, rectangle or ellipse.
-- Highlighters that adapt to light and dark backgrounds, and a magnifier with an optional callout.
+- Freehand pens and markers, with smoothing, line types, and convert to line, rectangle or ellipse. The round cursor shows the size and color of the stroke, and the mouse wheel sets its thickness.
+- Highlighters that adapt to light and dark backgrounds and can straighten your strokes, and a magnifier with an optional callout.
 - Pixelate, blur, Gaussian blur, smudge, and white out/redact tools that adapt to the background.
 - Text, outline text, fill text, arrow text and numbered tags (with an optional border), with callouts.
 - Picture shapes ("stickies") from a folder, a file, the clipboard, or dropped on the snip from Explorer or straight off a web page, with optional drop shadow. Scale a selected one with the mouse wheel.

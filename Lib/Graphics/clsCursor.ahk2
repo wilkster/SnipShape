@@ -43,6 +43,9 @@ Class Cursor {
    Static Cursors          := CursorMap(), Cursors.CaseSense := "Off"
    Static SetCur           := GetModHandle("SetCursor", "User32")
    Static MoveResizeCursor := 0
+   Static PenShape         := 0    ; pen stroke being drawn (Shapes.Draw): the cursor follows it
+   Static _penCur          := 0    ; the live pen cursor (HCURSOR), one at a time
+   Static _penKey          := ""   ; what _penCur shows: diameter, color, opacity
    Static ResizeBox        := 9 * A_ScreenDPI / 96
    ; The index ties to the potential resize points 9/10 are for lines leaning backwards
    ; Index = corner number from FocusPoints(); 9 = text callout tip
@@ -193,7 +196,8 @@ Class Cursor {
          ; resizeCursor/move/Select mode takes precedence
          ; 30us to call
          ; debug(drawModeCursor " " shapehWnd " " resizeCursor)
-         DllCall(this.SetCur, "Ptr", this.Cursors[resizeCursor])
+         If NOT this._ShowPen(resizeCursor)
+            DllCall(this.SetCur, "Ptr", this.Cursors[resizeCursor])
          Return 1 
       } else If (shapehWnd and drawModeCursor = 0) {
          ; Hovering over shape, set the cursor depending on where we are over the shape
@@ -205,7 +209,9 @@ Class Cursor {
          ; Over the drawing suface, use the draw mode cursor as appropriate
          ; Ctrl-drag drags the snip out (not a draw), so show the pointer while Ctrl is down
          ; NOTE - after we let go of a shape (but still over it), this will also be called with shapehWnd=0
-         DllCall(this.SetCur, "Ptr", this.Cursors[GetKeyState("Ctrl", "P") ? 0 : drawModeCursor])  ;, debug("Draw Mode " drawMode)
+         toolCursor := GetKeyState("Ctrl", "P") ? 0 : drawModeCursor
+         If NOT this._ShowPen(toolCursor)
+            DllCall(this.SetCur, "Ptr", this.Cursors[toolCursor])  ;, debug("Draw Mode " drawMode)
          focusBorder.HideFocus()
          Return 1
       } else {
@@ -213,6 +219,111 @@ Class Cursor {
          ; None of these cases, we didn't do anything
          Return 0
       }
+   }
+
+   /**
+    * What a pen tool would draw now: the stroke being drawn (PenShape), else the defaults for
+    * new shapes, sized as FreeHandShape.Init does (Alt doubles it, Shapes.InitateDrawHandler).
+    * @param {Integer|String} mode - shape number of the drawing tool, or a cursor name
+    * @returns {Object|Integer} {D: diameter in pixels, Color: RGB, Opacity: 0-255}, 0 if the
+    *   tool isn't a pen. The Smudge and Whiteout Pens have no color to show: fixed looks.
+    */
+   Static PenInfo(mode) {
+      fixedClr := -1
+      Switch mode {
+         Case Shapes.SHAPE_PEN:      thick := Shapes.penLineThickness,   opac := Shapes.penOpacity
+         Case Shapes.SHAPE_WIDEPEN:  thick := Shapes.widePenThickness,   opac := Shapes.penOpacity
+         Case Shapes.SHAPE_HILITER:  thick := Shapes.highLightThickness, opac := Shapes.highlightOpacity
+         Case Shapes.SHAPE_SMUDGE:   thick := Shapes.highLightThickness, opac := 200, fixedClr := 0x808080
+         Case Shapes.SHAPE_WHITEOUT: thick := Shapes.highLightThickness, opac := 64,  fixedClr := 0xFD5D00
+         Default: Return 0
+      }
+      If (this.PenShape) {
+         diam := this.PenShape.shapeThickness, clr := this.PenShape.Color
+         If (fixedClr < 0)
+            opac := this.PenShape.shapeOpacity
+      } Else {
+         diam := thick * activeDPIFactor() * (GetKeyState("Alt", "P") ? 2 : 1)
+         clr  := Shapes.DefaultColor(mode)
+      }
+      Return { D: diam, Color: (fixedClr < 0 ? clr : fixedClr) & 0xFFFFFF, Opacity: Integer(opac) }
+   }
+   /**
+    * Show the live cursor of a pen tool, made again only when its look has changed
+    * @param {Integer|String} mode - shape number of the drawing tool, or a cursor name
+    * @returns {Integer} 1 if shown, 0 if the tool has no live cursor (use its .cur file)
+    */
+   Static _ShowPen(mode) {
+      If NOT (info := this.PenInfo(mode))
+         Return 0
+      diam := Constrain(1, 512, Round(info.D, 1))
+      key  := diam "-" info.Color "-" info.Opacity
+      old  := 0
+      If (key != this._penKey OR NOT this._penCur) {
+         If NOT (newCur := this._MakePenCursor(diam, info.Color, info.Opacity))
+            Return 0
+         old := this._penCur
+         this._penCur := newCur, this._penKey := key
+      }
+      DllCall(this.SetCur, "Ptr", this._penCur)
+      If (old)   ; not the cursor any more, so it can go
+         GDI.DestroyCursor(old)
+      Return 1
+   }
+   /**
+    * The color or thickness changed without a mouse move: update the pen cursor, if that is
+    * the one showing
+    */
+   Static RefreshPen() {
+      If NOT (this._penCur AND DllCall("User32\GetCursor", "Ptr") = this._penCur)
+         Return
+      If (SnipObj := Snips.GetGuiObj())
+         this._ShowPen(SnipObj.DrawMode)
+   }
+   /**
+    * Free the live pen cursor (the last snip closed). It is made again when needed.
+    */
+   Static ReleasePen() {
+      If NOT this._penCur
+         Return
+      If (DllCall("User32\GetCursor", "Ptr") = this._penCur)
+         DllCall(this.SetCur, "Ptr", this.Cursors["Pointer"])
+      GDI.DestroyCursor(this._penCur)
+      this._penCur := 0, this._penKey := ""
+   }
+   /**
+    * Draw a pen's round cursor: a dot as wide as the stroke, in its color and opacity. A
+    * translucent dot gets an opaque edge of the same color, so it stands out. The edge is
+    * inside the dot, which keeps the cursor exactly as wide as the stroke.
+    * @param {Number} diam - stroke width in pixels
+    * @param {Integer} clr - RGB
+    * @param {Integer} opac - opacity of the dot, 0-255
+    * @returns {Ptr} HCURSOR (the caller owns it), 0 on failure
+    */
+   Static _MakePenCursor(diam, clr, opac) {
+      radius := diam / 2
+      mid    := Ceil(radius) + 2
+      ; Even size, so the hotspot (mid) is the pixel the dot is centered on. The default
+      ; pixel offset mode, as the strokes use: a whole coordinate is a pixel's center.
+      pB := GDIp.CreateBitmap(2 * mid, 2 * mid)
+      G  := GDIp.GraphicsFromImage(pB)
+      GDIp.SetSmoothingMode(G, 4)
+      brush := GDIp.BrushCreateSolid(opac << 24 | clr)
+      GDIp.FillEllipse(G, brush, mid - radius, mid - radius, diam, diam)
+      GDIp.DeleteBrush(brush)
+      If (opac < 255) {
+         edgeW   := Min(Max(1, Round(activeDPIFactor())), radius)
+         edgePen := GDIp.CreatePen(0xFF000000 | clr, edgeW)
+         r := radius - edgeW / 2
+         GDIp.DrawEllipse(G, edgePen, mid - r, mid - r, 2 * r, 2 * r)
+         GDIp.DeletePen(edgePen)
+      }
+      GDIp.DeleteGraphics(G)
+      hBmp := GDIp.CreateARGBHBITMAPFromBitmap(pB)
+      GDIp.DisposeImage(pB)
+      hCur := GDI.CreateCursorFromBitmap(hBmp, mid, mid)
+      GDI.DeleteObject(hBmp)
+      Return hCur
    }
 
    /**

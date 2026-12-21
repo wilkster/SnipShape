@@ -362,6 +362,26 @@ Class GDI {
     */
    Static DrawIconEx(hDC, X, Y, hIcon, W, H) => DllCall("User32\DrawIconEx", "Ptr", hDC, "Int", X, "Int", Y, "Ptr", hIcon, "Int", W, "Int", H, "UInt", 0, "Ptr", 0, "UInt", 3)
    /**
+    * Make a cursor from a bitmap with alpha. Use it over GDIp.CreateHICONFromBitmap for
+    * translucent pictures: that one leaves the colors premultiplied, so they show too dark.
+    * @param {Ptr} hBitmap - 32-bit bitmap, straight (not premultiplied) alpha; the caller keeps it
+    * @param {Integer} hotX - hotspot, pixels from the left
+    * @param {Integer} hotY - hotspot, pixels from the top
+    * @returns {Ptr} HCURSOR (free with DestroyCursor), 0 on failure
+    */
+   Static CreateCursorFromBitmap(hBitmap, hotX, hotY) {
+      this.GetHBitmapDimensions(hBitmap, &W, &H)
+      maskBits := Buffer(((W + 15) // 16) * 2 * H, 0xFF)   ; all see-through: used only if no pixel has any alpha
+      hMask := DllCall("Gdi32\CreateBitmap", "Int", W, "Int", H, "UInt", 1, "UInt", 1, "Ptr", maskBits, "Ptr")
+      ; ICONINFO: fIcon (0 = cursor), xHotspot, yHotspot, hbmMask, hbmColor
+      info := Buffer(8 + 3 * A_PtrSize, 0)
+      NumPut("Int", 0, "UInt", hotX, "UInt", hotY, info)
+      NumPut("Ptr", hMask, "Ptr", hBitmap, info, 8 + A_PtrSize)
+      hCur := DllCall("User32\CreateIconIndirect", "Ptr", info, "Ptr")   ; copies both bitmaps
+      this.DeleteObject(hMask)
+      Return hCur
+   }
+   /**
     * Destroy an icon previously created or loaded from a file
     * @param {pointer} hImg Icon Handle
     * @returns {Integer} Status

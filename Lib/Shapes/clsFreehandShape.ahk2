@@ -612,10 +612,36 @@ Class FreeHandShape extends commonShape {
    }
 
    /**
-    * Pens (not highlighters, whiteout, smudge or arc arrows) can snap to a rectangle or
-    * an ellipse (Shapes.PenToShape)
+    * Strokes "Convert to shape" works on (Shapes.PenToShape): all but arc arrows
+    * @type {Boolean}
     */
-   CanSnapShape => (this.Shape = Shapes.SHAPE_PEN OR this.Shape = Shapes.SHAPE_WIDEPEN)
+   CanSnapShape => (this.Shape != Shapes.SHAPE_ARCARROW)
+   /**
+    * Convert to shape only straightens these: a highlighter, whiteout or smudge stroke has
+    * no line, rectangle or ellipse twin that paints the same way
+    * @type {Boolean}
+    */
+   SnapLineOnly => (this.Shape = Shapes.SHAPE_HILITER OR this.Shape = Shapes.SHAPE_WHITEOUT OR this.Shape = Shapes.SHAPE_SMUDGE)
+   /**
+    * Make this stroke a straight line between two points (snip coordinates) and draw it
+    * @param {Number} X1
+    * @param {Number} Y1
+    * @param {Number} X2
+    * @param {Number} Y2
+    */
+   SetLine(X1, Y1, X2, Y2) {
+      ; At least 1 px each way: a level line's box is stretched from its original size
+      L := Floor(Min(X1, X2)), T := Floor(Min(Y1, Y2))
+      W := Max(1, Ceil(Max(X1, X2)) - L), H := Max(1, Ceil(Max(Y1, Y2)) - T)
+      this.shapeCoord := { X1: L, Y1: T, X2: L + W, Y2: T + H, X: L, Y: T, W: W, H: H }
+      this.OG.W := W, this.OG.H := H, this.OG.PenWidth := this.shapeThickness
+      pts := Buffer(16)
+      NumPut("Float", X1 - L, "Float", Y1 - T, "Float", X2 - L, "Float", Y2 - T, pts)
+      this._Points      := pts
+      this.DrawFunction := GDIp.DrawLines
+      this.useLines     := 1
+      this.Refresh()
+   }
    /**
     * The stroke's points in snip coordinates, as drawn now (scaled from the original size
     * as _DrawSurface does), and whether it was drawn closed

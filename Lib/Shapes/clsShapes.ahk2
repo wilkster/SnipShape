@@ -727,6 +727,9 @@ Class Shapes {
       lastShiftKey := GetKeyState("Shift","P")
       if (pressedKey) {
          this.DrawActive := True
+         ; The pen cursor follows this stroke (its color and thickness can change below)
+         If (newShape AND ShapeObj.Source = "FreeHand")
+            Cursor.PenShape := ShapeObj, Cursor.RefreshPen()
          If (ResizeMode) {
             focusBorder.ShowFocus(ShapeObj.hWnd, True)
             ; Both owned by the snip: the canvas under the ring and its handles
@@ -913,6 +916,8 @@ Class Shapes {
                   warning("Unhandled Shape:" Shape " with source:" ShapeObj.Source)
             }
             mouseOld := mouseNew.Clone()
+            If (Cursor.PenShape)
+               Cursor.RefreshPen()
             ;----------------------------------------------------------------------
             ; Update the drawing window with the new locations
             ;----------------------------------------------------------------------
@@ -936,6 +941,8 @@ Class Shapes {
          If (Shape = this.SHAPE_CONNECT)
             ShapeObj.SweepFrom()
          this.DrawActive := false
+         If (Cursor.PenShape)
+            Cursor.PenShape := 0, Cursor.RefreshPen()
          if (ResizeMode) {
             ; Unlock the focusBorder after the next unfocus
             focusBorder.UnBlockMe()
@@ -1451,16 +1458,32 @@ Class Shapes {
    /**
     * Convert to shape: make the line, rectangle or ellipse a pen stroke looks like (ShapeFit),
     * in the stroke's place in the z-order, with its color, thickness, opacity and line type (boxes:
-    * no fill and no outline). The stroke is left as it is (the caller closes it) and no
-    * undo is posted.
+    * no fill and no outline). A highlighter, whiteout or smudge stroke can only become a straight
+    * stroke of its own kind (SnapLineOnly). The stroke is left as it is (the caller closes it)
+    * and no undo is posted.
     * @param {FreeHandShape} pen
-    * @returns {LineShape|BodyShape|Integer} the new shape, 0 if the stroke isn't a pen or
+    * @returns {LineShape|BodyShape|FreeHandShape|Integer} the new shape, 0 if the stroke isn't a pen or
     *   fits none of them
     */
    Static PenToShape(pen) {
       If NOT pen.CanSnapShape
          Return 0
       pts := pen.SnipPoints()
+      If (pen.SnapLineOnly) {
+         If NOT (fit := ShapeFit.FitLine(pts.xs, pts.ys))
+            Return 0
+         ; Already that line (straightened before, or drawn with Shift)
+         If (pts.xs.Length = 2 AND Abs(fit.X1 - pts.xs[1]) + Abs(fit.Y1 - pts.ys[1]) < 1)
+            Return 0
+         body := pen.Gui.AddNewShape(pen.Shape)
+         For prop in ["Color", "shapeThickness", "shapeOpacity", "Factor", "smoothFactor"]
+            If (pen.HasOwnProp(prop))
+               body.%prop% := pen.%prop%
+         body.SetLine(fit.X1, fit.Y1, fit.X2, fit.Y2)
+         body.SetZOrder({ ZAbove: WindowAbove(pen.hWnd) })
+         pen.Gui.Dirty++
+         Return body
+      }
       If NOT (fit := ShapeFit.Fit(pts.xs, pts.ys, pts.Closed))
          Return 0
       Switch fit.Kind {
@@ -1624,6 +1647,39 @@ Class Shapes {
       Return true
    }
    /**
+    * The pen tool (Pen, Wide Pen, Highlighter, Whiteout, Smudge) whose thickness the wheel
+    * should change now: it is on, no button is down and the mouse is over the active snip
+    * @type {Integer} shape type number, 0 = none
+    */
+   Static WheelPen {
+      get {
+         If (NOT (SnipObj := Snips.GetGuiObj()) OR GetKeyState("LButton", "P"))
+            Return 0
+         Switch SnipObj.DrawMode {
+            Case this.SHAPE_PEN, this.SHAPE_WIDEPEN, this.SHAPE_HILITER, this.SHAPE_WHITEOUT, this.SHAPE_SMUDGE:
+               MouseGetPos(, , &over)
+               Return over = SnipObj.hWnd ? SnipObj.DrawMode : 0
+         }
+         Return 0
+      }
+   }
+   /**
+    * Wheel with a pen tool on: thickness of new strokes one notch up or down, in the shape
+    * bar's steps and limits. Strokes already drawn keep theirs.
+    * @param {Integer} dir - +1 thicker, -1 thinner
+    * @param {Integer} [mode] - shape type number of the pen; default: the pen in use
+    */
+   Static StepPen(dir, mode := this.WheelPen) {
+      Critical("On")
+      For d in ShapeStyles.DefsFor(mode) {
+         If (d.Param != "Thickness")
+            Continue
+         ShapeStyles.SetDefault(d.Key, ShapeBar.Nudge(d, ShapeStyles.GetDefault(d.Key), dir))
+         ShapeBar.Redraw()
+         Cursor.RefreshPen()
+      }
+   }
+   /**
     * Set every category's color, except the highlighters'
     * @param {Integer} clr - RGB
     */
@@ -1655,6 +1711,7 @@ Class Shapes {
       If NOT (mode AND this.SetDefaultColor(mode, nc))
          this.SetAllColors(nc)
       Snips.SetSnipBorderColor(val)
+      Cursor.RefreshPen()
    }
    /**
     * @description Counts and returns the number of currently visible Text shape controls

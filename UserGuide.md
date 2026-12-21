@@ -894,6 +894,14 @@ You can activate drawing modes by:
 
 While drawing, the cursor changes to the selected shape and the snip border indicates the active color.
 
+The Pen, Wide Pen and Highlighter Pen have a live round cursor instead: a dot as wide as the stroke, in its color and
+opacity, so you see what you will draw. It follows changes to the color, thickness and opacity, and doubles while Alt is
+held (Alt draws at 2x). When the opacity is below 100%, the dot has a solid edge in the same color so it stands out.
+The Smudge Pen (gray) and the Whiteout Pen (faint orange) have one too, in a fixed color.
+
+With one of these five pens on, turn the **mouse wheel** over the snip to make new strokes thicker or
+thinner. The cursor and the shape bar follow. Strokes already drawn don't change.
+
 ### Snip Hotkeys to create shapes
 
 ## ➡️ Arrow shapes
@@ -986,7 +994,7 @@ When drawing freehand, holding the shift key down will draw a straight line. Bri
 pausing and moving to the next location will essentially created connected line
 segments.
 
-**Convert to shape** (the circle-and-square button on the Pen and Wide Pen shape bar) turns rough shapes into neat ones.
+**Convert to shape** (the circle-and-square button on the shape bar of the pens) turns rough shapes into neat ones.
 While it is on, a stroke that looks like a straight line, a rectangle or an ellipse is replaced by one when you
 release the button, with the same color, thickness and opacity:
 
@@ -995,8 +1003,10 @@ release the button, with the same color, thickness and opacity:
 - A closed stroke can become a rectangle or an ellipse, with no fill, turned to the angle you drew it at (within 8° of
   level it is made level). An ellipse that is nearly round becomes a circle.
 - Other strokes (a curve, a triangle, a scribble) stay as you drew them.
+- Highlighter, Whiteout and Smudge strokes only become straight, by the same rules as a line. They stay highlighter,
+  whiteout or smudge strokes. Handy for highlighting a line of text.
 
-The setting is remembered. With pen strokes already drawn, select one or more and
+The setting is remembered and is the same for all the pens. With strokes already drawn, select one or more and
 press the same button on the shape bar to convert the ones that fit, in one undo step.
 
 <img src="Snips/ShapeDetection.png" alt="Freehand shape to ellipse" width="400">

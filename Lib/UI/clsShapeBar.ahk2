@@ -478,10 +478,14 @@ Class ShapeBar extends DrawnBar {
             }
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shapes (Ctrl-C)", Action: (*) => ShapeGroup.CopyToClipboard(true) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shapes (Del)", Action: (*) => ShapeGroup.Delete() })
-      } Else If (content.Shape = Shapes.SHAPE_PEN OR content.Shape = Shapes.SHAPE_WIDEPEN) {
+      } Else If (content.Shape = Shapes.SHAPE_PEN OR content.Shape = Shapes.SHAPE_WIDEPEN OR content.Shape = Shapes.SHAPE_HILITER
+                 OR content.Shape = Shapes.SHAPE_WHITEOUT OR content.Shape = Shapes.SHAPE_SMUDGE) {
          ; Draw mode, pens: snap each stroke to a line, rectangle or ellipse as it is drawn
+         ; (highlighter, whiteout and smudge: FreeHandShape.SnapLineOnly)
+         lineOnly := content.Shape != Shapes.SHAPE_PEN AND content.Shape != Shapes.SHAPE_WIDEPEN
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png"
-            , Tip: "Convert to shape: a stroke that looks like a line, a rectangle or an ellipse becomes one (on/off)"
+            , Tip: lineOnly ? "Convert to shape: a nearly straight stroke becomes straight (on/off)"
+                            : "Convert to shape: a stroke that looks like a line, a rectangle or an ellipse becomes one (on/off)"
             , On: (*) => Shapes.PenSnapShape, Action: this._SnapToggle.Bind(this) })
       }
       this.Items := [{ Kind: "Icon", Def: 0, X: pad, Y: pad, W: icoW, H: rowH }]
@@ -2590,7 +2594,7 @@ Class ShapeBar extends DrawnBar {
       ShapeObj.Gui.Dirty++
       focusBorder.ShowSelected(true)
    }
-   Static SnapConvertTip := "Convert to shape: strokes that look like a line, a rectangle or an ellipse become one"
+   Static SnapConvertTip := "Convert to shape: strokes that look like a line, a rectangle or an ellipse become one (highlighter, whiteout and smudge: a line only)"
    /**
     * Draw mode, pens: turn Convert to shape on or off for the strokes drawn next
     */
