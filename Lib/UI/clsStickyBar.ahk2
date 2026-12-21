@@ -10,9 +10,11 @@
  *   - pick a picture as in the color popup: keep the button down from the toolbar, sweep
  *     onto a picture and let go; or click the button, then click a picture. Released
  *     anywhere else, the bar stays open.
- *   - then the bar closes and the cursor becomes that picture; each click on a snip
+ *   - then the bar closes and the cursor becomes that picture, at the size it will be
+ *     placed; each click on a snip
  *     places one there (centred on the click), as tags do. Space, Esc or choosing a
  *     drawing tool stops.
+ *   - The wheel, while a picture is picked, sizes it (and its cursor) for this pick only.
  *   - Esc, the picture button again, or a click on the snip closes the bar.
  *   - Right-click on the button: the size pictures are placed at (PlaceScale, 100% to 25%
  *     of the picture's longest side; the picture itself stays full size).
@@ -26,7 +28,8 @@
 Class StickyBar extends DrawnBar {
    Static gui      := 0       ; the window, 0 until first shown
    Static hWnd     := 0
-   Static Pending  := 0       ; picture waiting to be placed: {File, Icon}, or 0
+   Static Pending  := 0       ; picture waiting to be placed, or 0: {File, Pic: HBITMAP or 0, Icon: its
+                              ; cursor, made at Scale %, Wheel: % set with the wheel, 0 = PlaceScale}
    Static _thumbs  := []      ; HICON per cell (cell 1, the file dialog, uses _Icon)
    Static _files   := []      ; picture file per cell ("" for cell 1)
    Static _pressed := 0       ; cell being pressed
@@ -36,6 +39,8 @@ Class StickyBar extends DrawnBar {
    Static Scales     := [125, 100, 75, 66, 50, 33, 25]
    Static PlaceScale := StickyBar._ReadScale()
    Static _scaleMenu := 0
+   Static MaxCursor  := 256   ; px, longest side: bigger pictures get a smaller cursor
+   Static MinWheel   := 16    ; px, longest side: the wheel stops there (and at MaxCursor)
 
    /**
     * True if the bar is showing
@@ -133,15 +138,6 @@ Class StickyBar extends DrawnBar {
       il := ""   ; destroys the image list
    }
    Static _IconSize => ButtonBar.ButSize
-   /**
-    * One picture file as an icon of the given size (alpha kept)
-    * @returns {Integer} HICON, ours to destroy, or 0
-    */
-   Static _FileIcon(path, size) {
-      il := ImageList(size)
-      il[path] := path
-      Return il[path]   ; a copy; the image list is destroyed with il
-   }
    ; Cells in rows: MinCols columns, more for a long list (roughly square)
    Static _Layout() {
       n      := this._files.Length
@@ -243,16 +239,18 @@ Class StickyBar extends DrawnBar {
          Return
       }
       this.Cancel()
-      ; the cursor: the picture at the standard cursor size (else the cell's icon)
-      If NOT (icon := this._FileIcon(this._files[idx], Max(DllCall("GetSystemMetrics", "Int", 13, "Int"), this._IconSize))) {   ; SM_CXCURSOR
+      ; the cursor: the picture as it will be placed (else the cell's icon)
+      hPic := 0
+      Try hPic := BMShape.LoadFile(this._files[idx])
+      If NOT (icon := this._PlacedCursor(hPic, this.PlaceScale)) {
          icon := this._thumbs[idx]
          this._thumbs[idx] := 0   ; the cursor now, not freed with the bar
       }
-      this.Pending := { File: this._files[idx], Icon: icon }
+      this.Pending := { File: this._files[idx], Pic: hPic, Icon: icon, Scale: this.PlaceScale, Wheel: 0 }
       name := this.Items[idx].Tip
       this.Hide()
       size := (this.PlaceScale = 100) ? "" : " at " this.PlaceScale "%"
-      qToolTip("Click on the snip to place " name size " (Space or Esc stops)", 2500)
+      qToolTip("Click on the snip to place " name size " (wheel: size, Space or Esc stops)", 2500)
    }
 
    ;----------------------------------------------------------------------
@@ -285,6 +283,8 @@ Class StickyBar extends DrawnBar {
    }
    Static _ScaleMenu_Handler(pct, *) {
       this.PlaceScale := pct
+      If (this.Pending)
+         this.Pending.Wheel := 0   ; the size picked here, not the wheel's
       IniWriteValue(pct, "Sticky Shape", "Scale")
       qToolTip("Pictures placed at " pct "% of their size", 1500)
    }
@@ -292,6 +292,98 @@ Class StickyBar extends DrawnBar {
    ;----------------------------------------------------------------------
    ; Placing the picked picture
    ;----------------------------------------------------------------------
+   /**
+    * A picture as a cursor that looks as it will when placed: same size, held at its
+    * centre (Place)
+    * @param {Integer} hPic - HBITMAP from BMShape.LoadFile (kept), or 0
+    * @param {Number} pct - size, percent of the picture's own
+    * @returns {Ptr} HCURSOR, ours to destroy, or 0
+    */
+   Static _PlacedCursor(hPic, pct) {
+      If NOT hPic
+         Return 0
+      GDI.GetHBitmapDimensions(hPic, &mW, &mH)
+      ; Rounded as BMShape.ScaleBy
+      W := Max(1, Round(mW * pct / 100)), H := Max(1, Round(mH * pct / 100))
+      fit := Min(1, this.MaxCursor / Max(W, H))
+      If (fit < 1)
+         W := Max(1, Round(W * fit)), H := Max(1, Round(H * fit))
+      hCur := 0
+      If (pBm := GDIp.WrapARGBBitmapFromHBITMAP(hPic, true, 0xE200B)) {   ; premultiplied
+         ; Onto a straight alpha bitmap, as a cursor needs
+         pOut := GDIp.CreateBitmap(W, H)
+         G    := GDIp.GraphicsFromImage(pOut)
+         GDIp.SetInterpolationMode(G, 7)
+         GDIp.SetPixelOffsetMode(G, 2)   ; half pixel: no shift of the picture
+         GDIp.DrawImage(G, pBm, 0, 0, W, H, 0, 0, mW, mH)
+         GDIp.DeleteGraphics(G)
+         GDIp.DisposeImage(pBm)
+         hBmp := GDIp.CreateARGBHBITMAPFromBitmap(pOut)
+         GDIp.DisposeImage(pOut)
+         hCur := GDI.CreateCursorFromBitmap(hBmp, W // 2, H // 2)
+         GDI.DeleteObject(hBmp)
+      }
+      Return hCur
+   }
+   /**
+    * Size the pending picture will be placed at, percent of its own: the wheel's, else PlaceScale
+    * @type {Number}
+    */
+   Static PendingScale => (this.Pending AND this.Pending.Wheel) ? this.Pending.Wheel : this.PlaceScale
+   /**
+    * True if the wheel should size the pending picture: the mouse is over a snip, no button down
+    * @type {Boolean}
+    */
+   Static WheelPending {
+      get {
+         If (NOT this.Pending OR NOT this.Pending.Pic OR GetKeyState("LButton", "P"))
+            Return false
+         MouseGetPos(, , &over)
+         Return Snips.IsValid(over) ? true : false
+      }
+   }
+   /**
+    * Wheel: the pending picture one notch (5%) bigger or smaller, for this pick only. Stops
+    * where its longest side is MinWheel or MaxCursor, so the cursor shows the true size; a
+    * picture already past a limit only goes back toward it.
+    * @param {Integer} dir - +1 bigger, -1 smaller
+    */
+   Static WheelScale(dir) {
+      Critical("On")
+      If (NOT (p := this.Pending) OR NOT p.Pic)
+         Return
+      GDI.GetHBitmapDimensions(p.Pic, &mW, &mH)
+      own  := Max(mW, mH)
+      cur  := this.PendingScale
+      side := own * cur / 100
+      If (dir > 0 ? side >= this.MaxCursor : side <= this.MinWheel)
+         pct := cur
+      Else
+         pct := (dir > 0 ? Min(side * 1.05, this.MaxCursor) : Max(side / 1.05, this.MinWheel)) / own * 100
+      p.Wheel := pct
+      this.ShowCursor()
+      ; Beside the picture: the cursor would cover it
+      MouseGetScreenPos(&mX, &mY)
+      half := Round(Min(own * pct / 100, this.MaxCursor) / 2)
+      qToolTip(Round(pct) "%", 1200, mX + half + 12, mY)
+   }
+   /**
+    * Show the pending picture as the cursor (Cursor.WM_SETCURSOR), made again if the
+    * placement size has changed since
+    */
+   Static ShowCursor() {
+      If NOT (p := this.Pending)
+         Return
+      old := 0
+      If (p.Scale != this.PendingScale) {
+         p.Scale := this.PendingScale
+         If (newCur := this._PlacedCursor(p.Pic, p.Scale))
+            old := p.Icon, p.Icon := newCur
+      }
+      DllCall(Cursor.SetCur, "Ptr", p.Icon)
+      If (old)   ; not the cursor any more, so it can go
+         GDI.DestroyIcon(old)
+   }
    /**
     * Place the pending picture on a snip, centred on the mouse (Snips.WM_LBUTTONDOWN)
     * @param {GuiSnip} SnipObj
@@ -303,8 +395,8 @@ Class StickyBar extends DrawnBar {
       If NOT (ShapeObj := Shapes.CreatePicFromSource(SnipObj, p.File, mX, mY)) {
          qTrayTip("Failed to load image from " p.File, 2)
       } Else {
-         If (this.PlaceScale != 100)
-            ShapeObj.ScaleBy(this.PlaceScale / 100)
+         If (this.PendingScale != 100)
+            ShapeObj.ScaleBy(this.PendingScale / 100)
          ShapeObj.GetPos(&X, &Y, &W, &H)
          ShapeObj.Move(X - W // 2, Y - H // 2)
          ShapeObj.SaveSize(p.File)
@@ -323,6 +415,8 @@ Class StickyBar extends DrawnBar {
       DllCall(Cursor.SetCur, "Ptr", Cursor.Cursors["Pointer"])
       If (p.Icon)
          GDI.DestroyIcon(p.Icon)
+      If (p.Pic)
+         GDI.DeleteObject(p.Pic)
    }
    /**
     * Esc or Space: close the bar, or drop the pending picture

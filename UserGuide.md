@@ -687,11 +687,14 @@ or remove show up at once.
 
 - Pick a picture as you would a color: keep the mouse button down after pressing Picture Shapes, slide onto a picture
   and let go. Or click the button and then click a picture. Letting go anywhere else leaves the bar open.
-- After picking, the bar closes and the cursor becomes that picture. Click on the snip to place it there (centred on
-  the click). As with tags, each click places another copy until you press Space or Esc, or choose a drawing tool.
+- After picking, the bar closes and the cursor becomes that picture, at the size it will have on the snip (up to 256 pixels). Click on the
+  snip to place it there (centred on the click). As with tags, each click places another copy until you press Space or Esc, or choose a drawing tool.
+- Before you click, turn the **mouse wheel** to make the picture bigger or smaller, 5% a notch, from 16 to 256 pixels on its
+  longest side. The cursor shows the new size. It lasts until you stop placing that picture; the next one you pick starts at
+  the size set on the button's right-click menu.
 - The first icon opens a file dialog to add pictures from any folder (same as Ctrl-P).
 - Esc, the button again, or a click on the snip closes the bar without picking. Drag its background to move it.
-- Right-click the button to choose the size pictures are placed at: 100%, 75%, 50%, 33% or 25% (the current size is
+- Right-click the button to choose the size pictures are placed at: 125%, 100%, 75%, 66%, 50%, 33% or 25% (the current size is
   checked). The longest side, and so the whole picture, is scaled by that amount when it is placed; the picture file
   is not changed. The choice is saved (`[Sticky Shape]` in the settings file).
 

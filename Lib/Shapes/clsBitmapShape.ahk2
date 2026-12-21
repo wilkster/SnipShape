@@ -27,8 +27,30 @@
  */
 Class BMShape extends commonShape {
    /**
-    * Initialize this shape as a non-layered bitmap control. A file LoadPicture can't read
-    * (WebP, AVIF: GDI+ has no codec) is loaded through WIC (GDIp.CreateBitmapFromFileWIC).
+    * Load a picture file as picture shapes do. A file LoadPicture can't read (WebP, AVIF:
+    * GDI+ has no codec) is loaded through WIC (GDIp.CreateBitmapFromFileWIC).
+    * @param {String} path - picture file
+    * @returns {Integer} HBITMAP (32-bit DIB, premultiplied alpha), the caller's to delete; 0 if unreadable
+    */
+   Static LoadFile(path) {
+      hBm := LoadPicture(path)
+      If (NOT hBm AND (pBitmap := GDIp.CreateBitmapFromFileWIC(path))) {
+         hBm := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, , 0xE200B)   ; premultiplied
+         GDIp.DisposeImage(pBitmap)
+      }
+      ; The pixel routines need the bits of a 32-bit DIB. A JPG loads as a device bitmap
+      ; (no bits: a crash) and a BMP can be 24-bit: opaque pictures, made into one.
+      info := Buffer(32, 0)   ; BITMAP
+      If (hBm AND GDI.GetObject(hBm, 32, info) AND (NOT NumGet(info, 24, "Ptr") OR NumGet(info, 18, "UShort") != 32)) {
+         pBitmap := GDIp.CreateBitmapFromHBITMAP(hBm)
+         GDI.DeleteObject(hBm)
+         hBm := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, , 0xE200B)
+         GDIp.DisposeImage(pBitmap)
+      }
+      Return hBm
+   }
+   /**
+    * Initialize this shape as a non-layered bitmap control
     * @param {String|Integer} [sPicImage=""] - picture file path, or HBITMAP (owned and deleted by caller)
     * @param {Integer} [sX=0] - left of the picture on the snip
     * @param {Integer} [sY=0] - top of the picture on the snip
@@ -36,12 +58,7 @@ Class BMShape extends commonShape {
    Init(sPicImage := "", sX := 0, sY := 0) {
       ; Create a copy of the hBitmap regardless of source
       If (FileExist(sPicImage)) {
-         this.myHandle := LoadPicture(sPicImage)
-         If (NOT this.myHandle AND (pBitmap := GDIp.CreateBitmapFromFileWIC(sPicImage))) {
-            this.myHandle := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, , 0xE200B)   ; premultiplied
-            GDIp.DisposeImage(pBitmap)
-         }
-         If NOT this.myHandle {
+         If NOT (this.myHandle := BMShape.LoadFile(sPicImage)) {
             MsgBox("Can't read the picture`n" sPicImage, "Error", 0x30)
             Return
          }
