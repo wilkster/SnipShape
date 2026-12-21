@@ -353,6 +353,11 @@ it is pinned.
 - **Right-click** a thumbnail for Restore, Pin to Dock, Copy to Clipboard, Save, Close and Close and Remove from
   History, plus Restore All Minimized, Close All
   Minimized, Dock on Left / Dock on Right and Hide Dock.
+- **Filter buttons** above the thumbnails choose what the dock shows: **All**, **Min** (minimized snips), **Hist**
+  (history snips that aren't pinned) or **Pin** (pinned snips, minimized ones included). The button that is on is
+  highlighted. They narrow search results too; opening the search box starts from All. The filter stays on until you
+  change it, so with **Hist** or **Pin** on, a snip you minimize isn't shown until you click **All** or **Min** (the
+  title still counts it). It isn't saved: the dock starts with All.
 - When the thumbnails don't all fit on the screen, **arrows** appear above and below them: click one to scroll (hold
   it to keep scrolling), or use the **mouse wheel**. The title shows which ones are in view, for example
   `12 minimized  4-9`, and an arrow fades out at the end of the list.
