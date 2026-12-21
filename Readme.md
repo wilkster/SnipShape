@@ -62,7 +62,8 @@ mark up the snip.
 - Record a region (tray menu: Record Region to GIF / to MP4): drag an area and it is recorded to an animated GIF or
   an MP4 video, with pause, the mouse pointer drawn in, and Open, Folder and Copy when it is saved.
 - Capture straight to the clipboard, or OCR the selected area to text or a table (HTML and tab-separated text; tilted photos and scans are straightened first).
-- Open pictures from the clipboard, a file dialog, or Explorer's right-click menu as snips.
+- Open pictures from the clipboard, a file dialog, or Explorer's right-click menu as snips
+  (png, jpg, bmp, gif, tif, ico and webp).
 
 See [Snipping Overview](UserGuide.md#-snipping-overview).
 

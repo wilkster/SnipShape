@@ -27,13 +27,24 @@
  */
 Class BMShape extends commonShape {
    /**
-    * Initialize this shape as a non-layered bitmap control.
-    * @param sPicImage - Optional picture source path or HBITMAP reference, owned and deleted by caller
+    * Initialize this shape as a non-layered bitmap control. A file LoadPicture can't read
+    * (WebP: GDI+ has no codec) is loaded through WIC (GDIp.CreateBitmapFromFileWIC).
+    * @param {String|Integer} [sPicImage=""] - picture file path, or HBITMAP (owned and deleted by caller)
+    * @param {Integer} [sX=0] - left of the picture on the snip
+    * @param {Integer} [sY=0] - top of the picture on the snip
     */
    Init(sPicImage := "", sX := 0, sY := 0) {
       ; Create a copy of the hBitmap regardless of source
       If (FileExist(sPicImage)) {
          this.myHandle := LoadPicture(sPicImage)
+         If (NOT this.myHandle AND (pBitmap := GDIp.CreateBitmapFromFileWIC(sPicImage))) {
+            this.myHandle := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, , 0xE200B)   ; premultiplied
+            GDIp.DisposeImage(pBitmap)
+         }
+         If NOT this.myHandle {
+            MsgBox("Can't read the picture`n" sPicImage, "Error", 0x30)
+            Return
+         }
       } Else if (sPicImage) {
          this.myHandle :=GDI.CopyImage(sPicImage)
          ; Cleanup Alpha channel from clipboard, if alpha < 255 then pixels may still show, so premultiply here.

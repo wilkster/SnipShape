@@ -268,13 +268,18 @@ The following was captured as a GIF in SnipShape at the same time SnipShape was 
 | Shift-Win-e       | To create a snip of the current clipboard: its image, or if there is none, each image file copied to the clipboard (e.g. Ctrl-C on picture files in Explorer)                                    |
 | Shift-Win-c       | To copy the selection to the clipboard and create a snip of it: an image, or the selected image files (e.g. in Explorer). The original clipboard is restored unless Auto Update Clipboard is on. |
 
-Image files opened this way (png, jpg, bmp, gif, ico, wmf, tif) load like File Open: a snip saved by SnipShape
+Image files opened this way (png, jpg, bmp, gif, ico, wmf, tif, webp) load like File Open: a snip saved by SnipShape
 reopens with its shapes still editable.
+
+WebP pictures (common for images saved from a browser) open, drop and paste like any other picture. Windows reads
+them with its WebP Image Extension, which Windows 11 includes; without it they don't open. SnipShape can't write
+WebP, so Ctrl-S on a snip opened from a .webp file saves a PNG beside it (the default save type).
 
 ### 📂 Open pictures from Explorer
 
 Turn on **Explorer Menu: Edit in SnipShape** in the tray menu's Snip Settings. It adds two entries for picture files
-(png, jpg, jpeg, bmp, gif, tif, tiff, ico) for your user only, no admin rights needed:
+(png, jpg, jpeg, bmp, gif, tif, tiff, ico, webp) for your user only, no admin rights needed (if it was on before
+webp was added, turn it off and on again to add webp):
 
 - **Edit in SnipShape** on the right-click menu. In Windows 11 it is under **Show more options** (or Shift-right-click,
   or Shift-F10).
@@ -1516,7 +1521,7 @@ Left-clicking the SnipShape tray icon brings up the following choices:
 - Export Edge (Default): None, Border or Shadow around copied, saved, dragged and uploaded images, for snips without
   their own choice (see [Copying and saving](#-copying-and-saving))
 - Open Saved Snips dialog to retrieve a previously saved snip or screenshot; if the snip has shapes, they will be editable when reopened.
-  Any picture opens as a snip: png, jpg, bmp, gif, wmf, icons (.ico) and cursors (.cur)
+  Any picture opens as a snip: png, jpg, bmp, gif, webp, wmf, icons (.ico) and cursors (.cur)
 - Open History: the same dialog on the [snip history](#-snip-history) folder
 - Reopen Last Closed: opens the snip closed last (see [Snip history](#-snip-history))
 - Settings: opens the [Settings window](#️-settings-window)

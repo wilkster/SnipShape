@@ -1376,14 +1376,62 @@ Class GDIp {
       return res
    }
    /**
-    * Create a GDI+ bitmap by loading an image file from disk
+    * Create a GDI+ bitmap by loading an image file from disk. GDI+ has no WebP codec: a
+    * .webp file, or any file GDI+ can't read, is loaded through WIC (CreateBitmapFromFileWIC)
     * @param sFile Path to the image file
     * @returns {Ptr} Handle to the GDI+ bitmap, 0 on failure
     */
    Static CreateBitmapFromFile(sFile) {
-      if (res := DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", sFile, "Ptr*", &pBitmap:=0))
+      If (sFile ~= "i)\.webp$")
+         Return this.CreateBitmapFromFileWIC(sFile)
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", sFile, "Ptr*", &pBitmap:=0)) {
+         ; A format GDI+ can't read may still have a WIC decoder installed
+         If (pBitmap := this.CreateBitmapFromFileWIC(sFile))
+            Return pBitmap
          Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
+      }
       return pBitmap
+   }
+   /**
+    * Load an image file with the Windows Imaging Component, for formats GDI+ has no codec
+    * for: WebP (the WebP Image Extension, part of Windows 11), and HEIF, AVIF or JPEG XL
+    * when their codecs are installed. The first frame is converted to premultiplied BGRA
+    * and copied into a new bitmap, so the file is not kept open. The WIC objects are
+    * released before returning.
+    * @param {String} sFile - path to the image file
+    * @returns {Integer} GDI+ bitmap (PARGB 0xE200B, caller disposes), 0 if no decoder or it failed
+    */
+   Static CreateBitmapFromFileWIC(sFile) {
+      Static CLSID_WICImagingFactory2 := "{317D06E8-5F24-433D-BDF7-79CE68D8ABC2}"
+           , IID_IWICImagingFactory   := "{EC5EC8A9-C395-4314-9C77-54D7A935FF70}"
+           , WICPixelFormat32bppPBGRA := "{6FDDC324-4E03-4BFE-B185-3D77768DC910}"
+      pBitmap := 0, pDecoder := 0, pFrame := 0, pConv := 0
+      Try {
+         factory := ComObject(CLSID_WICImagingFactory2, IID_IWICImagingFactory)
+         ; CreateDecoderFromFilename(name, vendor, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)
+         ComCall(3, factory, "WStr", sFile, "Ptr", 0, "UInt", 0x80000000, "Int", 0, "Ptr*", &pDecoder)
+         ComCall(13, pDecoder, "UInt", 0, "Ptr*", &pFrame)         ; IWICBitmapDecoder::GetFrame(0)
+         ComCall(10, factory, "Ptr*", &pConv)                      ; CreateFormatConverter
+         fmt := Buffer(16)
+         DllCall("ole32\CLSIDFromString", "WStr", WICPixelFormat32bppPBGRA, "Ptr", fmt)
+         ; Initialize(source, format, WICBitmapDitherTypeNone, no palette, alpha threshold, WICBitmapPaletteTypeCustom)
+         ComCall(8, pConv, "Ptr", pFrame, "Ptr", fmt, "Int", 0, "Ptr", 0, "Double", 0, "Int", 0)
+         ComCall(3, pConv, "UInt*", &W := 0, "UInt*", &H := 0)     ; IWICBitmapSource::GetSize
+         If (W AND H AND (pBitmap := this.CreateBitmap(W, H, 0xE200B))) {
+            If (this.LockBits(pBitmap, 0, 0, W, H, &Stride, &Scan0, &bmd, 2, 0xE200B) OR Stride <= 0)
+               Throw Error("LockBits failed")
+            Try ComCall(7, pConv, "Ptr", 0, "UInt", Stride, "UInt", Stride * H, "Ptr", Scan0)   ; CopyPixels (all)
+            Finally this.UnlockBits(pBitmap, &bmd)
+         }
+      } Catch as E {
+         debug("WIC could not load " sFile ": " E.Message)
+         If (pBitmap)
+            this.DisposeImage(pBitmap), pBitmap := 0
+      }
+      For p in [pConv, pFrame, pDecoder]
+         If (p)
+            ObjRelease(p)
+      Return pBitmap
    }
    /**
     * Load an image file into a GDI+ bitmap that does not keep the file open. A bitmap from
