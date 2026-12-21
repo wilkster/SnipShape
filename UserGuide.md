@@ -1342,7 +1342,7 @@ The hotkeys while hovering over a shape, or with one selected:
 ### ⭮ Rotating a Shape
 
 Pictures, text shapes, rectangles and ellipses can be rotated. When you hover over them you will see a rotation point above the shape.
-You can grab this point and rotate as desired. Its grab area is larger than the dot (and than a resize handle's), so
+You can grab this point and rotate as desired. Its grab area is larger than the dot, so
 you don't need to hit it exactly: the cursor changes to the rotate cursor when you are close enough.
 
 A turned picture keeps its rotate and resize handles on its own edges, and the focus rectangle follows its outline.

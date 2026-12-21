@@ -121,6 +121,28 @@ Class BodyShape extends commonShape {
       Return Ceil(wide * 0.75) + 2
    }
    /**
+    * Least window padding: the rotate handle's grab circle and a turned shape's pens
+    * @returns {Object} {L, T, R, B}
+    */
+   _LeastPads() => this._TurnPads(this.Angle ? this._PenReach() : 0)
+   /**
+    * Keep the rotate handle's grab circle in the window: the outward pixel search stops at
+    * the empty gap between the shape and the circle, which would cut the circle off
+    * @param {Object} ext - From DIBSurface.FindExtent, changed in place
+    * @returns {Object} ext
+    */
+   GrowExtent(ext) {
+      If NOT ext
+         Return ext
+      need := this._LeastPads()
+      dL := Ceil(Max(0, need.L - ext.L)), dT := Ceil(Max(0, need.T - ext.T))
+      dR := Ceil(Max(0, need.R - ext.R)), dB := Ceil(Max(0, need.B - ext.B))
+      ext.L += dL, ext.T += dT, ext.R += dR, ext.B += dB
+      ext.X1 -= dL, ext.Y1 -= dT, ext.X2 += dR, ext.Y2 += dB
+      ext.W += dL + dR, ext.H += dT + dB
+      Return ext
+   }
+   /**
     * Draw the unturned body shape at X/Y & W/H (in the graphics' current transform)
     */
    _DrawBody(G, X, Y, W, H) {
@@ -199,7 +221,7 @@ Class BodyShape extends commonShape {
          ; shows just the pixels drawn and sPad is set to match (_ShowMeasured), so
          ; GetPos/Move, the focus box and RenderBitmap agree with what's on screen.
          ;----------------------------------------------------------------------
-         need := this._TurnPads(this.Angle ? this._PenReach() : 0)
+         need := this._LeastPads()
          this._ShowMeasured(this._ReachPad(C, need), (P) => this._DrawSurface(C, P), Measure)
 
          If (IsSet(Started)) {
