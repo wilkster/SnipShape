@@ -51,16 +51,26 @@ Class ButtonBar extends DrawnBar {
    Static _lastClosed := 0      ; {Idx, Tick} of the last menu closed (a click on its own button)
    Static _wasUp      := false  ; the left button was up since this menu opened
    Static _shapeIcons := 0      ; ImageList of the shape menu icons, made when first needed
+   ; Read from the ini file (IniRows)
+   Static Enabled := "", FontSize := "", Orientation := ""
+   /**
+    * This class's settings in the ini file: see Settings.Load
+    * @returns {Array} of rows [property, section, key, default, options]
+    */
+   Static IniRows() => [
+      ["Enabled",     "Button Bar", "Enabled", 1],
+      ; For now, this is not run-time adjustable just read from the settings file
+      ["FontSize",    "Button Bar", "Font Size", 8, "keep"],
+      ; Vertical (left of the snip) or Horizontal (above it)
+      ["Orientation", "Button Bar", "Orientation", "Vertical", "keep"]
+   ]
    /**
     * Read the settings, make the window and lay out the buttons
     */
    Static __New() {
       logGDI("Building ButtonBar")
-      this.Enabled  := IniReadValue("Button Bar", "Enabled", 1)
-      ; For now, this is not run-time adjustable just read from the settings file
-      this.FontSize := IniReadValue("Button Bar", "Font Size", 8)
-      ; Vertical (left of the snip) or Horizontal (above it)
-      this.Vertical := (IniReadValue("Button Bar", "Orientation", "Vertical") != "Horizontal")
+      Settings.Load(this)
+      this.Vertical := (this.Orientation != "Horizontal")
       this.Scale    := this.DPIFactor
       this.SnipObj  := 0
       ; It never takes the focus (a deactivated snip leaves its draw mode)

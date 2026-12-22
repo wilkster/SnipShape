@@ -25,6 +25,7 @@
 Class SettingsEditor {
    Static gui      := 0     ; the window while it is open
    Static items    := 0     ; entries (Build), while open
+   Static iniRows  := 0     ; "Class.property" -> its IniRows row, during Build
    Static cats     := 0     ; category names in list order
    Static byHwnd   := 0     ; control hwnd -> entry (help line)
    Static themer   := 0     ; ControlThemes of the window
@@ -62,10 +63,13 @@ Class SettingsEditor {
    ; The table
    ;----------------------------------------------------------------------
    /**
-    * Fill this.items. _Add arguments: category, title, [section], key, default, type,
-    * options. Types: check, num (Min/Max), int (Min/Max, up-down), choice (Values), color,
+    * Fill this.items. A setting in a class's own list (IniRows, see Settings.Load) gives
+    * only its class and property, the section, key and default come from there: _Ini, or
+    * _Style for a shape style. _Add is for the others: category, title, [section], key,
+    * default, type, options. Types: check, num (Min/Max), int (Min/Max, up-down), choice (Values), color,
     * path, text, hotkey. Options:
     *   Live   - [object, property] or [Map, key, "map"]: the running value; none = ⟳
+    *   Restart - _Ini: read only at start (no Live) = ⟳
     *   Values - choices; Min/Max - range of a number
     *   Blank  - "" or -1 is allowed for a color, and what it means (help)
     *   After  - called after the setting is applied
@@ -75,99 +79,103 @@ Class SettingsEditor {
       this.items := []
       this.cats := []
       S := Shapes, T := TextShape
+      this.iniRows := Map()
+      For owner in [Settings, Snips, SnipDock, ButtonBar, Shapes, TextShape]
+         For row in owner.IniRows()
+            this.iniRows[owner.Prototype.__Class "." row[1]] := row
 
       ;---- General
       c := "General"
       this._Add(c, "Explorer menu: Edit in SnipShape", "", "", "", "check",
          {Live: [Snips, "ExplorerMenu"], Help: "Adds Edit in SnipShape to the right-click menu of picture files and a Send To entry (kept in the registry, not the file)"})
-      this._Add(c, "Snip folder", "Snips", "SnipPath", GetFullPathName(A_MyDocuments . "\..\Pictures\Screenshots\"), "path",
-         {Live: [Settings, "SavePath_Image"], Help: "Where snips are saved and opened from"})
-      this._Add(c, "Picture shapes (stickies) folder", "Snips", "IconPath", GetFullPathName('.\Stickies\'), "path",
-         {Live: [Settings, "SavePath_Icons"], Help: "Small pictures placed with the toolbar's Picture Shapes button"})
+      this._Ini(c, "Snip folder", Settings, "SavePath_Image", "path",
+         {Help: "Where snips are saved and opened from"})
+      this._Ini(c, "Picture shapes (stickies) folder", Settings, "SavePath_Icons", "path",
+         {Help: "Small pictures placed with the toolbar's Picture Shapes button"})
       this._Add(c, "Picture shape (sticky) placement size %", "Sticky Shape", "Scale", 100, "choice",
          {Live: [StickyBar, "PlaceScale"], Values: StickyBar.Scales, Help: "Size a picture shape is placed at, percent of its own size (also on the right-click menu of the toolbar's Picture Shapes button)"})
-      this._Add(c, "Program pictures (assets) folder", "Snips", "AssetPath", GetFullPathName('.\assets\'), "path",
-         {Help: "The program's icons, cursors and toolbar pictures (icons, cursors and buttons folders)"})
+      this._Ini(c, "Program pictures (assets) folder", Settings, "AssetPath", "path",
+         {Restart: 1, Help: "The program's icons, cursors and toolbar pictures (icons, cursors and buttons folders)"})
 
       ;---- Toolbar
       c := "Toolbar"
-      this._Add(c, "Show the toolbar", "Button Bar", "Enabled", 1, "check",
-         {Live: [ButtonBar, "Enabled"], After: this._BarEnabled.Bind(this), Help: "The toolbar next to the active snip (F1 toggles it)"})
-      this._Add(c, "Toolbar size (font size)", "Button Bar", "Font Size", 8, "num",
-         {Min: 4, Max: 30, Help: "Size of the toolbar, the shape bar and the color popup together. Fractional sizes are allowed."})
-      this._Add(c, "Toolbar orientation", "Button Bar", "Orientation", "Vertical", "choice",
-         {Values: ["Vertical", "Horizontal"], Help: "Vertical: left of the snip. Horizontal: above it."})
+      this._Ini(c, "Show the toolbar", ButtonBar, "Enabled", "check",
+         {After: this._BarEnabled.Bind(this), Help: "The toolbar next to the active snip (F1 toggles it)"})
+      this._Ini(c, "Toolbar size (font size)", ButtonBar, "FontSize", "num",
+         {Restart: 1, Min: 4, Max: 30, Help: "Size of the toolbar, the shape bar and the color popup together. Fractional sizes are allowed."})
+      this._Ini(c, "Toolbar orientation", ButtonBar, "Orientation", "choice",
+         {Restart: 1, Values: ["Vertical", "Horizontal"], Help: "Vertical: left of the snip. Horizontal: above it."})
 
       ;---- Capture
       c := "Capture"
-      this._Add(c, "Freeze active screen before selection", "Snips", "Capture Static Screen", 0, "check", {Live: [Snips, "captureStatic"]})
-      this._Add(c, "Dim screen when selecting", "Snips", "Dim Screen When Selecting", 0, "check", {Live: [Snips, "dimScreen"]})
-      this._Add(c, "Snip guides when selecting", "Snips", "Snip Guides When Selecting", 0, "check", {Live: [Snips, "snipGuides"]})
-      this._Add(c, "Aspect ratios (keys 1-9)", "Snips", "Aspect Ratios", Snips.DefaultRatios, "text",
-         {Live: [Snips, "AspectText"], Help: "While selecting, keys 1-9 lock the box to these ratios (0 unlocks) and Shift to the first. Comma separated, e.g. 1:1, 4:3, 3:2, 16:9. The drag sets portrait or landscape, so 3:2 is also 2:3."})
-      this._Add(c, "Minimize snip after capture", "Snips", "Minimize On Snip to File", 0, "check", {Live: [Snips, "minimizeOnSnip"]})
-      this._Add(c, "Auto save snips to file", "Snips", "Auto Save Clips to File", 0, "check",
-         {Live: [Snips, "autoSaveToFile"], Help: "Each new snip is saved to the snip folder when it is captured"})
+      this._Ini(c, "Freeze active screen before selection", Snips, "captureStatic", "check")
+      this._Ini(c, "Dim screen when selecting", Snips, "dimScreen", "check")
+      this._Ini(c, "Snip guides when selecting", Snips, "snipGuides", "check")
+      this._Ini(c, "Aspect ratios (keys 1-9)", Snips, "AspectText", "text",
+         {Help: "While selecting, keys 1-9 lock the box to these ratios (0 unlocks) and Shift to the first. Comma separated, e.g. 1:1, 4:3, 3:2, 16:9. The drag sets portrait or landscape, so 3:2 is also 2:3."})
+      this._Ini(c, "Minimize snip after capture", Snips, "minimizeOnSnip", "check")
+      this._Ini(c, "Auto save snips to file", Snips, "autoSaveToFile", "check",
+         {Help: "Each new snip is saved to the snip folder when it is captured"})
       this._Add(c, "Delayed capture hotkey: seconds", "Snips", "Capture Delay", 5, "int",
          {Min: 1, Max: 60, Live: 0, Help: "Delay of the SnipDelayed hotkey (read each time it is pressed)"})
       this._Add(c, "Scrolling capture: grab automatically", "Snips", "Scroll Capture Auto Grab", 1, "check",
          {Live: [ScrollCapture, "AutoGrab"], Help: "Grab a frame by itself each time the view stops moving (the Auto button on the scrolling capture bar switches it for one capture)"})
-      this._Add(c, "Selection border width", "Snips", "Snipping Border Width", 2, "num",
-         {Min: 1, Max: 10, Live: [Settings, "rawSnippingBorderWidth"], Help: "Rectangle drawn while selecting, pixels at 100% scaling"})
-      this._Add(c, "Clipboard selection color", "Snips", "Clip Border Color", "0xf00a0a", "color",
-         {Live: [Settings, "ClipBorderColor"], Help: "Rectangle drawn while selecting an area to copy to the clipboard"})
-      this._Add(c, "OCR selection color", "Snips", "OCR Border Color", "0xaecff4", "color",
-         {Live: [Settings, "OCRBorderColor"], Help: "Rectangle drawn while selecting an area to read text from"})
+      this._Ini(c, "Selection border width", Settings, "rawSnippingBorderWidth", "num",
+         {Min: 1, Max: 10, Help: "Rectangle drawn while selecting, pixels at 100% scaling"})
+      this._Ini(c, "Clipboard selection color", Settings, "ClipBorderColor", "color",
+         {Help: "Rectangle drawn while selecting an area to copy to the clipboard"})
+      this._Ini(c, "OCR selection color", Settings, "OCRBorderColor", "color",
+         {Help: "Rectangle drawn while selecting an area to read text from"})
 
       ;---- Snip window
       c := "Snip Window"
-      this._Add(c, "Snips always on top", "Snips", "Keep Snip Always On Top", 1, "check", {Live: [Snips, "topMost"]})
-      this._Add(c, "Confirm snip close if it has shapes", "Snips", "Confirm Snip Close if it has Shapes", 1, "check", {Live: [Snips, "confirmClose"]})
-      this._Add(c, "Border width", "Snips", "Border Width", 2, "num",
-         {Min: 0, Max: 10, Help: "Width of snip borders. Fractional sizes are allowed."})
-      this._Add(c, "Rounded corner radius", "Snips", "Rounded Corner", 0, "num",
-         {Min: 0, Max: 50, Live: [Settings, "rawCornerRadius"], Help: "Corner radius of new snips, pixels at 100% scaling (0 = square). Window snips use the window's corners."})
-      this._Add(c, "Active snip border color", "Snips", "Active Snip Border Color", "0x00d120", "color", {Live: [Settings, "ActiveSnipBorderColor"]})
-      this._Add(c, "Snip border color", "Snips", "Snip Border Color", "0xf89b06", "color", {Live: [Settings, "SnipBorderColor"], Help: "Border of inactive snips and of the snip selection"})
+      this._Ini(c, "Snips always on top", Snips, "topMost", "check")
+      this._Ini(c, "Confirm snip close if it has shapes", Snips, "confirmClose", "check")
+      this._Ini(c, "Border width", Settings, "rawBorderWidth", "num",
+         {Restart: 1, Min: 0, Max: 10, Help: "Width of snip borders. Fractional sizes are allowed."})
+      this._Ini(c, "Rounded corner radius", Settings, "rawCornerRadius", "num",
+         {Min: 0, Max: 50, Help: "Corner radius of new snips, pixels at 100% scaling (0 = square). Window snips use the window's corners."})
+      this._Ini(c, "Active snip border color", Settings, "ActiveSnipBorderColor", "color")
+      this._Ini(c, "Snip border color", Settings, "SnipBorderColor", "color", {Help: "Border of inactive snips and of the snip selection"})
 
       ;---- History and snip dock
       c := "History & Dock"
-      this._Add(c, "History folder", "Snips", "HistoryPath", Settings.Path . "\History\", "path",
-         {Live: [Settings, "HistoryPath"], Help: "Every snip is kept here when captured and when closed, saved or not (tray: Open History, Reopen Last Closed)"})
-      this._Add(c, "History days to keep (0 = off)", "Snips", "History Days", 0, "num",
-         {Min: 0, Max: 3650, Live: [Settings, "HistoryDays"], After: (*) => History.Start(),
+      this._Ini(c, "History folder", Settings, "HistoryPath", "path",
+         {Help: "Every snip is kept here when captured and when closed, saved or not (tray: Open History, Reopen Last Closed)"})
+      this._Ini(c, "History days to keep (0 = off)", Settings, "HistoryDays", "num",
+         {Min: 0, Max: 3650, After: (*) => History.Start(),
           Help: "History files older than this are deleted. 0 turns history off."})
-      this._Add(c, "Dock minimized snips", "Snip Dock", "Enabled", 1, "check",
-         {Live: [SnipDock, "Enabled"], After: SnipDock.SettingsChanged.Bind(SnipDock),
+      this._Ini(c, "Dock minimized snips", SnipDock, "Enabled", "check",
+         {After: SnipDock.SettingsChanged.Bind(SnipDock),
           Help: "Thumbnails of minimized snips at the left or right edge of a monitor, and a tray icon to show or hide them. With history on, it also lists recent snips (Dock history days)."})
-      this._Add(c, "Dock thumbnail width", "Snip Dock", "Thumbnail Width", 160, "int",
-         {Min: 80, Max: 400, Live: [SnipDock, "ThumbW"], After: SnipDock.SettingsChanged.Bind(SnipDock),
+      this._Ini(c, "Dock thumbnail width", SnipDock, "ThumbW", "int",
+         {Min: 80, Max: 400, After: SnipDock.SettingsChanged.Bind(SnipDock),
           Help: "Pixels at 100% scaling"})
-      this._Add(c, "Dock history days", "Snip Dock", "History Days", 1, "int",
-         {Min: 0, Max: 365, Live: [SnipDock, "HistDays"], After: SnipDock.SettingsChanged.Bind(SnipDock),
+      this._Ini(c, "Dock history days", SnipDock, "HistDays", "int",
+         {Min: 0, Max: 365, After: SnipDock.SettingsChanged.Bind(SnipDock),
           Help: "With history on, history snips from this many days show in the dock: 0 = none (history is still kept and searchable), 1 = today, 2 = today and yesterday..."})
 
       ;---- Clipboard and saving
       c := "Clipboard & Saving"
-      this._Add(c, "Auto update clipboard", "Snips", "Auto Update Clipboard", 0, "check", {Live: [Snips, "UpdateClipboard"]})
-      this._Add(c, "Include metafile in clipboard", "Snips", "Include Metafile in Clipboard", 1, "check",
-         {Live: [Snips, "noBitmapClip"], Help: "Copies keep their transparent pixels in OneNote; turn off only for an old app that reads bitmaps only"})
-      this._Add(c, "Allow edits to shapes on saved snips", "Snips", "Allow Edits to Shapes on Saved Snips", 1, "check",
-         {Live: [Snips, "SaveSidecar"], Help: "Saves the shapes with the PNG so a reopened snip can still be edited"})
+      this._Ini(c, "Auto update clipboard", Snips, "UpdateClipboard", "check")
+      this._Ini(c, "Include metafile in clipboard", Snips, "noBitmapClip", "check",
+         {Help: "Copies keep their transparent pixels in OneNote; turn off only for an old app that reads bitmaps only"})
+      this._Ini(c, "Allow edits to shapes on saved snips", Snips, "SaveSidecar", "check",
+         {Help: "Saves the shapes with the PNG so a reopened snip can still be edited"})
 
       ;---- Export edge (copy, save, drag, upload)
       c := "Export Edge"
-      this._Add(c, "Export edge (default)", "Snips", "Export Edge", "None", "choice",
-         {Live: [Snips, "ExportEdge"], Values: Snips.EdgeNames, Help: "Edge around copied, saved, dragged and uploaded pictures of snips without their own choice"})
-      this._Add(c, "Edge border color", "Snips", "Edge Border Color", "0x808080", "color", {Live: [Settings, "EdgeBorderColor"]})
-      this._Add(c, "Edge border opacity", "Snips", "Edge Border Opacity", 255, "int", {Min: 0, Max: 255, Live: [Settings, "EdgeBorderOpacity"]})
-      this._Add(c, "Edge border width", "Snips", "Edge Border Width", 1, "num", {Min: 1, Max: 20, Live: [Settings, "rawEdgeBorderWidth"], Help: "Pixels at 100% scaling"})
-      this._Add(c, "Edge shadow blur", "Snips", "Edge Shadow Blur", 14, "num",
-         {Min: 0, Max: 60, Live: [Settings, "rawEdgeShadowBlur"], Help: "Pixels at 100% scaling; the picture grows by about 1.5 x the blur on each side"})
-      this._Add(c, "Edge shadow offset", "Snips", "Edge Shadow Offset", 8, "num", {Min: 0, Max: 60, Live: [Settings, "rawEdgeShadowOffset"], Help: "How far down, pixels at 100% scaling"})
-      this._Add(c, "Edge shadow opacity", "Snips", "Edge Shadow Opacity", 110, "int", {Min: 0, Max: 255, Live: [Settings, "EdgeShadowOpacity"]})
-      this._Add(c, "Edge shadow background", "Snips", "Edge Shadow Background", "", "color",
-         {Live: [Settings, "EdgeShadowBackground"], Blank: "blank = transparent", Help: "A color fills the shadow's margin, for apps that show transparency as black"})
+      this._Ini(c, "Export edge (default)", Snips, "ExportEdge", "choice",
+         {Values: Snips.EdgeNames, Help: "Edge around copied, saved, dragged and uploaded pictures of snips without their own choice"})
+      this._Ini(c, "Edge border color", Settings, "EdgeBorderColor", "color")
+      this._Ini(c, "Edge border opacity", Settings, "EdgeBorderOpacity", "int", {Min: 0, Max: 255})
+      this._Ini(c, "Edge border width", Settings, "rawEdgeBorderWidth", "num", {Min: 1, Max: 20, Help: "Pixels at 100% scaling"})
+      this._Ini(c, "Edge shadow blur", Settings, "rawEdgeShadowBlur", "num",
+         {Min: 0, Max: 60, Help: "Pixels at 100% scaling; the picture grows by about 1.5 x the blur on each side"})
+      this._Ini(c, "Edge shadow offset", Settings, "rawEdgeShadowOffset", "num", {Min: 0, Max: 60, Help: "How far down, pixels at 100% scaling"})
+      this._Ini(c, "Edge shadow opacity", Settings, "EdgeShadowOpacity", "int", {Min: 0, Max: 255})
+      this._Ini(c, "Edge shadow background", Settings, "EdgeShadowBackground", "color",
+         {Blank: "blank = transparent", Help: "A color fills the shadow's margin, for apps that show transparency as black"})
 
       ;---- Uploads
       c := "Uploads"
@@ -198,116 +206,118 @@ Class SettingsEditor {
 
       ;---- Shapes
       c := "Shapes: General"
-      this._Add(c, "Outline color", "Common Shape", "Outline Color", "Silver", "color",
-         {Live: [S, "outlineColor"], Help: "Outline of outlined arrows and of shapes with an outline"})
-      this._Style(c, "Outline opacity", "Common Shape", "Outline Opacity", 160, "outlineOpacity")
-      this._Style(c, "Outline thickness factor", "Common Shape", "Outline Thickness Factor", 3, "outlineThickFactor", "0 = no outline")
-      this._Style(c, "Line thickness", "Common Shape", "Line Thickness", 3, "rawLineThickness", "Lines, connectors, brackets, rectangles and ellipses")
-      this._Style(c, "Line type", "Common Shape", "Line Type", "Solid", "ShapeLineType")
-      this._Style(c, "Opacity", "Common Shape", "Shape Opacity", 255, "shapeOpacity")
-      this._Style(c, "Fill opacity", "Body Shape", "Shape Fill Opacity", 0, "fillOpacity", "Rectangles and ellipses")
-      this._Style(c, "Rectangle roundness", "Body Shape", "Rectangle Roundness", 2, "Roundness", "0 square .. 10 fully round ends")
-      this._Style(c, "Connector start", "Connector Shape", "Connector Start", "Circle", "ConnectStart")
-      this._Style(c, "Connector end", "Connector Shape", "Connector End", "Circle", "ConnectEnd")
-      this._Style(c, "Bracket form", "Bracket Shape", "Form", "Bracket", "BracketForm", "Bracket (straight, triangle tip) or Brace (curly)")
-      this._Add(c, "Use Bezier curve", "Common Shape", "Use Bezier Curve", 1, "check",
-         {Live: [S, "BendBezier"], Help: "Lines and arrows with one curve point: a parabola through it (on) or a cardinal curve (off). Two or more points always make a cardinal curve. A curved shape already drawn changes when it is next redrawn."})
-      this._Add(c, "Scale line width with shape", "Common Shape", "Scale Line Width", 0, "check",
-         {Live: [Settings, "Scale_Freehand"], Help: "Also scale the line width when a line based shape is resized (new shapes)"})
+      this._Ini(c, "Outline color", S, "outlineColor", "color",
+         {Help: "Outline of outlined arrows and of shapes with an outline"})
+      this._Style(c, "Outline opacity", "outlineOpacity")
+      this._Style(c, "Outline thickness factor", "outlineThickFactor", "0 = no outline")
+      this._Style(c, "Line thickness", "rawLineThickness", "Lines, connectors, brackets, rectangles and ellipses")
+      this._Style(c, "Line type", "ShapeLineType")
+      this._Style(c, "Opacity", "shapeOpacity")
+      this._Style(c, "Fill opacity", "fillOpacity", "Rectangles and ellipses")
+      this._Style(c, "Rectangle roundness", "Roundness", "0 square .. 10 fully round ends")
+      this._Style(c, "Connector start", "ConnectStart")
+      this._Style(c, "Connector end", "ConnectEnd")
+      this._Style(c, "Bracket form", "BracketForm", "Bracket (straight, triangle tip) or Brace (curly)")
+      this._Ini(c, "Use Bezier curve", S, "BendBezier", "check",
+         {Help: "Lines and arrows with one curve point: a parabola through it (on) or a cardinal curve (off). Two or more points always make a cardinal curve. A curved shape already drawn changes when it is next redrawn."})
+      this._Ini(c, "Scale line width with shape", Settings, "Scale_Freehand", "check",
+         {Help: "Also scale the line width when a line based shape is resized (new shapes)"})
 
       ;---- Default colors of each category
       c := "Default Colors"
       For cat in ["Arrows", "Shapes", "Free Hand", "Text", "Tags", "Magnify"]
          this._Add(c, cat, "Default Color", cat, cat = "Magnify" ? "0x404040" : "0xFF0000", "color",
             {Live: [S.CatColors, cat, "map"], Help: "Color of new " StrLower(cat) " shapes"})
-      this._Add(c, "Highlighter", "Highlight Shape", "Highlighter Color", "0xFFFF00", "color", {Live: [S, "highlightColor"]})
-      this._Add(c, "Other shapes", "Common Shape", "Default Shape Color", "0xFF0000", "color",
-         {Live: [S, "globalShapeColor"], Help: "Color of new shapes not in a category above, and of a category with no color set"})
+      this._Ini(c, "Highlighter", S, "highlightColor", "color")
+      this._Ini(c, "Other shapes", S, "globalShapeColor", "color",
+         {Help: "Color of new shapes not in a category above, and of a category with no color set"})
 
       ;---- Arrows
       c := "Arrows"
-      this._Style(c, "Thickness", "Arrow Shape", "Arrow Thickness", 5, "arrowLineThickness")
-      this._Style(c, "Opacity", "Arrow Shape", "Arrow Opacity", 255, "arrowOpacity")
+      this._Style(c, "Thickness", "arrowLineThickness")
+      this._Style(c, "Opacity", "arrowOpacity")
       ; The Arrow's style (both ends); Tapered is the tapered arrow tool, not a default
-      e := this._Style(c, "Arrow style", "Arrow Shape", "Arrow Style", "Flat Start", "ArrowStyle", "Both ends of new arrows (the shape bar's Style pictures)")
+      e := this._Style(c, "Arrow style", "ArrowStyle", "Both ends of new arrows (the shape bar's Style pictures)")
+      e.Def := "Flat Start"
       e.Values := []
       For name in LineShape.ArrowStyleNames
          If LineShape.ArrowStyles.Has(name)
             e.Values.Push(name)
-      this._Style(c, "Head size", "Arrow Shape", "Head Size", 1, "HeadSize", "Size of the head of arrows and tapered arrows, x the original (0.5 - 2)")
-      this._Style(c, "Arc arrow start", "Arrow Shape", "Arrow Start", "Flat", "ArrowStart")
-      this._Style(c, "Arc arrow end", "Arrow Shape", "Arrow End", "Arrow", "ArrowEnd")
-      this._Style(c, "Line type", "Arrow Shape", "Arrow Line Type", "Solid", "ArrowLineType")
-      this._Style(c, "Tapered arrow tail factor %", "Arrow Shape", "Tail Factor", 0, "TailFactor", "Width of the tapered arrow's flat tail, % of the shaft width at the head (0 = a point)")
-      this._Add(c, "Scale short arrows", "Arrow Shape", "Scale Short Arrows", 1, "check",
-         {Live: [S, "ScaleShortArrows"], Help: "Draw arrows, outlined and tapered arrows shorter than 2 head lengths thinner, so the head keeps its proportions. Their thickness setting is not changed."})
-      this._Style(c, "Arc arrow smoothing", "Arrow Shape", "Arrow Smoothing Factor", "High", "ArrowSmoothFactor")
+      this._Style(c, "Head size", "HeadSize", "Size of the head of arrows and tapered arrows, x the original (0.5 - 2)")
+      this._Style(c, "Arc arrow start", "ArrowStart")
+      this._Style(c, "Arc arrow end", "ArrowEnd")
+      this._Style(c, "Line type", "ArrowLineType")
+      this._Style(c, "Tapered arrow tail factor %", "TailFactor", "Width of the tapered arrow's flat tail, % of the shaft width at the head (0 = a point)")
+      this._Ini(c, "Scale short arrows", S, "ScaleShortArrows", "check",
+         {Help: "Draw arrows, outlined and tapered arrows shorter than 2 head lengths thinner, so the head keeps its proportions. Their thickness setting is not changed."})
+      this._Style(c, "Arc arrow smoothing", "ArrowSmoothFactor")
 
       ;---- Pens and highlighters
       c := "Pens & Highlighters"
-      this._Style(c, "Pen thickness", "Freehand Shape", "Pen Thickness", 3, "penLineThickness")
-      this._Style(c, "Wide pen thickness", "Freehand Shape", "Wide Pen Thickness", 14, "widePenThickness")
-      this._Style(c, "Pen opacity", "Freehand Shape", "Pen Opacity", 255, "penOpacity")
-      this._Style(c, "Pen line type", "Freehand Shape", "Pen Line Type", "Solid", "PenLineType")
-      this._Style(c, "Pen smoothing", "Freehand Shape", "Pen Smoothing Factor", "Low", "PenSmoothFactor")
-      this._Add(c, "Pen convert to shape", "Freehand Shape", "Pen Convert To Shape", 0, "check",
-         {Live: [S, "PenSnapShape"], Help: "A pen stroke that looks like a line, rectangle or ellipse becomes one. Highlighter, whiteout and smudge strokes are only straightened"})
-      this._Style(c, "Highlight / whiteout thickness", "Highlight Shape", "Highlight/Whiteout Factor", 18, "highLightThickness")
-      this._Style(c, "Highlight / whiteout smoothing", "Highlight Shape", "Highlight/Whiteout Smoothing Factor", "High", "HighlightSmoothFactor")
-      this._Style(c, "Highlighter opacity", "Highlight Shape", "Highlighter Opacity", 160, "highlightOpacity")
+      this._Style(c, "Pen thickness", "penLineThickness")
+      this._Style(c, "Wide pen thickness", "widePenThickness")
+      this._Style(c, "Pen opacity", "penOpacity")
+      this._Style(c, "Pen line type", "PenLineType")
+      this._Style(c, "Pen smoothing", "PenSmoothFactor")
+      this._Ini(c, "Pen convert to shape", S, "PenSnapShape", "check",
+         {Help: "A pen stroke that looks like a line, rectangle or ellipse becomes one. Highlighter, whiteout and smudge strokes are only straightened"})
+      this._Style(c, "Highlight / whiteout thickness", "highLightThickness")
+      this._Style(c, "Highlight / whiteout smoothing", "HighlightSmoothFactor")
+      this._Style(c, "Highlighter opacity", "highlightOpacity")
 
       ;---- Obscure and magnify
       c := "Obscure & Magnify"
-      this._Style(c, "Pixelate block size", "Obscure Shape", "Pixelate Block Size", 4, "PixelateBlockSize")
-      this._Style(c, "Blur amount", "Obscure Shape", "Blur Factor", 10, "BlurDivisor")
-      this._Add(c, "Keep redaction below other shapes", "Obscure Shape", "Redaction Below Shapes", 1, "check",
-         {Live: [S, "RedactBelow"], Help: "Whiteout, smudge, redact, pixelate and blur shapes always stay under the other shapes, so arrows and text drawn first stay visible. Turn off to cover other shapes with them."})
-      this._Style(c, "Magnifier form", "Magnify Shape", "Form", "Ellipse", "MagnifyForm")
-      this._Style(c, "Magnification", "Magnify Shape", "Magnification", 2, "MagnifyFactor")
-      this._Style(c, "Magnifier border width", "Magnify Shape", "Border Width", 3, "magnifyThickness")
-      this._Style(c, "Magnifier border opacity", "Magnify Shape", "Border Opacity", 255, "magnifyOpacity")
+      this._Style(c, "Pixelate block size", "PixelateBlockSize")
+      this._Style(c, "Blur amount", "BlurDivisor")
+      this._Ini(c, "Keep redaction below other shapes", S, "RedactBelow", "check",
+         {Help: "Whiteout, smudge, redact, pixelate and blur shapes always stay under the other shapes, so arrows and text drawn first stay visible. Turn off to cover other shapes with them."})
+      this._Style(c, "Magnifier form", "MagnifyForm")
+      this._Style(c, "Magnification", "MagnifyFactor")
+      this._Style(c, "Magnifier border width", "magnifyThickness")
+      this._Style(c, "Magnifier border opacity", "magnifyOpacity")
 
       ;---- Fill text (text, fill and arrow text)
       c := "Text: Fill"
-      this._Style(c, "Font", "Text", "Fill Font Name", "Tahoma", "FillFontName")
-      this._Style(c, "Font size", "Text", "Fill Font Size", 12, "FillFontSize")
-      this._Style(c, "Font style", "Text", "Fill Font Style", "Bold", "FillFontStyle")
-      this._Style(c, "Alignment", "Text", "Fill Text Alignment", "Center", "FillAlignment")
-      this._Style(c, "Text opacity (also outline text)", "Text", "Text Opacity", 255, "textOpacity", "Text, fill, arrow and outline text")
-      this._Style(c, "Fill opacity", "Text", "Fill Text Opacity", 192, "FTOpacity")
-      this._Style(c, "Border opacity", "Text", "Fill Text Border Opacity", 255, "FTOLOpacity")
-      this._Style(c, "Border around text", "Text", "Rectangle Around Text", "None", "FillOutline")
-      this._Style(c, "Border width %", "Text", "Fill Text Border Percent", 15, "FTOLFactor", "Percent of the font size")
-      this._Style(c, "Padding %", "Text", "Fill Text Padding Percent", 30, "FTPadding", "Space from the text to the border, percent of the font size")
-      this._Add(c, "Border color", "Text", "Fill Text Border Color", -1, "color",
-         {Live: [T, "BDColor"], Blank: "-1 = the text color"})
-      this._Style(c, "Fill with the border color", "Text", "Fill Text With Border Color", 0, "FillBorder", "Off: fill with the color of the snip under the text")
+      this._Style(c, "Font", "FillFontName")
+      this._Style(c, "Font size", "FillFontSize")
+      this._Style(c, "Font style", "FillFontStyle")
+      this._Style(c, "Alignment", "FillAlignment")
+      this._Style(c, "Text opacity (also outline text)", "textOpacity", "Text, fill, arrow and outline text")
+      this._Style(c, "Fill opacity", "FTOpacity")
+      this._Style(c, "Border opacity", "FTOLOpacity")
+      this._Style(c, "Border around text", "FillOutline")
+      this._Style(c, "Border width %", "FTOLFactor", "Percent of the font size")
+      this._Style(c, "Padding %", "FTPadding", "Space from the text to the border, percent of the font size")
+      this._Ini(c, "Border color", T, "BDColor", "color",
+         {Blank: "-1 = the text color"})
+      this._Style(c, "Fill with the border color", "FillBorder", "Off: fill with the color of the snip under the text")
 
       ;---- Outline text
       c := "Text: Outline"
-      this._Style(c, "Font", "Text", "Outline Font Name", "Verdana", "OLFontName")
-      this._Style(c, "Font size", "Text", "Outline Font Size", 15, "OLFontSize")
-      this._Style(c, "Font style", "Text", "Outline Font Style", "Bold", "OLFontStyle")
-      this._Style(c, "Alignment", "Text", "Outline Font Alignment", "Left", "OLAlignment")
-      this._Style(c, "Edge opacity", "Text", "Outline Edge Opacity", 160, "OLOpacity")
-      this._Style(c, "Outline width %", "Text", "Outline Width Percent", 16, "OLFillThickness")
-      this._Style(c, "Edge blur", "Text", "Outline Blur Value", 1, "OLBlur")
+      this._Style(c, "Font", "OLFontName")
+      this._Style(c, "Font size", "OLFontSize")
+      this._Style(c, "Font style", "OLFontStyle")
+      this._Style(c, "Alignment", "OLAlignment")
+      this._Style(c, "Edge opacity", "OLOpacity")
+      this._Style(c, "Outline width %", "OLFillThickness")
+      this._Style(c, "Edge blur", "OLBlur")
 
       ;---- Tags (numbered markers)
       c := "Text: Tags"
-      this._Style(c, "Font", "Text", "Tag Font Name", "Tahoma", "TagFontName")
-      this._Style(c, "Font size", "Text", "Tag Font Size", 15, "TagFontSize")
-      this._Style(c, "Font style", "Text", "Tag Font Style", "Bold", "TagFontStyle")
-      this._Style(c, "Center opacity", "Text", "Tag Center Opacity", 160, "TCOpacity")
-      this._Style(c, "Number scheme", "Text", "Tag Scheme", "Numbers", "TagScheme")
-      this._Style(c, "Border width %", "Text", "Tag Border Percent", 0, "TagBDWidth", "Ring outside the tag, percent of the font size (0 = no border)")
-      this._Add(c, "Border color", "Text", "Tag Border Color", -1, "color",
-         {Live: [T, "TagBDColor"], Blank: "-1 = the number's color (black or white)"})
-      this._Style(c, "Border opacity", "Text", "Tag Border Opacity", 255, "TagBDOpacity")
+      this._Style(c, "Font", "TagFontName")
+      this._Style(c, "Font size", "TagFontSize")
+      this._Style(c, "Font style", "TagFontStyle")
+      this._Style(c, "Center opacity", "TCOpacity")
+      this._Style(c, "Number scheme", "TagScheme")
+      this._Style(c, "Border width %", "TagBDWidth", "Ring outside the tag, percent of the font size (0 = no border)")
+      this._Ini(c, "Border color", T, "TagBDColor", "color",
+         {Blank: "-1 = the number's color (black or white)"})
+      this._Style(c, "Border opacity", "TagBDOpacity")
 
       ;---- Optional modules' own categories and rows (AddOns.AddSettings)
       For fn in AddOns.SettingsBuilders
          fn(this)
+      this.iniRows := 0
    }
    /**
     * Add a row for an optional module (AddOns.AddSettings): the same arguments and options
@@ -338,13 +348,32 @@ Class SettingsEditor {
       Return e
    }
    /**
+    * Add a setting of a class's IniRows list
+    * @param {String} cat - category
+    * @param {String} title - row text
+    * @param {Class} owner - class with the setting
+    * @param {String} prop - its property, also the running value (Live) unless opt.Restart
+    * @param {String} type - see Build
+    * @param {Object} [opt] - see Build
+    * @returns {Object} the entry
+    */
+   Static _Ini(cat, title, owner, prop, type, opt := {}) {
+      row := this.iniRows[owner.Prototype.__Class "." prop]
+      If NOT opt.HasOwnProp("Restart")
+         opt.Live := [owner, prop]
+      Return this._Add(cat, title, row[2], row[3], row[4], type, opt)
+   }
+   /**
     * Add a shape style default (ShapeStyles table): its owner and property, value list or range
+    * @param {String} cat - category
+    * @param {String} title - row text
     * @param {String} styleKey - ShapeStyles key (also the static property of Shapes/TextShape)
     * @param {String} [help]
+    * @returns {Object} the entry
     */
-   Static _Style(cat, title, sec, key, def, styleKey, help := "") {
+   Static _Style(cat, title, styleKey, help := "") {
       d := ShapeStyles.Def(styleKey)
-      opt := {Live: [d.Owner, styleKey], Help: help}
+      opt := {Help: help}
       Switch {
          Case d.Unit = "check":
             type := "check"
@@ -355,7 +384,7 @@ Class SettingsEditor {
          Default:
             type := "choice", opt.Values := d.Values
       }
-      Return this._Add(cat, title, sec, key, def, type, opt)
+      Return this._Ini(cat, title, d.Owner, styleKey, type, opt)
    }
 
    ;----------------------------------------------------------------------

@@ -64,10 +64,8 @@ Class SnipDock extends DrawnBar {
    Static hWnd     := 0
    ; Minimized snips, newest first: {Snip, hWnd, Label, Tip, hThumb, TW, TH, MadeScale}
    Static Entries  := []
-   Static Enabled  := Integer(IniReadValue("Snip Dock", "Enabled", 1))
-   Static ThumbW   := Integer(IniReadValue("Snip Dock", "Thumbnail Width", 160))   ; px at 96 DPI
-   ; History files listed: modified in the last N days (0 = none, 1 = today, 2 = today or yesterday...)
-   Static HistDays := Max(0,Integer(IniReadValue("Snip Dock", "History Days", 1)))
+   ; Read from the ini file (IniRows)
+   Static Enabled := "", ThumbW := "", HistDays := ""
    Static Edge     := IniReadValue("Snip Dock", "Edge", "Right")                   ; Left/Right
    ; A point on the dock's monitor ("" = the monitor under the mouse when it first shows)
    Static MonX     := IniReadValue("Snip Dock", "Monitor X", "")
@@ -106,9 +104,24 @@ Class SnipDock extends DrawnBar {
    ]
    Static _searchRect := 0   ; where the box goes, in dock coordinates (set by _Layout)
 
+   /**
+    * This class's settings in the ini file: see Settings.Load
+    * @returns {Array} of rows [property, section, key, default, options]
+    */
+   Static IniRows() => [
+      ["Enabled",  "Snip Dock", "Enabled", 1, "int"],
+      ["ThumbW",   "Snip Dock", "Thumbnail Width", 160, "int keep"],   ; px at 96 DPI
+      ; History files listed: modified in the last N days (0 = none, 1 = today, 2 = today or yesterday...)
+      ["HistDays", "Snip Dock", "History Days", 1, "int keep"]
+   ]
+   /**
+    * Read the settings and the pins, and set up the timers and tray icon messages
+    */
    Static __New() {
       If (this != SnipDock)
          Return
+      Settings.Load(this)
+      this.HistDays := Max(0, this.HistDays)
       this._searchTimer  := this._RunSearch.Bind(this)
       this._thumbTimer   := this._MakeNext.Bind(this)
       this._refreshTimer := this._Refresh.Bind(this)

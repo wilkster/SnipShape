@@ -21,47 +21,68 @@
 ;        will have to deal with irregular shpes though
 Class TextShape extends CommonShape {
 ; @ lint-disable class-non-dynamic-member-check
-   Static TagFontName     := IniReadValue("Text", "Tag Font Name", "Tahoma")
-   Static TagFontStyle    := IniReadValue("Text", "Tag Font Style", "Bold")
-   Static TagFontSize     := IniReadValue("Text", "Tag Font Size", 15)
-   Static TCOpacity       := IniReadValue("Text", "Tag Center Opacity", 160)
-   ; Tag border, a ring outside the circle (and its callout tail): width as % of the font
-   ; size (0 = none), color (RGB; -1 = the number's color, black or white: the default)
-   ; and opacity.
-   ; On the shape bar it shares the cells of fill text's border (Params FTOLFactor,
-   ; BDColor, FTOLOpacity) but has its own properties and defaults.
-   Static TagBDWidth      := IniReadValue("Text", "Tag Border Percent", 0)
-   Static TagBDColor      := IniReadValue("Text", "Tag Border Color", -1)
-   Static TagBDOpacity    := IniReadValue("Text", "Tag Border Opacity", 255)
-   ; Label scheme for new numbered tags: Numbers, Upper Case, Lower Case, Roman
-   Static TagScheme       := IniReadValue("Text", "Tag Scheme", "Numbers")
-
-   Static FillFontName    := IniReadValue("Text", "Fill Font Name", "Tahoma")
-   Static FillFontStyle   := IniReadValue("Text", "Fill Font Style", "Bold")
-   Static FillAlignment   := IniReadValue("Text", "Fill Text Alignment", "Center")
-   Static FillFontSize    := IniReadValue("Text", "Fill Font Size", 12)
-   Static FTOpacity       := IniReadValue("Text", "Fill Text Opacity", 192)
-   Static FTOLOpacity     := IniReadValue("Text", "Fill Text Border Opacity", 255)
-   Static FillOutline     := IniReadValue("Text", "Rectangle Around Text", "None")
-   ; Fill text and arrow text, as % of the font size: the border width, and the space
-   ; from the text to the inner edge of the border (independent of each other; the
-   ; border grows outward)
-   Static FTOLFactor      := IniReadValue("Text", "Fill Text Border Percent", 15)
-   Static FTPadding       := IniReadValue("Text", "Fill Text Padding Percent", 30)
-   ; Border color of fill and arrow text (RGB); -1 = the text color
-   Static BDColor         := IniReadValue("Text", "Fill Text Border Color", -1)
-   ; Fill and arrow text: 1 = fill with the border color and draw no border, 0 = fill with
-   ; the color of the snip under the text (both at Fill Opacity)
-   Static FillBorder      := IniReadValue("Text", "Fill Text With Border Color", 0)
-
-   Static OLFontName      := IniReadValue("Text", "Outline Font Name", "Verdana")
-   Static OLFontStyle     := IniReadValue("Text", "Outline Font Style", "Bold")
-   Static OLAlignment     := IniReadValue("Text", "Outline Font Alignment", "Left")
-   Static OLFontSize      := IniReadValue("Text", "Outline Font Size", 15)
-   Static OLOpacity       := IniReadValue("Text", "Outline Edge Opacity", 160)
-   Static OLFillThickness := IniReadValue("Text", "Outline Width Percent",16)
-   Static OLBlur          := IniReadValue("Text", "Outline Blur Value",1)
-   Static textOpacity     := IniReadValue("Text", "Text Opacity", 0xFF)
+   ; Defaults of new text shapes, read from the ini file (IniRows)
+   Static TagFontName := "", TagFontStyle := "", TagFontSize := "", TCOpacity := ""
+   Static TagBDWidth := "", TagBDColor := ""
+   Static TagBDOpacity := "", TagScheme := ""
+   Static FillFontName := "", FillFontStyle := "", FillAlignment := "", FillFontSize := ""
+   Static FTOpacity := "", FTOLOpacity := ""
+   Static FillOutline := "", FTOLFactor := "", FTPadding := "", BDColor := "", FillBorder := ""
+   Static OLFontName := "", OLFontStyle := "", OLAlignment := "", OLFontSize := "", OLOpacity := ""
+   Static OLFillThickness := ""
+   Static OLBlur := "", textOpacity := ""
+   /**
+    * This class's settings in the ini file: see Settings.Load
+    * @returns {Array} of rows [property, section, key, default, options]
+    */
+   Static IniRows() => [
+      ["TagFontName",      "Text", "Tag Font Name", "Tahoma"],
+      ["TagFontStyle",     "Text", "Tag Font Style", "Bold"],
+      ["TagFontSize",      "Text", "Tag Font Size", 15],
+      ["TCOpacity",        "Text", "Tag Center Opacity", 160],
+      ; Tag border, a ring outside the circle (and its callout tail): width as % of the font
+      ; size (0 = none), color (RGB; -1 = the number's color, black or white: the default)
+      ; and opacity.
+      ; On the shape bar it shares the cells of fill text's border (Params FTOLFactor,
+      ; BDColor, FTOLOpacity) but has its own properties and defaults.
+      ["TagBDWidth",       "Text", "Tag Border Percent", 0],
+      ["TagBDColor",       "Text", "Tag Border Color", -1],
+      ["TagBDOpacity",     "Text", "Tag Border Opacity", 255],
+      ; Label scheme for new numbered tags: Numbers, Upper Case, Lower Case, Roman
+      ["TagScheme",        "Text", "Tag Scheme", "Numbers"],
+      ["FillFontName",     "Text", "Fill Font Name", "Tahoma"],
+      ["FillFontStyle",    "Text", "Fill Font Style", "Bold"],
+      ["FillAlignment",    "Text", "Fill Text Alignment", "Center"],
+      ["FillFontSize",     "Text", "Fill Font Size", 12],
+      ["FTOpacity",        "Text", "Fill Text Opacity", 192],
+      ["FTOLOpacity",      "Text", "Fill Text Border Opacity", 255],
+      ["FillOutline",      "Text", "Rectangle Around Text", "None"],
+      ; Fill text and arrow text, as % of the font size: the border width, and the space
+      ; from the text to the inner edge of the border (independent of each other; the
+      ; border grows outward)
+      ["FTOLFactor",       "Text", "Fill Text Border Percent", 15],
+      ["FTPadding",        "Text", "Fill Text Padding Percent", 30],
+      ; Border color of fill and arrow text (RGB); -1 = the text color
+      ["BDColor",          "Text", "Fill Text Border Color", -1],
+      ; Fill and arrow text: 1 = fill with the border color and draw no border, 0 = fill with
+      ; the color of the snip under the text (both at Fill Opacity)
+      ["FillBorder",       "Text", "Fill Text With Border Color", 0],
+      ["OLFontName",       "Text", "Outline Font Name", "Verdana"],
+      ["OLFontStyle",      "Text", "Outline Font Style", "Bold"],
+      ["OLAlignment",      "Text", "Outline Font Alignment", "Left"],
+      ["OLFontSize",       "Text", "Outline Font Size", 15],
+      ["OLOpacity",        "Text", "Outline Edge Opacity", 160],
+      ["OLFillThickness",  "Text", "Outline Width Percent", 16],
+      ["OLBlur",           "Text", "Outline Blur Value", 1],
+      ["textOpacity",      "Text", "Text Opacity", 0xFF]
+   ]
+   /**
+    * Read the settings
+    */
+   Static __New() {
+      If (this = TextShape)
+         Settings.Load(this)
+   }
    /**
     * Initialize instance properties unique to text shapes.
     * Called on creation; sets source type, default font, alignment, color, and opacity values.

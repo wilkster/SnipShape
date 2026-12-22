@@ -439,6 +439,71 @@ Class FileObject {
       Info.FTPadding := emPx ? Round(Round(emPx * Info.FTOLFactor) * n / emPx, 2) : 0
    }
    /**
+    * Bring the info of a shape saved by an older version up to date: retired shapes become
+    * their replacement, and a property that didn't exist yet gets the value that looks as
+    * the shape did then (not the current default). A new property with a changed look goes
+    * here. (LineType is in _RecreateShape: which shapes have one is known from the shape.)
+    * @param {GuiSnip} SnipObj - Snip the shape goes on (for its DPI)
+    * @param {Object} Info - Saved shape info (changed)
+    */
+   Static _UpgradeInfo(SnipObj, Info) {
+      ; Retired square rectangle: now a rectangle with Roundness 0. Rounded ones saved
+      ; before Roundness existed had the look of 2.
+      If (Info.Shape = Shapes.SHAPE_RECT)
+         Info.Shape := Shapes.SHAPE_RORECT, Info.Roundness := 0
+      Else If (Info.Shape = Shapes.SHAPE_RORECT)
+         Info.Roundness ??= 2
+      ; Retired double arrow: now an arrow with a head at the start. Arrows saved
+      ; before ArrowStart existed had a flat start.
+      If (Info.Shape = Shapes.SHAPE_ODARROW)
+         Info.Shape := Shapes.SHAPE_OARROW, Info.ArrowStart := "Arrow"
+      Else If (Info.Shape = Shapes.SHAPE_OARROW)
+         Info.ArrowStart ??= "Flat"
+      ; Arc arrows saved before they had a Start had a triangle start
+      Else If (Info.Shape = Shapes.SHAPE_ARCARROW)
+         Info.ArrowStart ??= "Pointed"
+      ; Arrows saved before they had an End choice had a filled head
+      If (Info.Shape = Shapes.SHAPE_OARROW OR Info.Shape = Shapes.SHAPE_ARCARROW)
+         Info.ArrowEnd ??= "Arrow"
+      ; Connectors saved before they had a choice of ends had circles at both
+      If (Info.Shape = Shapes.SHAPE_CONNECT)
+         Info.ConnectStart ??= "Circle", Info.ConnectEnd ??= "Circle"
+      ; Tapered arrows saved before Tail Factor had a pointed tail
+      If (Info.Shape = Shapes.SHAPE_TAPARROW)
+         Info.TailFactor ??= 0
+      ; Arrows and tapered arrows saved before Head Size had the original head
+      If (Info.Shape = Shapes.SHAPE_OARROW OR Info.Shape = Shapes.SHAPE_TAPARROW)
+         Info.HeadSize ??= 1
+      ; Lines/arrows bent before they had curve points: the one Bend point
+      ; (BendT along, BendD across) is curve point 1
+      If (Info.HasOwnProp("BendD")) {
+         If (IsNumber(Info.BendD) AND Info.BendD != 0 AND NOT Info.HasOwnProp("CurvePts"))
+            Info.CurvePts := [[IsNumber(Info.BendT ?? "") ? Info.BendT : 0.5, Info.BendD]]
+         Info.DeleteProp("BendD")
+         If (Info.HasOwnProp("BendT"))
+            Info.DeleteProp("BendT")
+      }
+      ; Fill and arrow text saved before the border and padding were % of the font
+      ; size (FTOLFactor, FTPadding)
+      If (NOT Info.HasOwnProp("FTOLFactor") AND (Info.Shape = Shapes.SHAPE_FILLTEXT
+          OR Info.Shape = Shapes.SHAPE_LEFTARROWTEXT OR Info.Shape = Shapes.SHAPE_RIGHTARROWTEXT))
+         this._OldTextBorder(SnipObj, Info)
+      ; On text, shapeThickness is the font size (TextShape.ShapeThickness) and old
+      ; files saved the line thickness there: the font comes from _fontSize only
+      If (Info.Source = "Text" AND Info.HasOwnProp("shapeThickness"))
+         Info.DeleteProp("shapeThickness")
+      ; Text saved before it had a border color: the border is the text color
+      ; or a choice of fill: the fill is the color under it
+      If (Info.Source = "Text")
+         Info.BDColor ??= -1, Info.FillBorder ??= 0
+      ; Tags saved before they had a border: none
+      If (Info.Shape = Shapes.SHAPE_TAG)
+         Info.TagBDWidth ??= 0
+      ; Brackets saved before they had a form were straight (not the current default)
+      If (Info.Shape = Shapes.SHAPE_BRACKET)
+         Info.BracketForm ??= "Bracket"
+   }
+   /**
     * Recreate a saved or copied shape on a snip
     * @param {GuiSnip} SnipObj Snip Object just created
     * @param Info Info Object with information how to create the shape
@@ -478,58 +543,7 @@ Class FileObject {
             If (Info.hasProp("Points")) {
                Info.Points := Bitmap.Base64ToBinary(Info.Points)
             }
-            ; Retired square rectangle: now a rectangle with Roundness 0. Rounded ones saved
-            ; before Roundness existed had the look of 2.
-            If (Info.Shape = Shapes.SHAPE_RECT)
-               Info.Shape := Shapes.SHAPE_RORECT, Info.Roundness := 0
-            Else If (Info.Shape = Shapes.SHAPE_RORECT)
-               Info.Roundness ??= 2
-            ; Retired double arrow: now an arrow with a head at the start. Arrows saved
-            ; before ArrowStart existed had a flat start.
-            If (Info.Shape = Shapes.SHAPE_ODARROW)
-               Info.Shape := Shapes.SHAPE_OARROW, Info.ArrowStart := "Arrow"
-            Else If (Info.Shape = Shapes.SHAPE_OARROW)
-               Info.ArrowStart ??= "Flat"
-            ; Arc arrows saved before they had a Start had a triangle start
-            Else If (Info.Shape = Shapes.SHAPE_ARCARROW)
-               Info.ArrowStart ??= "Pointed"
-            ; Arrows saved before they had an End choice had a filled head
-            If (Info.Shape = Shapes.SHAPE_OARROW OR Info.Shape = Shapes.SHAPE_ARCARROW)
-               Info.ArrowEnd ??= "Arrow"
-            ; Connectors saved before they had a choice of ends had circles at both
-            If (Info.Shape = Shapes.SHAPE_CONNECT)
-               Info.ConnectStart ??= "Circle", Info.ConnectEnd ??= "Circle"
-            ; Tapered arrows saved before Tail Factor had a pointed tail
-            If (Info.Shape = Shapes.SHAPE_TAPARROW)
-               Info.TailFactor ??= 0
-            ; Arrows and tapered arrows saved before Head Size had the original head
-            If (Info.Shape = Shapes.SHAPE_OARROW OR Info.Shape = Shapes.SHAPE_TAPARROW)
-               Info.HeadSize ??= 1
-            ; Lines/arrows bent before they had curve points: the one Bend point
-            ; (BendT along, BendD across) is curve point 1
-            If (Info.HasOwnProp("BendD")) {
-               If (IsNumber(Info.BendD) AND Info.BendD != 0 AND NOT Info.HasOwnProp("CurvePts"))
-                  Info.CurvePts := [[IsNumber(Info.BendT ?? "") ? Info.BendT : 0.5, Info.BendD]]
-               Info.DeleteProp("BendD")
-               If (Info.HasOwnProp("BendT"))
-                  Info.DeleteProp("BendT")
-            }
-            ; Fill and arrow text saved before the border and padding were % of the font
-            ; size (FTOLFactor, FTPadding)
-            If (NOT Info.HasOwnProp("FTOLFactor") AND (Info.Shape = Shapes.SHAPE_FILLTEXT
-                OR Info.Shape = Shapes.SHAPE_LEFTARROWTEXT OR Info.Shape = Shapes.SHAPE_RIGHTARROWTEXT))
-               FileObject._OldTextBorder(SnipObj, Info)
-            ; On text, shapeThickness is the font size (TextShape.ShapeThickness) and old
-            ; files saved the line thickness there: the font comes from _fontSize only
-            If (Info.Source = "Text" AND Info.HasOwnProp("shapeThickness"))
-               Info.DeleteProp("shapeThickness")
-            ; Text saved before it had a border color: the border is the text color
-            ; or a choice of fill: the fill is the color under it
-            If (Info.Source = "Text")
-               Info.BDColor ??= -1, Info.FillBorder ??= 0
-            ; Tags saved before they had a border: none
-            If (Info.Shape = Shapes.SHAPE_TAG)
-               Info.TagBDWidth ??= 0
+            this._UpgradeInfo(SnipObj, Info)
             ; Saved at another DPI: same pixel size here (border, padding and callout tip
             ; width are relative to the font size, so they follow)
             If (Info.Source = "Text" AND dpiRatio != 1 AND IsNumber(Info._fontSize ?? ""))
@@ -538,9 +552,6 @@ Class FileObject {
             ; Shapes saved before they had a line type were solid (not the current default)
             If (CloneObj.HasOwnProp("LineType"))
                Info.LineType ??= "Solid"
-            ; Brackets saved before they had a form were straight (not the current default)
-            If (Info.Shape = Shapes.SHAPE_BRACKET)
-               Info.BracketForm ??= "Bracket"
 
          Default:
             warning("Unknwon Shape Source " Info.Source)

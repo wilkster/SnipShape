@@ -65,6 +65,31 @@ Class Snips {
       If (entry.Icon != "")
          this.TrayMenu.SetEntryIcon(label, entry.Icon)
    }
+   ; Read from the ini file (IniRows)
+   Static autoSaveToFile := "", minimizeOnSnip := "", confirmClose := "", dimScreen := ""
+   Static snipGuides := "", captureStatic := ""
+   Static topMost := "", SaveSidecar := "", UpdateClipboard := "", noBitmapClip := ""
+   Static ExportEdge := ""
+   /**
+    * This class's settings in the ini file: see Settings.Load
+    * @returns {Array} of rows [property, section, key, default, options]
+    */
+   Static IniRows() => [
+      ["autoSaveToFile",  "Snips", "Auto Save Clips to File", 0],
+      ["minimizeOnSnip",  "Snips", "Minimize On Snip to File", 0],
+      ["confirmClose",    "Snips", "Confirm Snip Close if it has Shapes", 1],
+      ["dimScreen",       "Snips", "Dim Screen When Selecting", 0],
+      ["snipGuides",      "Snips", "Snip Guides When Selecting", 0],
+      ["AspectText",      "Snips", "Aspect Ratios", this.DefaultRatios, "nosave"],
+      ["captureStatic",   "Snips", "Capture Static Screen", 0],
+      ["topMost",         "Snips", "Keep Snip Always On Top", 1],
+      ["SaveSidecar",     "Snips", "Allow Edits to Shapes on Saved Snips", 1],
+      ["UpdateClipboard", "Snips", "Auto Update Clipboard", 0],
+      ["noBitmapClip",    "Snips", "Include Metafile in Clipboard", 1],
+      ; Edge added to exported pictures (copy, save, drag, upload) of snips without their
+      ; own choice (GuiSnip.ExportEdge): None, Border or Shadow
+      ["ExportEdge",      "Snips", "Export Edge", "None"]
+   ]
    ; guiSnips Database Related
    /**
     * Read in the settings and add some tray menu run-time settings
@@ -72,22 +97,9 @@ Class Snips {
    Static __New() {
       logGDI("Building Snip Menus")
 
-      this.autoSaveToFile  := IniReadValue("Snips", "Auto Save Clips to File", false)
-      this.minimizeOnSnip  := IniReadValue("Snips", "Minimize On Snip to File", false)
-      this.confirmClose    := IniReadValue("Snips", "Confirm Snip Close if it has Shapes", true)
-      this.dimScreen       := IniReadValue("Snips", "Dim Screen When Selecting", false)
-      this.snipGuides      := IniReadValue("Snips", "Snip Guides When Selecting", false)
-      this.AspectText      := IniReadValue("Snips", "Aspect Ratios", this.DefaultRatios)
-      this.captureStatic   := IniReadValue("Snips", "Capture Static Screen", false)
-      this.topMost         := IniReadValue("Snips", "Keep Snip Always On Top", true)
+      Settings.Load(this)
       this.updateInterval  := 10
-      this.SaveSidecar     := IniReadValue("Snips", "Allow Edits to Shapes on Saved Snips", true)
-
-      this.UpdateClipboard := IniReadValue("Snips", "Auto Update Clipboard", false)
-      this.noBitmapClip    := IniReadValue("Snips", "Include Metafile in Clipboard", false)
-      ; Edge added to exported pictures (copy, save, drag, upload) of snips without their
-      ; own choice (GuiSnip.ExportEdge): None, Border or Shadow
-      this.ExportEdge      := this.ValidEdge(IniReadValue("Snips", "Export Edge", "None")) || "None"
+      this.ExportEdge      := this.ValidEdge(this.ExportEdge) || "None"
 
       ; +E0x20 doesn't trigger cursor
       ; WS_EX_LAYERED     := +E0x80000 - required for DrawBorder,                                         helps with dragging text around also
