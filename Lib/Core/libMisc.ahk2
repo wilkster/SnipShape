@@ -10,6 +10,18 @@
 ;======================================================================
 ;     M I S C   F U N C T I O N S    B E L O W
 ;======================================================================
+; Sections, in order (put a new function in its section):
+; - Menus
+; - Windows
+; - Shape windows: Z-order on a snip
+; - Mouse
+; - Monitors and DPI
+; - Theme (dark/light mode, window corners and backdrop)
+; - Color
+; - Numbers, angles and rectangles
+; - Logging and notifications
+; - Text, files, objects and system
+; - Classes
 ;======================================================================
 ; Menu helpers (added to every Menu and MenuBar)
 ;======================================================================
@@ -26,7 +38,7 @@ Menu.Prototype.DefineProp("IconFile", { Call: (m, name) => name })
  * @param {Menu} this - the menu (called as a method)
  * @param {String} Title - item text
  * @param {Func|Menu} Callback - function called when the item is picked, or a submenu
- * @param {String} [Icon] - icon file, as SetEntryIcon takes it. An icon that can't be
+ * @param {String} [Icon=""] - icon file, as SetEntryIcon takes it. An icon that can't be
  *   loaded is logged (LogMissingAsset) and the item is added without it.
  * @param {Integer} [IconNumber] - icon number in a multi-icon file (SetIcon's IconNumber)
  * @returns {Menu} the menu, so calls can be chained
@@ -87,195 +99,6 @@ LogMissingAsset(file, what := "picture") {
          "`n`nReinstall SnipShape or put the files back in the assets folder.", "SnipShape", 0x40030)
    }
 }
-;======================================================================
-; Theme Related
-;======================================================================
-/*
-   Does the window also need WS_EX_NOREDIRECTIONBITMAP
-*/
-/**
- * Apply the Mica backdrop effect to a window (Windows 11)
- * @param hWnd Handle to the window
- */
-Mica11Backdrop(hWnd) {
-   bd := 2
-   DllCall("dwmapi\DwmSetWindowAttribute"
-      , "Ptr", hWnd
-      , "UInt", 38 ; 38 or 1029
-      , "Int*", bd
-      , "UInt", 4)
-
-}
-/**
- * Return the current them in use, 1 = dark mode
-*/
-GetWindowsTheme() {
-   Static uxtheme := DllCall("kernel32\GetModuleHandle", "Str", "uxtheme", "Ptr")
-   Return DllCall(GetProcAddress(uxtheme, 132), "Int")
-}
-/**
- * Background of the script's own popups and bars, close to that of the Windows menus
- * @returns {Integer} RGB for the current light or dark theme
- */
-MenuBackColor() => GetWindowsTheme() ? 0x2C2C2C : 0xF9F9F9
-/**
- * Highlight under the mouse on MenuBackColor
- * @returns {Integer} RGB for the current light or dark theme
- */
-MenuHoverColor() => GetWindowsTheme() ? 0x484848 : 0xE0E0E0
-/**
- * 
- * @param {Integer} how  0=Default  1=AllowDark  2=ForceDark  3=ForceLight  4=Max
- * @returns {unset?} 
- */
-SetWindowsTheme(how := 0) {
-   uxtheme := DllCall("kernel32\GetModuleHandle", "str", "uxtheme", "ptr")
-   SetPreferredAppMode := GetProcAddress(uxtheme, 135)	; ordinal = 135 in 1903+ AllowDarkModeForApp->SetPreferredAppMode
-   FlushMenuThemes := GetProcAddress(uxtheme, 136)	; ordinal = 136
-   ;0=Default  1=AllowDark  2=ForceDark  3=ForceLight  4=Max
-   DllCall(SetPreferredAppMode, "int", how)	; Allow Dark
-   DllCall(FlushMenuThemes)
-}
-/**
- * Round the corners around the GUI for windows 10, after posting GUI.
- * 
- * Should not be used if borders are enabled since they will be cutoff in the corners.
- * @param hWnd - Handle to window to operate on
- * @param type - 0 - system decide, 1 - square, 2 - larger radius, 3 - small radius
- */
-win11RoundCorners(hWnd, type:=3) {
-   static WinVer := StrSplit(A_OSVersion, ".")[3] < 22000 ? 10 : 11
-   if (WinVer > 10)
-      DllCall("Dwmapi\DwmSetWindowAttribute", "Ptr", hWnd, "UInt", 33, "UInt*", type, "UInt", 4)
-   else
-      win10RoundCorners(hWnd)
-}
-/**
- * Round the corners of Windows 10 windows by setting a windows region
- * @param hWnd - Handle to window to operate on
- * @param {Integer} Scale 
- */
-win10RoundCorners(hWnd, Scale := 1) {
-   Static CRadius := 4
-   static WinVer := StrSplit(A_OSVersion, ".")[3] < 22000 ? 10 : 11
- 
-   if (WinVer < 11) {
-      try {
-         WinGetPos(, , &W, &H, hWnd)
-         radius := round(CRadius * Scale)
-         WinSetRegion("0-0 W" W + 1 " H" H + 1 " R" radius "-" radius, hWnd)
-      } catch as e {
-         OutputDebug("Error:" e.Message ", at " e.What " line " e.Line)
-      }
-   }
-}
-
-;======================================================================
-; Window Related
-;======================================================================
-/**
- * Enumerate all child windows of a parent window
- * @param hWnd Handle to the parent window
- * @param mcb Callback function pointer for each child window
- * @param params Optional parameter passed to the callback
- * @returns {Integer} Non-zero if successful
- */
-EnumChildWindows(hWnd, mcb, params := 0) => DllCall("User32.dll\EnumChildWindows", "Ptr", hWnd, "Ptr", mcb, "Ptr", params)
-/**
- * Check whether a window is visible
- * @param hwndTry Handle to the window to check
- * @returns {Integer} Non-zero if the window is visible
- */
-IsWindowVisible(hwndTry) => DllCall("User32.dll\IsWindowVisible", "Ptr", hwndTry)
-/**
- * Check whether a window exists
- * @param hwndTry Handle to the window to check
- * @returns {Integer} Non-zero if the window exists
- */
-IsWindow(hwndTry) => DllCall("User32.dll\IsWindow", "Ptr", hwndTry)
-/**
- * Check whether DWM hides (cloaks) a window that otherwise reports as visible:
- * windows on another virtual desktop, suspended UWP apps
- * @param hWnd Handle to the window
- * @returns {Integer} Non-zero if the window is cloaked
- */
-IsWindowCloaked(hWnd) {
-   cloaked := 0
-   DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hWnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4) ; DWMWA_CLOAKED
-   Return cloaked
-}
-/**
- * The child window of a parent at a screen point (one level down only)
- * @param hParent Handle to the parent window
- * @param X Screen X coordinate
- * @param Y Screen Y coordinate
- * @param flags CWP_ flags (default CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT)
- * @returns {Ptr} The child at the point, hParent if no child is there, 0 if the point is outside hParent
- */
-ChildWindowFromPointEx(hParent, X, Y, flags := 0x5) {
-   pt := (Y << 32) | (X & 0xFFFFFFFF)   ; POINT by value
-   DllCall("User32\ScreenToClient", "Ptr", hParent, "Int64*", &pt)
-   Return DllCall("User32\ChildWindowFromPointEx", "Ptr", hParent, "Int64", pt, "UInt", flags, "Ptr")
-}
-/**
- * The window class name of any window, a child control included
- * @param hWnd Handle to the window
- * @returns {String} Class name, "" if the window is gone
- */
-GetClassName(hWnd) {
-   buf := Buffer(512)
-   n := DllCall("User32\GetClassName", "Ptr", hWnd, "Ptr", buf, "Int", 256)
-   Return n ? StrGet(buf, n) : ""
-}
-/**
- * Send a string to another program's window in a WM_COPYDATA message
- * (SendMessageTimeout, so a hung receiver doesn't hold us)
- * @param hWnd Window to send to (may be hidden)
- * @param Text String to send (sent with its null terminator)
- * @param dwData Tag the receiver checks
- * @param Timeout Milliseconds to wait for the answer
- * @returns {Integer} The receiver's answer, 0 on a timeout or failure
- */
-SendCopyData(hWnd, Text, dwData := 0, Timeout := 3000) {
-   cds := Buffer(A_PtrSize * 3, 0)   ; COPYDATASTRUCT: dwData, cbData, lpData
-   NumPut("UPtr", dwData, cds, 0)
-   NumPut("UInt", (StrLen(Text) + 1) * 2, cds, A_PtrSize)
-   NumPut("Ptr", StrPtr(Text), cds, A_PtrSize * 2)
-   If NOT DllCall("User32\SendMessageTimeoutW", "Ptr", hWnd, "UInt", 0x4A, "Ptr", A_ScriptHwnd, "Ptr", cds
-      , "UInt", 0x2, "UInt", Timeout, "Ptr*", &result := 0, "Ptr")   ; SMTO_ABORTIFHUNG
-      Return 0
-   Return result
-}
-/**
- * The string in a WM_COPYDATA message's COPYDATASTRUCT
- * @param lParam The message's lParam
- * @param dwData Receives the sender's tag
- * @returns {String} The text, "" if none
- */
-CopyDataText(lParam, &dwData?) {
-   dwData := NumGet(lParam, 0, "UPtr")
-   cb := NumGet(lParam, A_PtrSize, "UInt")
-   p := NumGet(lParam, A_PtrSize * 2, "Ptr")
-   If (NOT p OR cb < 2)
-      Return ""
-   ; Up to the null terminator, never past the sender's buffer
-   Return StrGet(p, DllCall("ntdll\wcsnlen", "Ptr", p, "UPtr", cb // 2, "UPtr"))
-}
-;----------------------------------------------------------------------
-; Return a window above the current, 0 if already on top
-;----------------------------------------------------------------------
-/**
- * Return the window above the specified window in Z-order
- * @param hWnd Handle to the window
- * @returns {Ptr} Handle to the window above, 0 if already on top
- */
-GetTopWindow(hWnd) => DllCall("User32\GetWindow", "Ptr", hWnd, "Uint", 3)
-/**
- * The window just above a window in the Z-order (GW_HWNDPREV)
- * @param hWnd Handle to the window
- * @returns {Ptr} Handle to the window above, 0 if it is the top one
- */
-WindowAbove(hWnd) => DllCall("User32\GetWindow", "Ptr", hWnd, "UInt", 3, "Ptr")
 /**
  * Close the popup menu open in this thread (as a click elsewhere: no item is chosen);
  * Menu.Show then returns
@@ -283,362 +106,12 @@ WindowAbove(hWnd) => DllCall("User32\GetWindow", "Ptr", hWnd, "UInt", 3, "Ptr")
  */
 EndMenu() => DllCall("User32\EndMenu", "Int")
 /**
- * Put a window just below another one in the Z-order, or at the top (0); position,
- * size and activation are left alone
- * @param hWnd Handle to the window to move
- * @param hWndAbove Handle of the window it goes under, 0 = HWND_TOP
- * @returns {Integer} nonzero on success
- */
-SetWindowBelow(hWnd, hWndAbove) => DllCall("User32\SetWindowPos", "Ptr", hWnd, "Ptr", hWndAbove
-   , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x0013)   ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-;----------------------------------------------------------------------
-; Return the parent window for a child window
-;----------------------------------------------------------------------
-/**
- * Return the parent or owner window of a child window
- * @param hWnd Handle to the child window
- * @returns {Ptr} Handle to the parent window
- */
-GetParent(hWnd) => DllCall("User32.dll\GetParent", "Ptr", hWnd)
-/**
- * Return only the direct parent (not owner) of a window
- * @param hWnd Handle to the window
- * @returns {Ptr} Handle to the direct parent window
- */
-GetParentOnly(hWnd) => DllCall("User32.dll\GetAncestor", "Ptr", hWnd, "UInt", 1, "Ptr")
-/**
- * Return the root owner of a window by walking the parent/owner chain
- * @param thisID Handle to the window
- * @returns {Ptr} Handle to the root owner window
- */
-GetRootOwner(thisID) => DllCall("User32.dll\GetAncestor", "Ptr", thisID, "UInt", 3, "Ptr")
-/**
- * Return the top-level window that contains a window (GA_ROOT: parents only, not owners)
- * @param hWnd Handle to the window or control
- * @returns {Ptr} Handle to the top-level window
- */
-GetRootWindow(hWnd) => DllCall("User32.dll\GetAncestor", "Ptr", hWnd, "UInt", 2, "Ptr")
-;----------------------------------------------------------------------
-; set it topmost, helps with flicker, can get rid of bthWnd
-;----------------------------------------------------------------------
-/**
- * Move a window to the top of the Z-order without activating it
- * @param hWnd Handle to the window
- * @param flag SWP_ flags (default: SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
- * @returns {Integer} Non-zero if successful
- */
-SetWindowTop(hWnd, flag:=0x0013) {
-   Return DllCall("User32\SetWindowPos"
-      , "Ptr", hWnd
-      , "Ptr", -1 ; HWND_TOPMOST
-      , "Int", 0
-      , "Int", 0
-      , "Int", 0
-      , "Int", 0
-      , "UInt", flag ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-   )
-}
-/**
- * Put a window above the other windows that aren't topmost, without making it topmost or
- * activating it (topmost, then not topmost again)
- * @param {Integer} hWnd - Handle to the window
- */
-RaiseWindow(hWnd) {
-   SetWindowTop(hWnd)
-   DllCall("User32\SetWindowPos", "Ptr", hWnd, "Ptr", -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)   ; HWND_NOTOPMOST
-}
-MoveWindow(hwnd, X, Y, W, H) {
-   DllCall("SetWindowPos"
-      , "Ptr", hWnd
-      , "Ptr", 0
-      , "Int", X, "Int", Y
-      , "Int", W, "Int", H
-      , "UInt", 0x0004) ; SWP_NOZORDER
-}
-;----------------------------------------------------------------------
-; set it bottom most
-;----------------------------------------------------------------------
-/**
- * Move a window to the bottom of the Z-order without activating it
- * @param hWnd Handle to the window
- * @param flag SWP_ flags (default: SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
- * @returns {Integer} Non-zero if successful
- */
-SetWindowBottom(hWnd, flag:=0x0013) {
-   Return DllCall("User32\SetWindowPos"
-      , "Ptr", hWnd
-      , "Ptr", 1
-      , "Int", 0
-      , "Int", 0
-      , "Int", 0
-      , "Int", 0
-      , "UInt", flag ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-   )
-}
-/**
- * Count the number of layered (WS_EX_LAYERED + WS_VISIBLE) sibling child windows
- * @param {commonShape} shapeObj Shape object whose parent GUI is enumerated
- * @returns {Integer} Number of visible layered peer windows
- */
-PeerCount(shapeObj) {
-   WinCount := 0
-   CWCB := CallbackCreate(SiblingList, "Fast", 2)
-   try
-      EnumChildWindows(shapeObj.Gui.hWnd, CWCB, 1)
-   finally
-      CallbackFree(CWCB)
-   Return WinCount
-
-   SiblingList(hWnd, Cont) {
-      try {
-         ex := WinGetExStyle(hWnd) & 0x00080000
-         vs := WinGetStyle(hWnd)   & 0x10000000
-      } catch
-         Return true ; window vanished during enumeration, skip it
-      If (ex AND vs) {
-         WinCount++
-      }
-      Return true
-   }
-}
-/**
- * Move a layered shape window one position lower in the Z-order
- * among its visible layered siblings
- * @param {commonShape} shapeObj Shape object to push down
- * @returns {Ptr} Handle to the sibling window it was inserted after, 0 if not moved
- */
-PushShapeDownOne(shapeObj) {
-   CWCB := CallbackCreate(SiblingList, "Fast", 2)
-   haveOwnWindow := false
-   AfterWin := 0
-   try
-      EnumChildWindows(shapeObj.Gui.hWnd, CWCB, 1)
-   finally
-      CallbackFree(CWCB)
-
-   If (AfterWin) {
-      DllCall("SetWindowPos"
-         , "Ptr", shapeObj.hWnd ; window
-         , "Ptr", AfterWin ; InsertAfter
-         , "Int", 0 ; X
-         , "Int", 0 ; Y
-         , "Int", 0 ; cX
-         , "Int", 0 ; cY
-         , "UInt", 0x0013 ;flags SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-      )
-   }
-   Return AfterWin
-
-   SiblingList(hWnd, Cont) {
-      if (hWnd = shapeObj.hWnd)
-         haveOwnWindow := true
-      else If haveOwnWindow = true {
-         try {
-            ex := WinGetExStyle(hWnd) & 0x00080000
-            vs := WinGetStyle(hWnd)   & 0x10000000
-         } catch
-            Return true ; window vanished during enumeration, skip it
-         If (ex AND vs) {
-            AfterWin := hWnd
-            Return false
-         }
-      }
-      Return true
-   }
-}
-/**
- * Move a shape window to the top of the Z-order among its siblings: the top of its own
- * layer when redaction shapes are kept under the others (commonShape.LayerSlot)
- * @param {commonShape} shapeObj Shape object to bring to top
- * @returns {Integer} Non-zero if successful, 0 if already there
- */
-ShapeOnTop(shapeObj) {
-   after := shapeObj.HasMethod("LayerSlot") ? shapeObj.LayerSlot(true) : 0
-   If (WindowAbove(shapeObj.hWnd) != after) {
-      res := DllCall("User32\SetWindowPos"
-         , "Ptr", shapeObj.hWnd, "Ptr", after
-         , "Int", 0, "Int", 0, "Int", 0, "Int", 0
-         , "UInt", 0x0013 ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-      )
-      return res
-   }
-   Return 0   ; already on top
-}
-;----------------------------------------------------------------------
-; Compute the X/Y locations of a GUI to keep it fully on active monitor
-;----------------------------------------------------------------------
-KeepOnMonitor(mX, mY, W, H, &X, &Y, flag := 0x10000) {
-   Static anchorPt    := Buffer(8, 0)            ; POINT  2 x uint, cursor typically
-   Static windowSize  := Buffer(8, 0)            ; Populate with window dimensions
-   Static excludeRect := Buffer(16, 0)           ; Leave NULL
-   Static outRect     := Buffer(16, 0)           ; Result
-   NumPut("Int",  W , "Int",  H, windowSize)
-   NumPut("int", mX , "int", mY, anchorPt)
-   DllCall("CalculatePopupWindowPosition"
-      , "ptr", anchorPt       ;POINT  2 x uint X/Y
-      , "ptr", windowSize     ;SIZE   2 x uint W/H
-      , "uint", flag          ;TPM_WORKAREA
-      , "ptr", excludeRect
-      , "ptr", outRect
-   )
-   ; Return the appropriate X/Y location of the window
-   X := NumGet(outRect, 0, 'Int')
-   Y := NumGet(outRect, 4, 'Int')
-}
-; GWL_WNDPROC = -4
-setWindowCallback(hwnd, callback) => DllCall("user32\" (A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"), "Ptr", hwnd, "Int", -4, "Ptr", callback, "Ptr")
-GetWindowLong(hwnd, Style)        => DllCall("user32\" (A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong"), "Ptr", hwnd, "Int", Style, "Int")
-SetWindowLong(hWnd,opCode, Value) => DllCall("user32\" (A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"), "Ptr", hwnd, "int", opCode, "Ptr", Value, "Ptr")
-/**
- * Retrieve the address of an exported function from a loaded DLL module
- * @param strModule Name of the exported function
- * @param strDLL Name of the DLL module
- * @returns {Ptr} Pointer to the function, or 0 if not found
- */
-GetModHandle(strModule, strDLL) => 
-   DllCall("GetProcAddress", "PTR", DllCall("GetModuleHandle", "Str", strDLL, "PTR"), "AStr", strModule, "PTR")
-GetProcAddress(handle, function) => 
-   DllCall("Kernel32.dll\GetProcAddress", "Ptr", handle, "Ptr", function, "Ptr")
-; Returns prior parent or NULL if failed, To get extended error information, call GetLastError
-/**
- * Set the parent window of a child window
- * @param child Handle to the child window
- * @param parent Handle to the new parent window
- * @returns {Ptr} Handle to the previous parent window, or NULL if failed
- */
-SetParent(child, parent) => DllCall("SetParent", "Ptr", child, "Ptr", parent, "Ptr")
-;----------------------------------------------------------------------
-; Return the client dimensions without the invisible border Use with
-; DwmGetWindowAttribute. Retrieves the extended frame bounds rectangle in screen
-; space. The retrieved value is of type RECT.
-;----------------------------------------------------------------------
-/**
- * Return the true window position and size, excluding the invisible DWM border
- * @param {VarRef} X Return X screen coordinate
- * @param {VarRef} Y Return Y screen coordinate
- * @param {VarRef} W Return width
- * @param {VarRef} H Return height
- * @param hWindow Handle to the window (0 = skip)
- * @returns {Integer} 1 if successful, 0 if no window handle provided
- */
-WinGetPosEx(&X?, &Y?, &W?, &H?, hWindow:=0) {
-   Static DWMWA_EXTENDED_FRAME_BOUNDS := 9
-   If (hWindow) {
-      RECTi := stRECTI()
-      DWMRC := DllCall("dwmapi\DwmGetWindowAttribute"
-         , "Ptr", hWindow                        ;-- hwnd
-         , "UInt", DWMWA_EXTENDED_FRAME_BOUNDS    ;-- dwAttribute
-         , "Ptr", RECTi.Ptr                       ;-- pvAttribute
-         , "UInt", RECTi.Size)                     ;-- cbAttribute
-      If (DWMRC != 0) ; HRESULT, S_OK = 0
-         Return false
-      X      := RECTi.X1
-      Y      := RECTi.Y1
-      W      := RECTi.W
-      H      := RECTi.H
-      Return true
-   } else 
-      Return false
-}
-; Based on WinGetClientPos by dd900 and Frosti - https://www.autohotkey.com/boards/viewtopic.php?t=484
-; Same as WinGetPos results
-/**
- * Return the window bounding rectangle in screen coordinates via GetWindowRect
- * @param {VarRef} x Return X coordinate
- * @param {VarRef} y Return Y coordinate
- * @param {VarRef} w Return width
- * @param {VarRef} h Return height
- * @param hWnd Handle to the window (0 = skip)
- * @returns {Integer} 1 if successful, 0 if no window handle provided
- */
-WinGetRect(&x?, &y?, &w?, &h?, hWnd := 0) {
-   If (hWnd) {
-      If !DllCall("user32\GetWindowRect", "Ptr", hWnd, stRECTI.Ptr, &winRect)
-         Return false
-      ; Signed: windows on monitors left of / above the primary have negative coordinates
-      x := winRect.X1
-      y := winRect.Y1
-      w := winRect.X2 - x
-      h := winRect.y2 - y
-      Return true
-   } Else
-      Return false
-}
-/**
- * Return the client area dimensions of a window, relative to 0,0
- * @param {VarRef} x Return X coordinate (typically 0)
- * @param {VarRef} y Return Y coordinate (typically 0)
- * @param {VarRef} w Return client width
- * @param {VarRef} h Return client height
- * @param hWnd Handle to the window (0 = skip)
- * @returns {Integer} 1 if successful, 0 if no window handle provided
- */
-GetClientRect(&x?, &y?, &w?, &h?, hWnd := 0) {
-   If (hWnd) {
-      If !DllCall("user32\GetClientRect", "Ptr", hWnd, stRECTI.Ptr, &winRect)
-         Return false
-      x := winRect.X1
-      y := winRect.Y1
-      w := winRect.X2 - x
-      h := winRect.y2 - y
-      Return true
-   } Else
-      Return false
-}
-;----------------------------------------------------------------------------
-; Mouse position without CoordMode: each function says which coordinates it
-; gives, and a window-relative one names its window (CoordMode "Window" is
-; relative to the active window, which may not be the one meant).
-;----------------------------------------------------------------------------
-/**
- * Return the mouse location in screen coordinates (GetCursorPos)
- * @param X Return X location
- * @param Y Return Y location
- * @returns {Integer} GetCursorPos Result
- */
-MouseGetScreenPos(&X, &Y) {
-   res := DllCall("User32\GetCursorPos", stPointI.Ptr, &pt)
-   X   := pt.X ; NumGet(pt, 0, "uint")
-   Y   := pt.Y ;NumGet(pt, 4, "uint")
-   return res
-}
-/**
- * Return the mouse location relative to a window's client area (the same as its
- * top-left corner, as WinGetPos, for a window without a caption or border: snips, bars)
- * POINT passed as an Int64 (no struct objects): this runs every frame in drag loops
- * @param hWnd Handle to the window
- * @param X Return X location
- * @param Y Return Y location
- * @returns {Integer} true on success; false if ScreenToClient fails (X/Y are
- *   then screen coordinates)
- */
-MouseGetWindowPos(hWnd, &X, &Y) {
-   DllCall("User32\GetCursorPos", "Int64*", &pt := 0)
-   ok := DllCall("User32\ScreenToClient", "Ptr", hWnd, "Int64*", &pt)
-   X := pt << 32 >> 32, Y := pt >> 32   ; signed: monitors left of / above the primary
-   Return ok
-}
-/**
- * Move the mouse to a location relative to a window's client area (its top-left
- * corner for a window without a caption or border)
- * @param hWnd Handle to the window
- * @param X location
- * @param Y location
- * @returns {Integer} SetCursorPos Result (0 if ClientToScreen fails)
- */
-MouseSetWindowPos(hWnd, X, Y) {
-   pt := (Round(Y) << 32) | (Round(X) & 0xFFFFFFFF)   ; POINT as an Int64 (bit ops need integers)
-   If NOT DllCall("User32\ClientToScreen", "Ptr", hWnd, "Int64*", &pt)
-      Return 0
-   Return SetCursorPos(pt << 32 >> 32, pt >> 32)
-}
-/**
  * Show a menu at a screen position. Menu.Show reads X/Y in the Menu CoordMode
  * (default: relative to the active window), so this sets Screen and puts the
  * caller's mode back afterwards.
  * @param {Menu} M - Menu to show
- * @param X Screen X
- * @param Y Screen Y
+ * @param {Integer} X - Screen X
+ * @param {Integer} Y - Screen Y
  */
 MenuShowScreen(M, X, Y) {
    where := MenuCaller(2)                ; MENUDEBUG
@@ -712,72 +185,282 @@ MenuModeCheck(where, phase := "after") {
    Return true
 }
 ; MENUDEBUG end
+
+;======================================================================
+; Windows
+;======================================================================
 /**
- * Move the cursor in screen coordinates
- * @param X location
- * @param Y location 
- * @returns {Integer} SetCursorPos Result 
+ * Enumerate all child windows of a parent window
+ * @param {Integer} hWnd - Handle to the parent window
+ * @param {Integer} mcb - Callback function pointer for each child window
+ * @param {Integer} [params=0] - Parameter passed to the callback
+ * @returns {Integer} Non-zero if successful
  */
-SetCursorPos(X, Y) {
-   Return DllCall("User32\SetCursorPos", "int", X, "int", Y)
-}
-;----------------------------------------------------------------------------
-; Return the handle for the monitor under the current mouse cursor
-; Returns 0,1,2 ... based on monitor ID
-;----------------------------------------------------------------------------
-getMonitorUnderMouse() {
-   DllCall("User32\GetCursorPos", "uint64*", &POINT:=0)
-   ; Get Monitor under cursor pack a POINT structure
-   hMon := DllCall("User32\MonitorFromPoint", "Int64", POINT, "UInt", 0, "Ptr")
-   ; hMon := DllCall("User32\MonitorFromPoint", "uint64*", &POINT, UInt32, 0, IntPtr)
-   Return hMon
-}
+EnumChildWindows(hWnd, mcb, params := 0) => DllCall("User32.dll\EnumChildWindows", "Ptr", hWnd, "Ptr", mcb, "Ptr", params)
 /**
- * Return active monitor metrics based on the current cursor position
- * @param {Integer} [workArea=1] - If true, exclude the taskbar from the returned area
- * @returns {Object} Area object with X, Y, X2, Y2, W, H of the active monitor
+ * Check whether a window is visible
+ * @param {Integer} hwndTry - Handle to the window to check
+ * @returns {Integer} Non-zero if the window is visible
  */
-activeMonArea(workArea := 1) {
-   DllCall("User32\GetCursorPos", "uint64*", &POINT := 0)
-   hMon := DllCall("User32\MonitorFromPoint", "int64", POINT, "uint", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
-   DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
-   base := workArea ? mnInfo.rcWork : mnInfo.rcMonitor
-   Area := { X: base.x1, Y: base.y1, X2: base.x2, Y2: base.y2, W: base.W, H: base.H }
-   Return Area
-}
+IsWindowVisible(hwndTry) => DllCall("User32.dll\IsWindowVisible", "Ptr", hwndTry)
 /**
- * Return active monitor metrics based on the current cursor position
- * @param {Integer} [workArea=1] - If true, exclude the taskbar from the returned area
- * @returns {Object} Area object with X, Y, X2, Y2, W, H of the active monitor
+ * Check whether a window exists
+ * @param {Integer} hwndTry - Handle to the window to check
+ * @returns {Integer} Non-zero if the window exists
  */
-windowMonArea(hWnd, workArea := 1) {
-   Static MONITOR_DEFAULTTONEAREST := 0x00000002
-   hMon := DllCall("User32\MonitorFromWindow", "Ptr", hWnd, "UInt", MONITOR_DEFAULTTONEAREST, "Ptr")
-   DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
-   base := workArea ? mnInfo.rcWork : mnInfo.rcMonitor
-   Area := { X: base.x1, Y: base.y1, X2: base.x2, Y2: base.y2, W: base.W, H: base.H , hnd: hMon}
-   Return Area
-}
-;----------------------------------------------------------------------
-;  Get the Monitor ID (handle) of the monitor containing the specified window
-;----------------------------------------------------------------------
-MonitorNearWindow(hWnd) {
-   Static MONITOR_DEFAULTTONEAREST := 0x00000002
-   ; returns the handle to the monitor,
-   hMonitor := DllCall("User32\MonitorFromWindow", "Ptr", hWnd, "Uint64", MONITOR_DEFAULTTONEAREST)
-   Return hMonitor
+IsWindow(hwndTry) => DllCall("User32.dll\IsWindow", "Ptr", hwndTry)
+/**
+ * Check whether DWM hides (cloaks) a window that otherwise reports as visible:
+ * windows on another virtual desktop, suspended UWP apps
+ * @param {Integer} hWnd - Handle to the window
+ * @returns {Integer} Non-zero if the window is cloaked
+ */
+IsWindowCloaked(hWnd) {
+   cloaked := 0
+   DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hWnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4) ; DWMWA_CLOAKED
+   Return cloaked
 }
 /**
- * Return the bounding area covering all monitors combined
- * @returns {Object} Area object with X, Y, W, H of the virtual screen spanning all monitors
+ * The child window of a parent at a screen point (one level down only)
+ * @param {Integer} hParent - Handle to the parent window
+ * @param {Integer} X - Screen X coordinate
+ * @param {Integer} Y - Screen Y coordinate
+ * @param {Integer} [flags=0x5] - CWP_ flags (default CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT)
+ * @returns {Ptr} The child at the point, hParent if no child is there, 0 if the point is outside hParent
  */
-allMonArea() {
-   Area := Object()
-   Area.X := DllCall("GetSystemMetrics", "Int", 76)
-   Area.Y := DllCall("GetSystemMetrics", "Int", 77)
-   Area.W := DllCall("GetSystemMetrics", "Int", 78)
-   Area.H := DllCall("GetSystemMetrics", "Int", 79)
-   Return Area
+ChildWindowFromPointEx(hParent, X, Y, flags := 0x5) {
+   pt := (Y << 32) | (X & 0xFFFFFFFF)   ; POINT by value
+   DllCall("User32\ScreenToClient", "Ptr", hParent, "Int64*", &pt)
+   Return DllCall("User32\ChildWindowFromPointEx", "Ptr", hParent, "Int64", pt, "UInt", flags, "Ptr")
+}
+/**
+ * The window class name of any window, a child control included
+ * @param {Integer} hWnd - Handle to the window
+ * @returns {String} Class name, "" if the window is gone
+ */
+GetClassName(hWnd) {
+   buf := Buffer(512)
+   n := DllCall("User32\GetClassName", "Ptr", hWnd, "Ptr", buf, "Int", 256)
+   Return n ? StrGet(buf, n) : ""
+}
+/**
+ * Send a string to another program's window in a WM_COPYDATA message
+ * (SendMessageTimeout, so a hung receiver doesn't hold us)
+ * @param {Integer} hWnd - Window to send to (may be hidden)
+ * @param {String} Text - String to send (sent with its null terminator)
+ * @param {Integer} [dwData=0] - Tag the receiver checks
+ * @param {Integer} [Timeout=3000] - Milliseconds to wait for the answer
+ * @returns {Integer} The receiver's answer, 0 on a timeout or failure
+ */
+SendCopyData(hWnd, Text, dwData := 0, Timeout := 3000) {
+   cds := Buffer(A_PtrSize * 3, 0)   ; COPYDATASTRUCT: dwData, cbData, lpData
+   NumPut("UPtr", dwData, cds, 0)
+   NumPut("UInt", (StrLen(Text) + 1) * 2, cds, A_PtrSize)
+   NumPut("Ptr", StrPtr(Text), cds, A_PtrSize * 2)
+   If NOT DllCall("User32\SendMessageTimeoutW", "Ptr", hWnd, "UInt", 0x4A, "Ptr", A_ScriptHwnd, "Ptr", cds
+      , "UInt", 0x2, "UInt", Timeout, "Ptr*", &result := 0, "Ptr")   ; SMTO_ABORTIFHUNG
+      Return 0
+   Return result
+}
+/**
+ * The string in a WM_COPYDATA message's COPYDATASTRUCT
+ * @param {Integer} lParam - The message's lParam
+ * @param {VarRef} [dwData] - Receives the sender's tag
+ * @returns {String} The text, "" if none
+ */
+CopyDataText(lParam, &dwData?) {
+   dwData := NumGet(lParam, 0, "UPtr")
+   cb := NumGet(lParam, A_PtrSize, "UInt")
+   p := NumGet(lParam, A_PtrSize * 2, "Ptr")
+   If (NOT p OR cb < 2)
+      Return ""
+   ; Up to the null terminator, never past the sender's buffer
+   Return StrGet(p, DllCall("ntdll\wcsnlen", "Ptr", p, "UPtr", cb // 2, "UPtr"))
+}
+/**
+ * Return the window above the specified window in Z-order
+ * @param {Integer} hWnd - Handle to the window
+ * @returns {Ptr} Handle to the window above, 0 if already on top
+ */
+GetTopWindow(hWnd) => DllCall("User32\GetWindow", "Ptr", hWnd, "Uint", 3)
+/**
+ * The window just above a window in the Z-order (GW_HWNDPREV)
+ * @param {Integer} hWnd - Handle to the window
+ * @returns {Ptr} Handle to the window above, 0 if it is the top one
+ */
+WindowAbove(hWnd) => DllCall("User32\GetWindow", "Ptr", hWnd, "UInt", 3, "Ptr")
+/**
+ * Put a window just below another one in the Z-order, or at the top (0); position,
+ * size and activation are left alone
+ * @param {Integer} hWnd - Handle to the window to move
+ * @param {Integer} hWndAbove - Handle of the window it goes under, 0 = HWND_TOP
+ * @returns {Integer} nonzero on success
+ */
+SetWindowBelow(hWnd, hWndAbove) => DllCall("User32\SetWindowPos", "Ptr", hWnd, "Ptr", hWndAbove
+   , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x0013)   ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+/**
+ * Make a window topmost (HWND_TOPMOST: above every window that isn't) without activating it
+ * @param {Integer} hWnd - Handle to the window
+ * @param {Integer} [flag=0x0013] - SWP_ flags (SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+ * @returns {Integer} nonzero on success
+ */
+SetWindowTop(hWnd, flag:=0x0013) {
+   Return DllCall("User32\SetWindowPos"
+      , "Ptr", hWnd
+      , "Ptr", -1 ; HWND_TOPMOST
+      , "Int", 0
+      , "Int", 0
+      , "Int", 0
+      , "Int", 0
+      , "UInt", flag ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+   )
+}
+/**
+ * Put a window above the other windows that aren't topmost, without making it topmost or
+ * activating it (topmost, then not topmost again)
+ * @param {Integer} hWnd - Handle to the window
+ */
+RaiseWindow(hWnd) {
+   SetWindowTop(hWnd)
+   DllCall("User32\SetWindowPos", "Ptr", hWnd, "Ptr", -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)   ; HWND_NOTOPMOST
+}
+/**
+ * Move a window to the bottom of the Z-order without activating it
+ * @param {Integer} hWnd - Handle to the window
+ * @param {Integer} [flag=0x0013] - SWP_ flags (SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+ * @returns {Integer} nonzero on success
+ */
+SetWindowBottom(hWnd, flag:=0x0013) {
+   Return DllCall("User32\SetWindowPos"
+      , "Ptr", hWnd
+      , "Ptr", 1
+      , "Int", 0
+      , "Int", 0
+      , "Int", 0
+      , "Int", 0
+      , "UInt", flag ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+   )
+}
+/**
+ * Return the parent or owner window of a child window
+ * @param {Integer} hWnd - Handle to the child window
+ * @returns {Ptr} Handle to the parent window
+ */
+GetParent(hWnd) => DllCall("User32.dll\GetParent", "Ptr", hWnd)
+/**
+ * Return only the direct parent (not owner) of a window
+ * @param {Integer} hWnd - Handle to the window
+ * @returns {Ptr} Handle to the direct parent window
+ */
+GetParentOnly(hWnd) => DllCall("User32.dll\GetAncestor", "Ptr", hWnd, "UInt", 1, "Ptr")
+/**
+ * Return the root owner of a window by walking the parent/owner chain
+ * @param {Integer} thisID - Handle to the window
+ * @returns {Ptr} Handle to the root owner window
+ */
+GetRootOwner(thisID) => DllCall("User32.dll\GetAncestor", "Ptr", thisID, "UInt", 3, "Ptr")
+/**
+ * Return the top-level window that contains a window (GA_ROOT: parents only, not owners)
+ * @param {Integer} hWnd - Handle to the window or control
+ * @returns {Ptr} Handle to the top-level window
+ */
+GetRootWindow(hWnd) => DllCall("User32.dll\GetAncestor", "Ptr", hWnd, "UInt", 2, "Ptr")
+; Returns prior parent or NULL if failed, To get extended error information, call GetLastError
+/**
+ * Set the parent window of a child window
+ * @param {Integer} child - Handle to the child window
+ * @param {Integer} parent - Handle to the new parent window
+ * @returns {Ptr} Handle to the previous parent window, or NULL if failed
+ */
+SetParent(child, parent) => DllCall("SetParent", "Ptr", child, "Ptr", parent, "Ptr")
+/**
+ * Move and size a window (SetWindowPos), keeping its place in the Z-order
+ * @param {Integer} hwnd - Handle to the window
+ * @param {Integer} X - new left (screen, or parent client coordinates for a child)
+ * @param {Integer} Y - new top
+ * @param {Integer} W - new width
+ * @param {Integer} H - new height
+ */
+MoveWindow(hwnd, X, Y, W, H) {
+   DllCall("SetWindowPos"
+      , "Ptr", hWnd
+      , "Ptr", 0
+      , "Int", X, "Int", Y
+      , "Int", W, "Int", H
+      , "UInt", 0x0004) ; SWP_NOZORDER
+}
+/**
+ * Return the true window position and size, excluding the invisible DWM border
+ * @param {VarRef} [X] - Return X screen coordinate
+ * @param {VarRef} [Y] - Return Y screen coordinate
+ * @param {VarRef} [W] - Return width
+ * @param {VarRef} [H] - Return height
+ * @param {Integer} [hWindow=0] - Handle to the window (0 = skip)
+ * @returns {Integer} 1 if successful, 0 if no window handle provided
+ */
+WinGetPosEx(&X?, &Y?, &W?, &H?, hWindow:=0) {
+   Static DWMWA_EXTENDED_FRAME_BOUNDS := 9
+   If (hWindow) {
+      RECTi := stRECTI()
+      DWMRC := DllCall("dwmapi\DwmGetWindowAttribute"
+         , "Ptr", hWindow                        ;-- hwnd
+         , "UInt", DWMWA_EXTENDED_FRAME_BOUNDS    ;-- dwAttribute
+         , "Ptr", RECTi.Ptr                       ;-- pvAttribute
+         , "UInt", RECTi.Size)                     ;-- cbAttribute
+      If (DWMRC != 0) ; HRESULT, S_OK = 0
+         Return false
+      X      := RECTi.X1
+      Y      := RECTi.Y1
+      W      := RECTi.W
+      H      := RECTi.H
+      Return true
+   } else 
+      Return false
+}
+; Based on WinGetClientPos by dd900 and Frosti - https://www.autohotkey.com/boards/viewtopic.php?t=484
+; Same as WinGetPos results
+/**
+ * Return the window bounding rectangle in screen coordinates via GetWindowRect
+ * @param {VarRef} [x] - Return X coordinate
+ * @param {VarRef} [y] - Return Y coordinate
+ * @param {VarRef} [w] - Return width
+ * @param {VarRef} [h] - Return height
+ * @param {Integer} [hWnd=0] - Handle to the window (0 = skip)
+ * @returns {Integer} 1 if successful, 0 if no window handle provided
+ */
+WinGetRect(&x?, &y?, &w?, &h?, hWnd := 0) {
+   If (hWnd) {
+      If !DllCall("user32\GetWindowRect", "Ptr", hWnd, stRECTI.Ptr, &winRect)
+         Return false
+      ; Signed: windows on monitors left of / above the primary have negative coordinates
+      x := winRect.X1
+      y := winRect.Y1
+      w := winRect.X2 - x
+      h := winRect.y2 - y
+      Return true
+   } Else
+      Return false
+}
+/**
+ * Return the client area dimensions of a window, relative to 0,0
+ * @param {VarRef} [x] - Return X coordinate (typically 0)
+ * @param {VarRef} [y] - Return Y coordinate (typically 0)
+ * @param {VarRef} [w] - Return client width
+ * @param {VarRef} [h] - Return client height
+ * @param {Integer} [hWnd=0] - Handle to the window (0 = skip)
+ * @returns {Integer} 1 if successful, 0 if no window handle provided
+ */
+GetClientRect(&x?, &y?, &w?, &h?, hWnd := 0) {
+   If (hWnd) {
+      If !DllCall("user32\GetClientRect", "Ptr", hWnd, stRECTI.Ptr, &winRect)
+         Return false
+      x := winRect.X1
+      y := winRect.Y1
+      w := winRect.X2 - x
+      h := winRect.y2 - y
+      Return true
+   } Else
+      Return false
 }
 /**
  * Get the position and dimensions of a window as an area object
@@ -794,80 +477,278 @@ getWindowArea(hWnd) {
    }
    Return Area
 }
-
-
 /**
- * Return the DPI for the monitor under the mouse
- * @param useMouse - 1 if using mouse, 0 if primary monitor 
- * @returns DPI Scale vs 96 
+ * Replace a window's message procedure (GWL_WNDPROC)
+ * @param {Integer} hwnd - Handle to the window
+ * @param {Integer} callback - address of the new window procedure (CallbackCreate)
+ * @returns {Integer} address of the previous one, 0 on failure
  */
-activeMonDPIFactor(useMouse := 1) {
-   Static MDT_EFFECTIVE_DPI := 0
-   ; Make sure monitor info is up to date
-   POINT := 0
-   If (useMouse)
-      DllCall("User32\GetCursorPos", "uint64*", &POINT)
+setWindowCallback(hwnd, callback) => DllCall("user32\" (A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"), "Ptr", hwnd, "Int", -4, "Ptr", callback, "Ptr")
+/**
+ * Read a value kept with a window (GetWindowLongPtr), as a 32-bit integer: styles, not pointers
+ * @param {Integer} hwnd - Handle to the window
+ * @param {Integer} Style - which one, a GWL_ index (-16 = style, -20 = extended style)
+ * @returns {Integer} the value, 0 on failure
+ */
+GetWindowLong(hwnd, Style)        => DllCall("user32\" (A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong"), "Ptr", hwnd, "Int", Style, "Int")
+/**
+ * Change a value kept with a window (SetWindowLongPtr)
+ * @param {Integer} hWnd - Handle to the window
+ * @param {Integer} opCode - which one, a GWL_ index (-16 = style, -20 = extended style)
+ * @param {Integer} Value - the new value
+ * @returns {Integer} the previous value, 0 on failure
+ */
+SetWindowLong(hWnd,opCode, Value) => DllCall("user32\" (A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"), "Ptr", hwnd, "int", opCode, "Ptr", Value, "Ptr")
+/**
+ * Keep a window out of screen captures (BitBlt of the screen, snipping tools, screen
+ * sharing), or put it back in. WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004 or later.
+ * @param {Integer} hWnd - the window
+ * @param {Integer} [exclude=true] - false: captured again (WDA_NONE)
+ * @returns {Integer} non-zero if it worked
+ */
+SetWindowExcludeFromCapture(hWnd, exclude := true) {
+   Return DllCall("User32\SetWindowDisplayAffinity", "Ptr", hWnd, "UInt", exclude ? 0x11 : 0, "Int")
+}
+/**
+ * Keep this process's visible windows out of screen captures (BitBlt of the screen,
+ * other snipping tools, screen sharing) while they stay on screen, then put them back.
+ * Windows already excluded (e.g. the selection overlay) are left alone.
+ * WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004 or later.
+ * @param {Array} [restore] - The list a previous call returned: include those windows again
+ * @returns {Array} The windows that were excluded (pass it back to restore them)
+ */
+ExcludeOwnWindowsFromCapture(restore?) {
+   Static WDA_NONE := 0
+   If (IsSet(restore)) {
+      For hWnd in restore
+         SetWindowExcludeFromCapture(hWnd, false)
+      Return []
+   }
+   excluded := []
+   For hWnd in WinGetList("ahk_pid " ProcessExist()) {
+      DllCall("User32\GetWindowDisplayAffinity", "Ptr", hWnd, "UInt*", &aff := 0, "Int")
+      If (aff = WDA_NONE AND SetWindowExcludeFromCapture(hWnd))
+         excluded.Push(hWnd)
+   }
+   Return excluded
+}
+
+;======================================================================
+; Shape windows: Z-order on a snip
+;======================================================================
+/**
+ * Count the number of layered (WS_EX_LAYERED + WS_VISIBLE) sibling child windows
+ * @param {commonShape} shapeObj - Shape object whose parent GUI is enumerated
+ * @returns {Integer} Number of visible layered peer windows
+ */
+PeerCount(shapeObj) {
+   WinCount := 0
+   CWCB := CallbackCreate(SiblingList, "Fast", 2)
+   try
+      EnumChildWindows(shapeObj.Gui.hWnd, CWCB, 1)
+   finally
+      CallbackFree(CWCB)
+   Return WinCount
+
+   SiblingList(hWnd, Cont) {
+      try {
+         ex := WinGetExStyle(hWnd) & 0x00080000
+         vs := WinGetStyle(hWnd)   & 0x10000000
+      } catch
+         Return true ; window vanished during enumeration, skip it
+      If (ex AND vs) {
+         WinCount++
+      }
+      Return true
+   }
+}
+/**
+ * Move a layered shape window one position lower in the Z-order
+ * among its visible layered siblings
+ * @param {commonShape} shapeObj - Shape object to push down
+ * @returns {Ptr} Handle to the sibling window it was inserted after, 0 if not moved
+ */
+PushShapeDownOne(shapeObj) {
+   CWCB := CallbackCreate(SiblingList, "Fast", 2)
+   haveOwnWindow := false
+   AfterWin := 0
+   try
+      EnumChildWindows(shapeObj.Gui.hWnd, CWCB, 1)
+   finally
+      CallbackFree(CWCB)
+
+   If (AfterWin) {
+      DllCall("SetWindowPos"
+         , "Ptr", shapeObj.hWnd ; window
+         , "Ptr", AfterWin ; InsertAfter
+         , "Int", 0 ; X
+         , "Int", 0 ; Y
+         , "Int", 0 ; cX
+         , "Int", 0 ; cY
+         , "UInt", 0x0013 ;flags SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+      )
+   }
+   Return AfterWin
+
+   SiblingList(hWnd, Cont) {
+      if (hWnd = shapeObj.hWnd)
+         haveOwnWindow := true
+      else If haveOwnWindow = true {
+         try {
+            ex := WinGetExStyle(hWnd) & 0x00080000
+            vs := WinGetStyle(hWnd)   & 0x10000000
+         } catch
+            Return true ; window vanished during enumeration, skip it
+         If (ex AND vs) {
+            AfterWin := hWnd
+            Return false
+         }
+      }
+      Return true
+   }
+}
+/**
+ * Move a shape window to the top of the Z-order among its siblings: the top of its own
+ * layer when redaction shapes are kept under the others (commonShape.LayerSlot)
+ * @param {commonShape} shapeObj - Shape object to bring to top
+ * @returns {Integer} Non-zero if successful, 0 if already there
+ */
+ShapeOnTop(shapeObj) {
+   after := shapeObj.HasMethod("LayerSlot") ? shapeObj.LayerSlot(true) : 0
+   If (WindowAbove(shapeObj.hWnd) != after) {
+      res := DllCall("User32\SetWindowPos"
+         , "Ptr", shapeObj.hWnd, "Ptr", after
+         , "Int", 0, "Int", 0, "Int", 0, "Int", 0
+         , "UInt", 0x0013 ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+      )
+      return res
+   }
+   Return 0   ; already on top
+}
+
+;======================================================================
+; Mouse
+;======================================================================
+;----------------------------------------------------------------------------
+; Mouse position without CoordMode: each function says which coordinates it
+; gives, and a window-relative one names its window (CoordMode "Window" is
+; relative to the active window, which may not be the one meant).
+;----------------------------------------------------------------------------
+/**
+ * Return the mouse location in screen coordinates (GetCursorPos)
+ * @param {VarRef} X - Return X location
+ * @param {VarRef} Y - Return Y location
+ * @returns {Integer} GetCursorPos Result
+ */
+MouseGetScreenPos(&X, &Y) {
+   res := DllCall("User32\GetCursorPos", stPointI.Ptr, &pt)
+   X   := pt.X ; NumGet(pt, 0, "uint")
+   Y   := pt.Y ;NumGet(pt, 4, "uint")
+   return res
+}
+/**
+ * Return the mouse location relative to a window's client area (the same as its
+ * top-left corner, as WinGetPos, for a window without a caption or border: snips, bars)
+ * POINT passed as an Int64 (no struct objects): this runs every frame in drag loops
+ * @param {Integer} hWnd - Handle to the window
+ * @param {VarRef} X - Return X location
+ * @param {VarRef} Y - Return Y location
+ * @returns {Integer} true on success; false if ScreenToClient fails (X/Y are
+ *   then screen coordinates)
+ */
+MouseGetWindowPos(hWnd, &X, &Y) {
+   DllCall("User32\GetCursorPos", "Int64*", &pt := 0)
+   ok := DllCall("User32\ScreenToClient", "Ptr", hWnd, "Int64*", &pt)
+   X := pt << 32 >> 32, Y := pt >> 32   ; signed: monitors left of / above the primary
+   Return ok
+}
+/**
+ * Move the mouse to a location relative to a window's client area (its top-left
+ * corner for a window without a caption or border)
+ * @param {Integer} hWnd - Handle to the window
+ * @param {Integer} X - location
+ * @param {Integer} Y - location
+ * @returns {Integer} SetCursorPos Result (0 if ClientToScreen fails)
+ */
+MouseSetWindowPos(hWnd, X, Y) {
+   pt := (Round(Y) << 32) | (Round(X) & 0xFFFFFFFF)   ; POINT as an Int64 (bit ops need integers)
+   If NOT DllCall("User32\ClientToScreen", "Ptr", hWnd, "Int64*", &pt)
+      Return 0
+   Return SetCursorPos(pt << 32 >> 32, pt >> 32)
+}
+/**
+ * Move the cursor in screen coordinates
+ * @param {Integer} X - location
+ * @param {Integer} Y - location 
+ * @returns {Integer} SetCursorPos Result 
+ */
+SetCursorPos(X, Y) {
+   Return DllCall("User32\SetCursorPos", "int", X, "int", Y)
+}
+
+;======================================================================
+; Monitors and DPI
+;======================================================================
+/**
+ * The monitor under the mouse
+ * @returns {Integer} monitor handle, 0 if the mouse is on none
+ */
+getMonitorUnderMouse() {
+   DllCall("User32\GetCursorPos", "uint64*", &POINT:=0)
    ; Get Monitor under cursor pack a POINT structure
-   hMonitor := DllCall("User32\MonitorFromPoint", "Int64", POINT, "UInt", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
-   DllCall("Shcore\GetDpiForMonitor", "Ptr", hMonitor, "UInt", MDT_EFFECTIVE_DPI, "Ptr*", &dpiX := 0, "Ptr*", &dpiY := 0)
-   Factor := (Sqrt(dpiX * dpiY))/96
-   return Factor
+   hMon := DllCall("User32\MonitorFromPoint", "Int64", POINT, "UInt", 0, "Ptr")
+   ; hMon := DllCall("User32\MonitorFromPoint", "uint64*", &POINT, UInt32, 0, IntPtr)
+   Return hMon
 }
 /**
- * Return the DPI of the monitor containing a screen point (nearest monitor if none)
- * @param x Screen X
- * @param y Screen Y
- * @returns {Number} DPI (96 = 100%)
+ * The monitor a window is on (the nearest one if it is on none)
+ * @param {Integer} hWnd - Handle to the window
+ * @returns {Integer} monitor handle
  */
-MonDPIatPoint(x, y) {
-   Static MDT_EFFECTIVE_DPI := 0
-   hMonitor := DllCall("User32\MonitorFromPoint", "Int64", (Integer(y) << 32) | (Integer(x) & 0xFFFFFFFF), "UInt", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
-   DllCall("Shcore\GetDpiForMonitor", "Ptr", hMonitor, "UInt", MDT_EFFECTIVE_DPI, "UInt*", &dpiX := 0, "UInt*", &dpiY := 0)
-   Return Sqrt(dpiX * dpiY) || A_ScreenDPI
+MonitorNearWindow(hWnd) {
+   Static MONITOR_DEFAULTTONEAREST := 0x00000002
+   ; returns the handle to the monitor,
+   hMonitor := DllCall("User32\MonitorFromWindow", "Ptr", hWnd, "Uint64", MONITOR_DEFAULTTONEAREST)
+   Return hMonitor
 }
 /**
- * Return the DPI for the monitor under some window
- * Not necessarly the same as WinDPI (for non-DPI aware apps)
- * @param useMouse - 1 if using mouse, 0 if primary monitor 
- * @returns DPI Scale vs 96 
+ * Return active monitor metrics based on the current cursor position
+ * @param {Integer} [workArea=1] - If true, exclude the taskbar from the returned area
+ * @returns {Object} Area object with X, Y, X2, Y2, W, H of the active monitor
  */
-MonDPIunderWindow(hWnd) {
-   Static MDT_EFFECTIVE_DPI := 0
-   ; Make sure monitor info is up to date
-   hMonitor := DllCall("User32\MonitorFromWindow", "Ptr", hWnd, "UInt", 2, "Ptr")
-   DllCall("Shcore\GetDpiForMonitor", "Ptr", hMonitor, "UInt", MDT_EFFECTIVE_DPI, "Ptr*", &dpiX := 0, "Ptr*", &dpiY := 0)
-   DPI := (Sqrt(dpiX * dpiY))
-   return DPI
+activeMonArea(workArea := 1) {
+   DllCall("User32\GetCursorPos", "uint64*", &POINT := 0)
+   hMon := DllCall("User32\MonitorFromPoint", "int64", POINT, "uint", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
+   DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
+   base := workArea ? mnInfo.rcWork : mnInfo.rcMonitor
+   Area := { X: base.x1, Y: base.y1, X2: base.x2, Y2: base.y2, W: base.W, H: base.H }
+   Return Area
 }
 /**
- * Return the DPI for a specific window
- * @param hWnd Handle to the window
- * @returns {Integer} DPI value for the window
+ * Area of the monitor a window is on (the nearest one if it is on none)
+ * @param {Integer} hWnd - Handle to the window
+ * @param {Integer} [workArea=1] - If true, exclude the taskbar from the returned area
+ * @returns {Object} Area object with X, Y, X2, Y2, W, H of the monitor, and hnd (its handle)
  */
-WinDPI(hWnd)       => DllCall("User32\GetDpiForWindow", "Ptr", hWnd)
-/**
- * Whether a screen area overlaps any monitor
- * @param {Object} Area - Area object with X, Y, W, H (screen coordinates)
- * @returns {Integer} The monitor handle with the most of the area, or 0 if none
- */
-AreaOnMonitor(Area) {
-   rc := Buffer(16)
-   NumPut("Int", Area.X, "Int", Area.Y, "Int", Area.X + Area.W, "Int", Area.Y + Area.H, rc)
-   Return DllCall("User32\MonitorFromRect", "Ptr", rc, "UInt", 0, "Ptr") ; MONITOR_DEFAULTTONULL
+windowMonArea(hWnd, workArea := 1) {
+   Static MONITOR_DEFAULTTONEAREST := 0x00000002
+   hMon := DllCall("User32\MonitorFromWindow", "Ptr", hWnd, "UInt", MONITOR_DEFAULTTONEAREST, "Ptr")
+   DllCall("User32\GetMonitorInfo", "ptr", hMon, stMONITORINFOEX.Ptr, &mnInfo)
+   base := workArea ? mnInfo.rcWork : mnInfo.rcMonitor
+   Area := { X: base.x1, Y: base.y1, X2: base.x2, Y2: base.y2, W: base.W, H: base.H , hnd: hMon}
+   Return Area
 }
 /**
- * Move a screen area onto the monitor nearest to it, so all of it shows (for example
- * an area saved on a computer with more or differently placed monitors).
- * An area larger than that monitor is put at its top-left corner.
- * @param {Object} Area - Area object with X, Y, W, H (screen coordinates); not changed
- * @param {Integer} [workArea=1] - If true, keep the area off the taskbar
- * @returns {Object} A new area object with X, Y, X2, Y2, W, H
+ * Return the bounding area covering all monitors combined
+ * @returns {Object} Area object with X, Y, W, H of the virtual screen spanning all monitors
  */
-ClampAreaToMonitor(Area, workArea := 1) {
-   mon := MonAreaOfRect(Area, workArea)
-   X := Max(mon.X, Min(Area.X, mon.X2 - Area.W))
-   Y := Max(mon.Y, Min(Area.Y, mon.Y2 - Area.H))
-   Return { X: X, Y: Y, W: Area.W, H: Area.H, X2: X + Area.W, Y2: Y + Area.H }
+allMonArea() {
+   Area := Object()
+   Area.X := DllCall("GetSystemMetrics", "Int", 76)
+   Area.Y := DllCall("GetSystemMetrics", "Int", 77)
+   Area.W := DllCall("GetSystemMetrics", "Int", 78)
+   Area.H := DllCall("GetSystemMetrics", "Int", 79)
+   Return Area
 }
 /**
  * Area and DPI of a monitor
@@ -905,38 +786,106 @@ MonAreaOfRect(Area, workArea := 1) {
    Return MonitorArea(hMon, workArea)
 }
 /**
- * Keep a window out of screen captures (BitBlt of the screen, snipping tools, screen
- * sharing), or put it back in. WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004 or later.
- * @param {Integer} hWnd - the window
- * @param {Integer} [exclude=true] - false: captured again (WDA_NONE)
- * @returns {Integer} non-zero if it worked
+ * Whether a screen area overlaps any monitor
+ * @param {Object} Area - Area object with X, Y, W, H (screen coordinates)
+ * @returns {Integer} The monitor handle with the most of the area, or 0 if none
  */
-SetWindowExcludeFromCapture(hWnd, exclude := true) {
-   Return DllCall("User32\SetWindowDisplayAffinity", "Ptr", hWnd, "UInt", exclude ? 0x11 : 0, "Int")
+AreaOnMonitor(Area) {
+   rc := Buffer(16)
+   NumPut("Int", Area.X, "Int", Area.Y, "Int", Area.X + Area.W, "Int", Area.Y + Area.H, rc)
+   Return DllCall("User32\MonitorFromRect", "Ptr", rc, "UInt", 0, "Ptr") ; MONITOR_DEFAULTTONULL
 }
 /**
- * Keep this process's visible windows out of screen captures (BitBlt of the screen,
- * other snipping tools, screen sharing) while they stay on screen, then put them back.
- * Windows already excluded (e.g. the selection overlay) are left alone.
- * WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004 or later.
- * @param {Array} [restore] - The list a previous call returned: include those windows again
- * @returns {Array} The windows that were excluded (pass it back to restore them)
+ * Move a screen area onto the monitor nearest to it, so all of it shows (for example
+ * an area saved on a computer with more or differently placed monitors).
+ * An area larger than that monitor is put at its top-left corner.
+ * @param {Object} Area - Area object with X, Y, W, H (screen coordinates); not changed
+ * @param {Integer} [workArea=1] - If true, keep the area off the taskbar
+ * @returns {Object} A new area object with X, Y, X2, Y2, W, H
  */
-ExcludeOwnWindowsFromCapture(restore?) {
-   Static WDA_NONE := 0
-   If (IsSet(restore)) {
-      For hWnd in restore
-         SetWindowExcludeFromCapture(hWnd, false)
-      Return []
-   }
-   excluded := []
-   For hWnd in WinGetList("ahk_pid " ProcessExist()) {
-      DllCall("User32\GetWindowDisplayAffinity", "Ptr", hWnd, "UInt*", &aff := 0, "Int")
-      If (aff = WDA_NONE AND SetWindowExcludeFromCapture(hWnd))
-         excluded.Push(hWnd)
-   }
-   Return excluded
+ClampAreaToMonitor(Area, workArea := 1) {
+   mon := MonAreaOfRect(Area, workArea)
+   X := Max(mon.X, Min(Area.X, mon.X2 - Area.W))
+   Y := Max(mon.Y, Min(Area.Y, mon.Y2 - Area.H))
+   Return { X: X, Y: Y, W: Area.W, H: Area.H, X2: X + Area.W, Y2: Y + Area.H }
 }
+/**
+ * Where to put a popup of a given size so all of it is on the monitor (CalculatePopupWindowPosition)
+ * @param {Integer} mX - wanted screen X, typically the mouse
+ * @param {Integer} mY - wanted screen Y
+ * @param {Integer} W - popup width
+ * @param {Integer} H - popup height
+ * @param {VarRef} X - receives the screen X to use
+ * @param {VarRef} Y - receives the screen Y to use
+ * @param {Integer} [flag=0x10000] - TPM_ flags (TPM_WORKAREA: keep off the taskbar)
+ */
+KeepOnMonitor(mX, mY, W, H, &X, &Y, flag := 0x10000) {
+   Static anchorPt    := Buffer(8, 0)            ; POINT  2 x uint, cursor typically
+   Static windowSize  := Buffer(8, 0)            ; Populate with window dimensions
+   Static excludeRect := Buffer(16, 0)           ; Leave NULL
+   Static outRect     := Buffer(16, 0)           ; Result
+   NumPut("Int",  W , "Int",  H, windowSize)
+   NumPut("int", mX , "int", mY, anchorPt)
+   DllCall("CalculatePopupWindowPosition"
+      , "ptr", anchorPt       ;POINT  2 x uint X/Y
+      , "ptr", windowSize     ;SIZE   2 x uint W/H
+      , "uint", flag          ;TPM_WORKAREA
+      , "ptr", excludeRect
+      , "ptr", outRect
+   )
+   ; Return the appropriate X/Y location of the window
+   X := NumGet(outRect, 0, 'Int')
+   Y := NumGet(outRect, 4, 'Int')
+}
+/**
+ * DPI scale of the monitor under the mouse
+ * @param {Integer} [useMouse=1] - 0: the monitor at screen point 0,0 (the primary one) instead
+ * @returns {Float} DPI / 96 (1 = 100%)
+ */
+activeMonDPIFactor(useMouse := 1) {
+   Static MDT_EFFECTIVE_DPI := 0
+   ; Make sure monitor info is up to date
+   POINT := 0
+   If (useMouse)
+      DllCall("User32\GetCursorPos", "uint64*", &POINT)
+   ; Get Monitor under cursor pack a POINT structure
+   hMonitor := DllCall("User32\MonitorFromPoint", "Int64", POINT, "UInt", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
+   DllCall("Shcore\GetDpiForMonitor", "Ptr", hMonitor, "UInt", MDT_EFFECTIVE_DPI, "Ptr*", &dpiX := 0, "Ptr*", &dpiY := 0)
+   Factor := (Sqrt(dpiX * dpiY))/96
+   return Factor
+}
+/**
+ * Return the DPI of the monitor containing a screen point (nearest monitor if none)
+ * @param {Integer} x - Screen X
+ * @param {Integer} y - Screen Y
+ * @returns {Number} DPI (96 = 100%)
+ */
+MonDPIatPoint(x, y) {
+   Static MDT_EFFECTIVE_DPI := 0
+   hMonitor := DllCall("User32\MonitorFromPoint", "Int64", (Integer(y) << 32) | (Integer(x) & 0xFFFFFFFF), "UInt", 2, "Ptr") ; MONITOR_DEFAULTTONEAREST
+   DllCall("Shcore\GetDpiForMonitor", "Ptr", hMonitor, "UInt", MDT_EFFECTIVE_DPI, "UInt*", &dpiX := 0, "UInt*", &dpiY := 0)
+   Return Sqrt(dpiX * dpiY) || A_ScreenDPI
+}
+/**
+ * DPI of the monitor a window is on. Not necessarily the same as WinDPI (apps that
+ * aren't DPI aware).
+ * @param {Integer} hWnd - Handle to the window
+ * @returns {Float} DPI (96 = 100%)
+ */
+MonDPIunderWindow(hWnd) {
+   Static MDT_EFFECTIVE_DPI := 0
+   ; Make sure monitor info is up to date
+   hMonitor := DllCall("User32\MonitorFromWindow", "Ptr", hWnd, "UInt", 2, "Ptr")
+   DllCall("Shcore\GetDpiForMonitor", "Ptr", hMonitor, "UInt", MDT_EFFECTIVE_DPI, "Ptr*", &dpiX := 0, "Ptr*", &dpiY := 0)
+   DPI := (Sqrt(dpiX * dpiY))
+   return DPI
+}
+/**
+ * Return the DPI for a specific window
+ * @param {Integer} hWnd - Handle to the window
+ * @returns {Integer} DPI value for the window
+ */
+WinDPI(hWnd)       => DllCall("User32\GetDpiForWindow", "Ptr", hWnd)
 /*
 DPI_AWARENESS_CONTEXT_UNAWARE              (-1)
 DPI_AWARENESS_CONTEXT_SYSTEM_AWARE         (-2)
@@ -951,13 +900,13 @@ DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED    (-5)
 GetDPIContext()    => DllCall("GetThreadDpiAwarenessContext","Ptr")
 /**
  * Set the DPI awareness context for the current thread
- * @param val DPI awareness context value (e.g. -4 for Per Monitor V2)
+ * @param {Integer} val - DPI awareness context value (e.g. -4 for Per Monitor V2)
  * @returns {Ptr} Previous DPI awareness context handle
  */
 SetDPIContext(val) => DllCall("SetThreadDpiAwarenessContext", "Ptr", val, "Ptr")
 /**
- * Better replacement for A_ScreenDPI
- * @returns {Number} 
+ * DPI scale of the script: a replacement for A_ScreenDPI that follows WM_DPICHANGED
+ * @returns {Float} DPI / 96 (1 = 100%)
  */
 activeDPIFactor() {
    Static DPIFactor
@@ -979,31 +928,203 @@ activeDPIFactor() {
    }
 
 }
+
+;======================================================================
+; Theme (dark/light mode, window corners and backdrop)
+;======================================================================
+/*
+   Does the window also need WS_EX_NOREDIRECTIONBITMAP
+*/
 /**
- * Translate a string name for drawfunction into a proper method
- * @param txt String name of drawfunction
- * @returns {Func}  Drawfunction method
+ * Apply the Mica backdrop effect to a window (Windows 11)
+ * @param {Integer} hWnd - Handle to the window
  */
-getFunctionObject(txt) {
-   fa := StrSplit(txt, ".")
-   If (fa.length = 1)
-      Return %txt%
-   Else
-      Return %fa[1]%.GetMethod(fa[2])
+Mica11Backdrop(hWnd) {
+   bd := 2
+   DllCall("dwmapi\DwmSetWindowAttribute"
+      , "Ptr", hWnd
+      , "UInt", 38 ; 38 or 1029
+      , "Int*", bd
+      , "UInt", 4)
+
 }
 /**
- * Return the last Win32 error code for the calling thread
- * @returns {Integer} Win32 error code
+ * Whether Windows apps use dark mode (uxtheme ordinal 132, ShouldAppsUseDarkMode)
+ * @returns {Integer} nonzero = dark mode
  */
-GetLastError() => DllCall("kernel32.dll\GetLastError")
+GetWindowsTheme() {
+   Static uxtheme := DllCall("kernel32\GetModuleHandle", "Str", "uxtheme", "Ptr")
+   Return DllCall(GetProcAddress(uxtheme, 132), "Int")
+}
 /**
- * Return an outline color the opposite of the input color
- * 
+ * Background of the script's own popups and bars, close to that of the Windows menus
+ * @returns {Integer} RGB for the current light or dark theme
+ */
+MenuBackColor() => GetWindowsTheme() ? 0x2C2C2C : 0xF9F9F9
+/**
+ * Highlight under the mouse on MenuBackColor
+ * @returns {Integer} RGB for the current light or dark theme
+ */
+MenuHoverColor() => GetWindowsTheme() ? 0x484848 : 0xE0E0E0
+/**
+ * Set whether this process's menus follow dark mode (uxtheme SetPreferredAppMode, Windows
+ * 10 1903 or later), and redraw them
+ * @param {Integer} [how=0] - 0 = Default, 1 = AllowDark, 2 = ForceDark, 3 = ForceLight, 4 = Max
+ */
+SetWindowsTheme(how := 0) {
+   uxtheme := DllCall("kernel32\GetModuleHandle", "str", "uxtheme", "ptr")
+   SetPreferredAppMode := GetProcAddress(uxtheme, 135)	; ordinal = 135 in 1903+ AllowDarkModeForApp->SetPreferredAppMode
+   FlushMenuThemes := GetProcAddress(uxtheme, 136)	; ordinal = 136
+   ;0=Default  1=AllowDark  2=ForceDark  3=ForceLight  4=Max
+   DllCall(SetPreferredAppMode, "int", how)	; Allow Dark
+   DllCall(FlushMenuThemes)
+}
+/**
+ * Set the visual style of a window or control
+ * @param {Integer} hwnd - Handle to the window or control
+ * @param {String} stMode - theme, e.g. "DarkMode_Explorer" or "Explorer"; " " = no visual style
+ */
+SetControlTheme(hwnd, stMode) {
+   DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "str", stMode, "ptr", 0)
+}
+/**
+ * Set how the corners of a window are rounded, after it is shown. Windows 10 always gets
+ * win10RoundCorners: don't use that on a window with a border, it is cut off in the corners.
+ * @param {Integer} hWnd - Handle to the window
+ * @param {Integer} [type=3] - 0 = system decides, 1 = square, 2 = larger radius, 3 = small radius
+ */
+win11RoundCorners(hWnd, type:=3) {
+   static WinVer := StrSplit(A_OSVersion, ".")[3] < 22000 ? 10 : 11
+   if (WinVer > 10)
+      DllCall("Dwmapi\DwmSetWindowAttribute", "Ptr", hWnd, "UInt", 33, "UInt*", type, "UInt", 4)
+   else
+      win10RoundCorners(hWnd)
+}
+/**
+ * Round the corners of a window with a window region (Windows 10; does nothing on 11)
+ * @param {Integer} hWnd - Handle to the window
+ * @param {Number} [Scale=1] - scales the radius (4 pixels)
+ */
+win10RoundCorners(hWnd, Scale := 1) {
+   Static CRadius := 4
+   static WinVer := StrSplit(A_OSVersion, ".")[3] < 22000 ? 10 : 11
+ 
+   if (WinVer < 11) {
+      try {
+         WinGetPos(, , &W, &H, hWnd)
+         radius := round(CRadius * Scale)
+         WinSetRegion("0-0 W" W + 1 " H" H + 1 " R" radius "-" radius, hWnd)
+      } catch as e {
+         OutputDebug("Error:" e.Message ", at " e.What " line " e.Line)
+      }
+   }
+}
+
+;======================================================================
+; Color
+;======================================================================
+/**
+ * A color in any of the usual forms as a plain RGB number, for AHK and DllCall colors alike:
+ * a name (color names of htmlcolorcodes.com/color-names and computerhope.com/htmcolor.htm), hex
+ * with or without 0x or a leading c (cFFFFFF, FFFFFF, 0xFFFFFF), or an integer. One it can't read
+ * is logged and gives red.
+ * @param {Integer|String} rgb - the color
+ * @returns {Integer} 0xRRGGBB
+ */
+RGBval(rgb) {
+   Static cMap := Map(
+      'BLACK',                      '0x000000',
+      'GRAY',                       '0x808080',
+      'METAL',                      '0xB6B6B6',
+      'SILVER',                     '0xC0C0C0',
+      'BLUE GRAY',                  '0x98AFC7',
+      'NAVY',                       '0x000080',
+      'BLUE',                       '0x0000FF',
+      'CORNFLOWERBLUE',             '0x6495ED',
+      'DEEPSKYBLUE',                '0x00BFFF',
+      'CYAN',                       '0x00FFFF',
+      'BRIGHT TEAL',                '0x01F9C6',
+      'LIGHTSEAGREEN',              '0x20B2AA',
+      'TEAL',                       '0x008080',
+      'DARK GREEN BLUE',            '0x1F6357',
+      'SEAGREEN',                   '0x2E8B57',
+      'OLIVE',                      '0x808000',
+      'IRISH GREEN',                '0x08A04B',
+      'GREEN',                      '0x008000',
+      'DARK FOREST GREEN',          '0x254117',
+      'LIME',                       '0x00FF00',
+      'CHARTREUSE',                 '0x7FFF00',
+      'PARCHMENT',                  '0xFFFFC2',
+      'ANTIQUEWHITE',               '0xFAEBD7',
+      'YELLOW',                     '0xFFFF00',
+      'GOLD',                       '0xFFD700',
+      'DEEP YELLOW',                '0xF6BE00',
+      'BRONZE',                     '0xCD7F32',
+      'DARK HAZEL BROWN',           '0x473810',
+      'GINGER RED',                 '0xB83C08',
+      'RED GOLD',                   '0xEB5406',
+      'ORANGE',                     '0xFFA500',
+      'NEON ORANGE',                '0xFF6700',
+      'BRIGHT ORANGE',              '0xFF5F1F',
+      'DARKORANGE',                 '0xFF8C00',
+      'ORANGERED',                  '0xFF4500',
+      'RED',                        '0xFF0000',
+      'NEON RED',                   '0xFD1C03',
+      'CRANBERRY',                  '0x9F000F',
+      'MAROON',                     '0x800000',
+      'PLUM VELVET',                '0x7D0552',
+      'BRIGHT PINK',                '0xFF007F',
+      'DEEPPINK',                   '0xFF1493',
+      'RASPBERRY',                  '0xE30B5D',
+      'CRIMSON',                    '0xDC143C',
+      'BRIGHT NEON PINK',           '0xF433FF',
+      'AQUA',                       '0x00FFFF',
+      'MAGENTA',                    '0xFF00FF',
+      'MEDIUMSLATEBLUE',            '0x7B68EE',
+      'PURPLE',                     '0x800080',
+      'DARKVIOLET',                 '0x9400D3',
+      'WHITE',                      '0xFFFFFF',
+      'FUCHSIA',                    '0xFF00FF'
+   )
+   try {
+      Switch Type(rgb) {
+         Case "Integer":
+            Return rgb
+         Case "String":
+            If (rgb) {
+               ; Note we have to handle FF00FF hex numbers without leading 0x, so just check for integers here
+               If IsInteger(rgb) ; Was, IsInteger vs IsXDigit : could be a string format of an integer or hex
+                  return Integer(rgb)
+               else
+                  Return Integer(cMap.Get(StrUpper(rgb), "0x" SubStr(rgb, -6)))
+            } else
+               Return 0
+         Default:
+      }
+   } catch as e {
+      elog(e, "Error Finding Color '" rgb "' , defaulting to Red")
+      rgb := 0xFF0000
+   }
+   Return rgb
+}
+/**
+ * Return an RGB value formatted as an uppercase hex string (no 0x prefix),
+ * suitable for use with AHK Text/Button control color parameters
+ * @param {Integer|String} val - Integer RGB value or named/hex color string accepted by RGBval
+ * @returns {String} Uppercase hex color string e.g. "FF0000"
+ */
+RGBHex(val) {
+   if NOT IsInteger(val)
+      val := RGBval(val)
+   Return Format("{:06X}", val)
+}
+/**
+ * Black or white, whichever shows best on a color
  * https://stackoverflow.com/questions/1855884/determine-font-color-based-on-background-color
- * @param rgb - Hex RGB value
- * @param black - Optional value to use for black
- * @param white - Optional value to use for white
- * @returns {Integer} 
+ * @param {Integer} rgb - the background color, 0xRRGGBB
+ * @param {Integer} [black=0x000000] - color to return for black (on light colors)
+ * @param {Integer} [white=0xFFFFFF] - color to return for white (on dark colors)
+ * @returns {Integer} RGB color
  */
 BlackOrWhite(rgb, black?, white?) {
    If (Luminosity(rgb)) < 128 {
@@ -1013,8 +1134,9 @@ BlackOrWhite(rgb, black?, white?) {
    }
 }
 /**
- * Return the luminosity/brightness of an RGB value
- * @param rgb - Hex RGB value
+ * Brightness of a color as the eye sees it (weighted average of red, green and blue)
+ * @param {Integer} rgb - 0xRRGGBB
+ * @returns {Float} 0 (black) to 255 (white)
  */
 Luminosity(rgb) {
    r := (rgb >>> 16) & 0xFF
@@ -1022,15 +1144,11 @@ Luminosity(rgb) {
    b := (rgb >>> 0) & 0xFF
    Return (0.299 * r + 0.587 * g + 0.114 * b)
 }
-;----------------------------------------------------------------------
-; Return a complementary color for picking an outline color
-; Allows for desaturation of the result as well satFactor = 0 for no adjustment
-;----------------------------------------------------------------------
 /**
- * 
- * @param rgb hex value of input color to adjust
- * @param {Float} satFactor 0 to 1 value on saturation to remove (1 = fully desaturate, 0 = leave alone)
- * @returns {Number} Desaturated complementary color
+ * Take some of the saturation out of a color. A color close to middle gray becomes white first.
+ * @param {Integer} rgb - color to adjust, 0xRRGGBB (alpha bits are kept)
+ * @param {Float} [satFactor=0.3] - part of the saturation to take out, 0 (none) to 1 (gray)
+ * @returns {Integer} the adjusted color
  */
 DeSaturate(rgb, satFactor := 0.3) {
    a := rgb & 0xFF000000
@@ -1049,10 +1167,11 @@ DeSaturate(rgb, satFactor := 0.3) {
    Return a | r << 16 | g << 8 | b
 }
 /**
- * 
- * @param rgb hex value of input color to adjust
- * @param {Float} satFactor 0 to 100% value on saturation to remove (desaturate)
- * @returns {Number} Desaturated complementary color
+ * The opposite of a color, for an outline that shows on it. A color close to middle gray gives
+ * a very dark gray.
+ * @param {Integer} rgb - color to start from, 0xRRGGBB (alpha bits are kept)
+ * @param {Float} [satFactor=0.3] - part of the saturation to take out, 0 (none) to 1 (gray)
+ * @returns {Integer} the complementary color
  */
 Complementary(rgb, satFactor := 0.3) {
    a := rgb & 0xFF000000
@@ -1069,6 +1188,57 @@ Complementary(rgb, satFactor := 0.3) {
    g := Round(255 - (gray * satFactor + g * (1 - satFactor))), g := Constrain(0, 255, g)
    b := Round(255 - (gray * satFactor + b * (1 - satFactor))), b := Constrain(0, 255, b)
    Return a | r << 16 | g << 8 | b
+}
+/**
+ * Convert RGB to hue, saturation and lightness (Shlwapi)
+ * @param {Integer} rgb - 0xRRGGBB
+ * @returns {Object} {H, S, L}, each 0 to 240
+ */
+RGBToHLS(rgb) {
+	static Shlwapi := DllCall("LoadLibrary", "Str", "Shlwapi.dll", "Ptr")
+	static ColorRGBToHLS := DllCall("GetProcAddress", "Ptr", Shlwapi, "AStr", "ColorRGBToHLS", "Ptr")
+
+   ; swap R/B
+	r := (rgb & 0xFF0000) >> 16
+	g := (rgb & 0x00FF00)
+	b := (rgb & 0x0000FF) << 16
+	bgr := b | g | r ; COLORREF format is 0x00BBGGRR
+
+	DllCall(ColorRGBToHLS, "UInt", bgr, "UShort*", &h := 0, "UShort*", &l := 0, "UShort*", &s := 0)
+   Return {H:h, S:s, L:l}
+}
+/**
+ * Convert hue, saturation and lightness to RGB (Shlwapi)
+ * @param {Object} objHLS - {H, S, L}, each 0 to 240 (RGBToHLS)
+ * @returns {Integer} 0xRRGGBB
+ */
+HLStoRGB(objHLS) {
+   ; 240 is the max value for each
+	static Shlwapi := DllCall("LoadLibrary", "Str", "Shlwapi.dll", "Ptr")
+	static ColorHLStoRGB := DllCall("GetProcAddress", "Ptr", Shlwapi, "AStr", "ColorHLSToRGB", "Ptr")
+	bgr := DllCall(ColorHLStoRGB, "UShort", objHLS.H, "UShort", objHLS.L, "UShort", objHLS.S, "Uint")
+   rbg := ((BGR & 0xFF) << 16) | (BGR & 0xFF00) | ((BGR >> 16) & 0xFF)
+   Return rbg
+}
+/**
+ * Adjust the luminance of a color (Shlwapi ColorAdjustLuma)
+ * @param {Integer} rgb - 0xRRGGBB
+ * @param {Integer} [adjust=0] - amount, in 0.1% steps (up to 1000)
+ * @param {Boolean} [scale=true] - true = change the luminance by adjust, false = set it to adjust
+ * @returns {Integer} the adjusted color
+ */
+RGBAdjustLuma(rgb, adjust:=0, scale:=true) {
+	static Shlwapi := DllCall("LoadLibrary", "Str", "Shlwapi.dll", "Ptr")
+	static ColorAdjustLuma := DllCall("GetProcAddress", "Ptr", Shlwapi, "AStr", "ColorAdjustLuma", "Ptr")
+   ; swap R/B
+	r := (rgb & 0xFF0000) >> 16
+	g := (rgb & 0x00FF00)
+	b := (rgb & 0x0000FF) << 16
+	bgr := b | g | r ; COLORREF format is 0x00BBGGRR
+
+	bgr := DllCall(ColorAdjustLuma, "UInt", bgr, "Int", adjust, "Uint", scale)
+   rbg := ((BGR & 0xFF) << 16) | (BGR & 0xFF00) | ((BGR >> 16) & 0xFF)
+   Return rbg
 }
 /**
  * Color themes: OKLCH, Oklab (B. Ottosson) in polar form. L lightness 0..1, C chroma (0 to
@@ -1104,6 +1274,9 @@ Class ColorTheme {
    /**
     * OKLCH to sRGB. A color the screen can't show (too much chroma for that lightness and
     * hue) gets the most chroma that fits, keeping its lightness and hue.
+    * @param {Float} L - lightness 0..1
+    * @param {Float} C - chroma (0 = grey)
+    * @param {Float} H - hue in degrees
     * @returns {Integer} 0xRRGGBB
     */
    Static FromOklch(L, C, H) {
@@ -1201,7 +1374,14 @@ Class ColorTheme {
          out.Push(this.FromOklch(lch[1], lch[2], Mod(lch[3] + 360, 360)))
       Return out
    }
-   ; True if the OKLCH color is inside sRGB; rgb gets it (clamped)
+   /**
+    * Whether an OKLCH color is inside sRGB
+    * @param {Float} L - lightness 0..1
+    * @param {Float} C - chroma
+    * @param {Float} H - hue in degrees
+    * @param {VarRef} rgb - receives the color as 0xRRGGBB (clamped if it is outside)
+    * @returns {Integer} 1 if it is inside
+    */
    Static _Fits(L, C, H, &rgb) {
       rad := H * 0.017453292519943295
       oa  := C * Cos(rad), ob := C * Sin(rad)
@@ -1222,15 +1402,30 @@ Class ColorTheme {
            AND g >= -e AND g <= 1 + e
            AND b >= -e AND b <= 1 + e)
    }
+   /**
+    * An sRGB channel as linear light
+    * @param {Float} x - channel 0..1
+    * @returns {Float} 0..1
+    */
    Static _SrgbToLinear(x) =>
       (x <= 0.04045) ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+   /**
+    * A linear light channel as an sRGB byte
+    * @param {Float} x - channel (clamped to 0..1)
+    * @returns {Integer} 0..255
+    */
    Static _LinearToByte(x) {
       x := Constrain(0, 1, x)
       Return Round(255 * ((x <= 0.0031308)
          ? 12.92 * x
          : 1.055 * x ** (1 / 2.4) - 0.055))
    }
-   ; Angle of (x, y) in degrees, 0..360
+   /**
+    * Angle of the point (x, y)
+    * @param {Float} y - vertical distance
+    * @param {Float} x - horizontal distance
+    * @returns {Float} degrees, 0..360
+    */
    Static _Atan2Deg(y, x) {
       a := (x = 0)
          ? ((y >= 0) ? 90 : -90)
@@ -1238,458 +1433,6 @@ Class ColorTheme {
       If (x < 0)
          a += 180
       Return Mod(a + 360, 360)
-   }
-}
-/**
- * Return HSL object from an RGB input
- * @param rgb RGB Input value
- * @returns {Object} Containing H/S/L properties 
- */
-RGBToHLS(rgb) {
-	static Shlwapi := DllCall("LoadLibrary", "Str", "Shlwapi.dll", "Ptr")
-	static ColorRGBToHLS := DllCall("GetProcAddress", "Ptr", Shlwapi, "AStr", "ColorRGBToHLS", "Ptr")
-
-   ; swap R/B
-	r := (rgb & 0xFF0000) >> 16
-	g := (rgb & 0x00FF00)
-	b := (rgb & 0x0000FF) << 16
-	bgr := b | g | r ; COLORREF format is 0x00BBGGRR
-
-	DllCall(ColorRGBToHLS, "UInt", bgr, "UShort*", &h := 0, "UShort*", &l := 0, "UShort*", &s := 0)
-   Return {H:h, S:s, L:l}
-}
-/**
- * Convert HSL to RGB (0-240)
- * @param objHLS Object containing H/S/L properties
- * @returns {Number} RGB value
- */
-HLStoRGB(objHLS) {
-   ; 240 is the max value for each
-	static Shlwapi := DllCall("LoadLibrary", "Str", "Shlwapi.dll", "Ptr")
-	static ColorHLStoRGB := DllCall("GetProcAddress", "Ptr", Shlwapi, "AStr", "ColorHLSToRGB", "Ptr")
-	bgr := DllCall(ColorHLStoRGB, "UShort", objHLS.H, "UShort", objHLS.L, "UShort", objHLS.S, "Uint")
-   rbg := ((BGR & 0xFF) << 16) | (BGR & 0xFF00) | ((BGR >> 16) & 0xFF)
-   Return rbg
-}
-/**
- * Adjust the luminence of an RGB Value
- * @param {Integer} rgb RBG Value
- * @param {Integer} adjustment in .1% (0 to 1000)
- * @param {Boolean} scale, true = adjust, false=set new value
- * @returns {Integer} adjusted RGB color
- */
-RGBAdjustLuma(rgb, adjust:=0, scale:=true) {
-	static Shlwapi := DllCall("LoadLibrary", "Str", "Shlwapi.dll", "Ptr")
-	static ColorAdjustLuma := DllCall("GetProcAddress", "Ptr", Shlwapi, "AStr", "ColorAdjustLuma", "Ptr")
-   ; swap R/B
-	r := (rgb & 0xFF0000) >> 16
-	g := (rgb & 0x00FF00)
-	b := (rgb & 0x0000FF) << 16
-	bgr := b | g | r ; COLORREF format is 0x00BBGGRR
-
-	bgr := DllCall(ColorAdjustLuma, "UInt", bgr, "Int", adjust, "Uint", scale)
-   rbg := ((BGR & 0xFF) << 16) | (BGR & 0xFF00) | ((BGR >> 16) & 0xFF)
-   Return rbg
-}
-;======================================================================
-; Color Related
-;======================================================================
-;----------------------------------------------------------------------
-; Provied a clean RBG value in hex (as a number)
-; cFFFFFF, FFFFFF, 0xFFFFFF, 123456
-; Suitable for both AHK colors as well as DLLCALL colors
-; https://htmlcolorcodes.com/color-names/
-; https://www.computerhope.com/htmcolor.htm
-;----------------------------------------------------------------------
-/**
- * Normalize a color value from various string/integer formats to a clean integer RGB value.
- * Accepts named colors, hex strings (with or without 0x prefix or leading c), and integers.
- * @param rgb Color value as Integer, hex string, named color string, or c-prefixed hex
- * @returns {Integer} RGB color as an integer
- */
-RGBval(rgb) {
-   Static cMap := Map(
-      'BLACK',                      '0x000000',
-      'GRAY',                       '0x808080',
-      'METAL',                      '0xB6B6B6',
-      'SILVER',                     '0xC0C0C0',
-      'BLUE GRAY',                  '0x98AFC7',
-      'NAVY',                       '0x000080',
-      'BLUE',                       '0x0000FF',
-      'CORNFLOWERBLUE',             '0x6495ED',
-      'DEEPSKYBLUE',                '0x00BFFF',
-      'CYAN',                       '0x00FFFF',
-      'BRIGHT TEAL',                '0x01F9C6',
-      'LIGHTSEAGREEN',              '0x20B2AA',
-      'TEAL',                       '0x008080',
-      'DARK GREEN BLUE',            '0x1F6357',
-      'SEAGREEN',                   '0x2E8B57',
-      'OLIVE',                      '0x808000',
-      'IRISH GREEN',                '0x08A04B',
-      'GREEN',                      '0x008000',
-      'DARK FOREST GREEN',          '0x254117',
-      'LIME',                       '0x00FF00',
-      'CHARTREUSE',                 '0x7FFF00',
-      'PARCHMENT',                  '0xFFFFC2',
-      'ANTIQUEWHITE',               '0xFAEBD7',
-      'YELLOW',                     '0xFFFF00',
-      'GOLD',                       '0xFFD700',
-      'DEEP YELLOW',                '0xF6BE00',
-      'BRONZE',                     '0xCD7F32',
-      'DARK HAZEL BROWN',           '0x473810',
-      'GINGER RED',                 '0xB83C08',
-      'RED GOLD',                   '0xEB5406',
-      'ORANGE',                     '0xFFA500',
-      'NEON ORANGE',                '0xFF6700',
-      'BRIGHT ORANGE',              '0xFF5F1F',
-      'DARKORANGE',                 '0xFF8C00',
-      'ORANGERED',                  '0xFF4500',
-      'RED',                        '0xFF0000',
-      'NEON RED',                   '0xFD1C03',
-      'CRANBERRY',                  '0x9F000F',
-      'MAROON',                     '0x800000',
-      'PLUM VELVET',                '0x7D0552',
-      'BRIGHT PINK',                '0xFF007F',
-      'DEEPPINK',                   '0xFF1493',
-      'RASPBERRY',                  '0xE30B5D',
-      'CRIMSON',                    '0xDC143C',
-      'BRIGHT NEON PINK',           '0xF433FF',
-      'AQUA',                       '0x00FFFF',
-      'MAGENTA',                    '0xFF00FF',
-      'MEDIUMSLATEBLUE',            '0x7B68EE',
-      'PURPLE',                     '0x800080',
-      'DARKVIOLET',                 '0x9400D3',
-      'WHITE',                      '0xFFFFFF',
-      'FUCHSIA',                    '0xFF00FF'
-   )
-   try {
-      Switch Type(rgb) {
-         Case "Integer":
-            Return rgb
-         Case "String":
-            If (rgb) {
-               ; Note we have to handle FF00FF hex numbers without leading 0x, so just check for integers here
-               If IsInteger(rgb) ; Was, IsInteger vs IsXDigit : could be a string format of an integer or hex
-                  return Integer(rgb)
-               else
-                  Return Integer(cMap.Get(StrUpper(rgb), "0x" SubStr(rgb, -6)))
-            } else
-               Return 0
-         Default:
-      }
-   } catch as e {
-      elog(e, "Error Finding Color '" rgb "' , defaulting to Red")
-      rgb := 0xFF0000
-   }
-   Return rgb
-}
-;----------------------------------------------------------------------
-; Format needed by Text/Button Control
-;----------------------------------------------------------------------
-/**
- * Return an RGB value formatted as an uppercase hex string (no 0x prefix),
- * suitable for use with AHK Text/Button control color parameters
- * @param val Integer RGB value or named/hex color string accepted by RGBval
- * @returns {String} Uppercase hex color string e.g. "FF0000"
- */
-RGBHex(val) {
-   if NOT IsInteger(val)
-      val := RGBval(val)
-   Return Format("{:06X}", val)
-}
-/**
- * Format a number with thousands separators
- * @param x Number to format
- * @param s Separator character (default: ",")
- * @returns {String} Formatted number string
- */
-commify(x, s:=",") {
-	return RegExReplace(x, "\G\d+?(?=(\d{3})+(?:\D|$))", "$0" s)
-}
-;======================================================================
-; Logging/Notification Related
-;======================================================================
-/**
- * Return a closure that yields sequential values from Start to Stop by Step
- * @param Start Starting value (inclusive)
- * @param Stop Ending value (inclusive)
- * @param Step Increment per call (default: 1)
- * @returns {Func} Closure accepting a VarRef; sets it to the next value and returns true while in range
- */
-Range(Start, Stop, Step := 1) => (&n) => (n := Start, Start += Step, Step > 0 ? n <= Stop : n >= Stop)
-/**
- * Constains a number between two limits
- * @param l Lower value
- * @param r upper value
- * @param a input value
- */
-Constrain(l, r, a) => (a > r ? r : (a < l ? l : a))
-/**
- * A setting of the user's locale (Control Panel, Region), e.g. LocaleInfo(0x0F) for the
- * thousands separator ("," in the US) or LocaleInfo(0x0E) for the decimal point
- * @param {Integer} LCType - LOCALE_* value (LOCALE_SDECIMAL 0x0E, LOCALE_STHOUSAND 0x0F, ...)
- * @returns {String} "" if it can't be read
- */
-LocaleInfo(LCType) {
-   buf := Buffer(170, 0)   ; LOCALE_NAME_MAX_LENGTH (85) characters
-   If NOT DllCall("GetLocaleInfoEx", "Ptr", 0, "UInt", LCType, "Ptr", buf, "Int", buf.Size // 2, "Int")
-      Return ""
-   Return StrGet(buf, "UTF-16")
-}
-/**
- * Return true if a value falls strictly between two bounds (exclusive)
- * @param l Lower bound (exclusive)
- * @param r Upper bound (exclusive)
- * @param a Value to test
- * @returns {Integer} 1 if l < a < r, 0 otherwise
- */
-Within(l, r, a) => (a > l AND a < r)
-
-/**
- * Format an integer value as a 0x-prefixed uppercase hex string
- * @param val Integer value to format
- * @returns {String} Hex string e.g. "0xFF00FF"
- */
-hex(val)        =>   Format("0x{:X}", val)
-/**
- * Output a debug message with call-site context (file, line, caller) to the debug stream
- * @param stuff Message or value to log
- * @param back Optional additional stack frames to walk back (default: 0)
- */
-debug(stuff, back := 0) {
-   OutputDebug("(D) AHK2 [" Error("", -3 - back).what "@" Error("", -2 - back).line " -> (" BFN(Error("", -1 - back).File) ") " Error("", -2 - back).what "@" Error("", -1 - back).line "] " stuff)
-}
-/**
- * Output an informational log message with file and line context to the debug stream
- * @param stuff Message or value to log
- */
-dlog(stuff) {
-   OutputDebug("(I) AHK2 (" BFN(Error("", -1).File) " @ " Error("", -1).line ") " stuff)
-}
-/**
- * Output a warning message with multi-level call-site context to the debug stream
- * @param stuff Message or value to log
- */
-warning(stuff) {
-   OutputDebug("(W) AHK2 (" Error("", -4).what "@" Error("", -3).line " => (" Error("", -3).what "@" Error("", -2).line " -> (" Error("", -2).what "@" Error("", -1).line ") " stuff)
-}
-/**
- * Output an error message with call-site context to the debug stream
- * @param stuff Message or value to log
- */
-logError(stuff) {
-   OutputDebug("(E) AHK2 (" Error("", -2).what "@" Error("", -1).line ") " stuff)
-}
-/**
- * Log a caught Error object to the debug stream, including message, source location,
- * extra info, and full stack trace. Also displays a tray tip notification.
- * @param e Error object to log
- * @param extra Optional additional context string to prepend
- */
-elog(e, extra := "") {
-   OutputDebug("(E) AHK2 " (extra ? extra " " : "") e.Message ", from " e.What " @ line " e.Line)
-   ; OutputDebug("    AHK2 File " e.file)
-   If (e.extra)
-      OutputDebug(" AHK2 Specifically " e.extra)
-   For line in StrSplit(e.Stack, '`n') {
-      If (line := Trim(line, ' `n'))
-         OutputDebug(" -> (" A_Index ") Stack:" line)
-   }
-   qTrayTip("AHK Error: " e.Message ", from " e.What " @ line " e.Line, 3 ,"SnipShape Error")
-}
-;----------------------------------------------------------------------
-; Log the current gdi/user object count for debugging
-;----------------------------------------------------------------------
-/**
- * Log the current and peak GDI/User object counts for the current process to the debug stream
- * @param txt Optional label prefix for the log line (default: "")
- * @param {VarRef} gdi Optional return variable for current GDI object count
- * @param {VarRef} user Optional return variable for current User object count
- */
-logGDI(txt:="",&gdi?, &user?) {
-   Static hProcess := DllCall("GetCurrentProcess","Ptr")
-   gdiCount      := DllCall("GetGuiResources","Ptr",hProcess,"Int", 0)
-   gdiPeakCount  := DllCall("GetGuiResources","Ptr",hProcess,"Int", 2)
-   userCount     := DllCall("GetGuiResources","Ptr",hProcess,"Int", 1)
-   userPeakCount := DllCall("GetGuiResources","Ptr",hProcess,"Int", 4)
-   gdiStr       := txt " gdi=" gdiCount ", gdiPeak=" gdiPeakCount ", user=" userCount ", userPeak=" userPeakCount
-   OutputDebug("(I) AHK2 (" BFN(Error("", -1).File) " @ " Error("", -1).line ") " gdiStr)
-   ; Always assign; harmless when the optional refs were omitted
-   gdi  := gdiCount
-   user := userCount
-}
-logGDI(BFN(Error("", -1).File) " loaded...")
-;----------------------------------------------------------------------
-; Quicker Tray Tip (by default)
-; Icon Code : 1 = Info, 2 = Warning, 3 = Error, 4 = This Icon
-;----------------------------------------------------------------------
-/**
- * Display a tray tip notification with a short timeout, hiding any existing tip first.
- * Icon Code: 1 = Info, 2 = Warning, 3 = Error, 4 = Script Icon
- * @param Message Notification message text
- * @param Code Icon code (1=Info, 2 = Warning, 3=Error, 4=Normal message)
- * @param Title Notification title (default: "SnipShape")
- * @param Timeout Display duration in milliseconds (default: 2000)
- */
-qTrayTip(Message, Code := 4, Title := "SnipShape", Timeout := 2000) {
-   static sMessage := ""
-   static sTitle   := ""
-   static sCode    := 0
-   static sTimeout := 0
-
-   sMessage := Message
-   sTitle   := Title
-   sCode    := Code
-   sTimeout := Timeout
-   delay := Max(100, Timeout // 10)
-   ; Throttle rate at which they can appear
-   ; Cancel any pending timers
-   SetTimer(TrayTip, 0)
-   SetTimer(ShowTip, 0)
-   ; Need a small timer to delay message on windows 11
-   SetTimer(ShowTip, -delay)
-   Return
-   ; If we use static, we don't create a new function each call
-   Static ShowTip() {
-      TrayTip() ; hide any existing/pending tips
-      TrayTip(sMessage, sTitle, sCode | 0x30)
-      SetTimer(TrayTip, -sTimeout)
-   }
-}
-/**
- * Show a tooltip (#1) that hides itself after Timeout. A new one replaces the
- * last and restarts the timer (one shared SetTimer(ToolTip) for all of them).
- * @param Text Tooltip text
- * @param Timeout Display duration in milliseconds (default: 2000)
- * @param X Screen X (omit both X and Y: at the mouse)
- * @param Y Screen Y
- * @returns {Integer} the tooltip's window (0 if none)
- */
-qToolTip(Text, Timeout := 2000, X?, Y?) {
-   If (IsSet(X) AND IsSet(Y)) {
-      cm := CoordMode("ToolTip", "Screen")
-      hTip := ToolTip(Text, X, Y)
-      CoordMode("ToolTip", cm)
-   } Else
-      hTip := ToolTip(Text)
-   SetTimer(ToolTip, -Timeout)
-   Return hTip
-}
-/**
- * True if a text has nothing to show: empty, or only spaces, tabs and line breaks. A text
- * shape never keeps such text (it couldn't be drawn again).
- * @param {String} text
- * @returns {Integer}
- */
-IsBlankText(text) => Trim(text, " `t`r`n") = ""
-
-;======================================================================
-; File Name/Path Related
-;======================================================================
-
-;----------------------------------------------------------------------
-; Base File Name from a path
-;----------------------------------------------------------------------
-/**
- * Return the base filename (without directory) from a full path
- * @param fpath Full file path
- * @returns {String} Filename with extension, without directory
- */
-BFN(fpath) {
-   SplitPath(fpath, &fName)
-   Return fName
-}
-/**
- * Return true if a point is within a rectangle
- * @param {stRECTI} Rect Rectangle Structure
- * @param {Integer} Pt Packed 64Bit word with point x < 32 || y
- * @returns {Integer} true if the point is inside
- */
-PtInRect(Rect, Pt) => DllCall("User32\PtInRect", "UPtr", Rect.ptr, "Int64", Pt, "Uint")
-
-/**
- * Checks whether two rectangles intersect and if they do, then returns an object containing the
- * rectangle of the intersection: {l:left, t:top, r:right, b:bottom}  
- * Note 1: Overlapping area must be at least 1 unit.  
- * Note 2: Second rectangle starting at the edge of the first doesn't count as intersecting:  
- *     {l:100, t:100, r:200, b:200} does not intersect {l:200, t:100, 400, 400}
- * @param l1 x-coordinate of the upper-left corner of the first rectangle
- * @param t1 y-coordinate of the upper-left corner of the first rectangle
- * @param r1 x-coordinate of the lower-right corner of the first rectangle
- * @param b1 y-coordinate of the lower-right corner of the first rectangle
- * @param l2 x-coordinate of the upper-left corner of the second rectangle
- * @param t2 y-coordinate of the upper-left corner of the second rectangle
- * @param r2 x-coordinate of the lower-right corner of the second rectangle
- * @param b2 y-coordinate of the lower-right corner of the second rectangle
- * @returns {Object}
- */
-IntersectRect(l1, t1, r1, b1, l2, t2, r2, b2) {
-   Static rect1 := Buffer(16), rect2 := Buffer(16)
-   NumPut("int", l1, "int", t1, "int", r1, "int", b1, rect1)
-   NumPut("int", l2, "int", t2, "int", r2, "int", b2, rect2)
-   If DllCall("user32\IntersectRect", stRECTI.Ptr, &rectOut, "Ptr", rect1, "Ptr", rect2)
-      Return { l: rectOut.X1, t: rectOut.Y1, r: rectOut.X2, b: rectOut.Y2, w: rectOut.X2 - rectOut.X1, h: rectOut.y2 - rectOut.y1 }
-   Else
-      Return 0
-}
-
-/**
- * Checks whether two rectangles intersect and if they do, then returns an object containing the
- * rectangle of the intersection: {l:left, t:top, r:right, b:bottom}  
- * Note 1: Overlapping area must be at least 1 unit.  
- * Note 2: Second rectangle starting at the edge of the first doesn't count as intersecting:  
- *     {l:100, t:100, r:200, b:200} does not intersect {l:200, t:100, 400, 400}
- * @param l1 x-coordinate of the upper-left corner of the first rectangle
- * @param t1 y-coordinate of the upper-left corner of the first rectangle
- * @param r1 x-coordinate of the lower-right corner of the first rectangle
- * @param b1 y-coordinate of the lower-right corner of the first rectangle
- * @param l2 x-coordinate of the upper-left corner of the second rectangle
- * @param t2 y-coordinate of the upper-left corner of the second rectangle
- * @param r2 x-coordinate of the lower-right corner of the second rectangle
- * @param b2 y-coordinate of the lower-right corner of the second rectangle
- * @returns {Object}
- */
-SubtractRect(l1, t1, r1, b1, l2, t2, r2, b2) {
-    Static rect1 := Buffer(16), rect2 := Buffer(16)
-    rectOut := stRECTI()
-    NumPut("int", l1, "int", t1, "int", r1, "int", b1, rect1)
-    NumPut("int", l2, "int", t2, "int", r2, "int", b2, rect2)
-    if DllCall("user32\SubtractRect", "Ptr", rectOut, "Ptr", rect1, "Ptr", rect2)
-        Return { l: rectOut.X1, t: rectOut.Y1, r: rectOut.X2, b: rectOut.Y2, w: rectOut.X2 - rectOut.X1, h: rectOut.y2 - rectOut.y1 }
-   Else
-      Return 0
-}
-/**
- * The InflateRect function increases or decreases the width and height of the specified rectangle
- * @param lprc Buffer object (rectangle), assumes X1/Y1/X2/Y2 stored in rectangle
- * @param dx + num to enlarge on both sides
- * @param dy + num to enlarge top and bottom
- * @returns {Float | Integer | String} 
- */
-InflateRect(lprc, dx, dy) {
-   return DllCall("user32\InflateRect", "ptr", lprc, "int", dx, "int", dy)
-}
-/**
- * Create a copy of an existing Buffer object including its contents
- * @param {Buffer} pSource Source Buffer object to clone
- * @param newSize Optional size override for the new buffer (default: same as source)
- * @returns {Buffer} New Buffer containing a copy of the source data
- */
-CloneBuffer(pSource, newSize?) {
-   xBytes := newSize ?? pSource.Size
-   newBuffer := Buffer(xBytes, 0)
-   ; Never read past the end of the source when growing
-   DllCall("Ntdll.dll\RtlMoveMemory", "Ptr", newBuffer, "Ptr", pSource, "UPtr", Min(xBytes, pSource.Size))
-   return newBuffer
-}
-/**
- * Merge all own properties from srcObj into tgtObj, adding or overwriting as needed
- * @param tgtObj Target object to merge properties into
- * @param srcObj Source object whose properties are copied
- */
-objMerge(tgtObj, srcObj) {
-   For key, value in srcObj.OwnProps() {
-      tgtObj.%key% := srcObj.%key%
    }
 }
 ; =============================================================================================
@@ -1707,10 +1450,10 @@ objMerge(tgtObj, srcObj) {
 ; =============================================================================================
 /**
  * Display the Windows common color picker dialog
- * @param {Integer} Color Initial color in 0xRRGGBB format (default: 0 = black)
- * @param {Ptr} hwnd Parent window handle (default: 0 = top left of screen)
- * @param {Array} custColorObj Array of up to 16 custom colors to preload/save (pass by ref)
- * @param {Integer} disp True for full panel with custom colors, false for basic panel (default: false)
+ * @param {Integer} [Color=0] - Initial color in 0xRRGGBB format
+ * @param {Ptr} [hwnd=0] - Parent window handle
+ * @param {Array} [custColorObj=Array()] - Array of up to 16 custom colors to preload/save (pass by ref)
+ * @param {Integer} [disp=false] - True for full panel with custom colors, false for basic panel
  * @returns {String} Selected color as "0xRRGGBB", or -1 if cancelled
  */
 ColorSelectDialog(Color := 0, hwnd := 0, custColorObj := Array(), disp := false) {
@@ -1754,9 +1497,355 @@ ColorSelectDialog(Color := 0, hwnd := 0, custColorObj := Array(), disp := false)
       Return ((c & 0xFF) << 16 | c & 0xFF00 | c >> 16)
    }
 }
+
+;======================================================================
+; Numbers, angles and rectangles
+;======================================================================
+/**
+ * Return a closure that yields sequential values from Start to Stop by Step
+ * @param {Number} Start - Starting value (inclusive)
+ * @param {Number} Stop - Ending value (inclusive)
+ * @param {Number} [Step=1] - Increment per call
+ * @returns {Func} Closure accepting a VarRef; sets it to the next value and returns true while in range
+ */
+Range(Start, Stop, Step := 1) => (&n) => (n := Start, Start += Step, Step > 0 ? n <= Stop : n >= Stop)
+/**
+ * Keep a number between two limits
+ * @param {Number} l - lower limit
+ * @param {Number} r - upper limit
+ * @param {Number} a - the number
+ * @returns {Number} a, or the limit it is past
+ */
+Constrain(l, r, a) => (a > r ? r : (a < l ? l : a))
+/**
+ * Return true if a value falls strictly between two bounds (exclusive)
+ * @param {Number} l - Lower bound (exclusive)
+ * @param {Number} r - Upper bound (exclusive)
+ * @param {Number} a - Value to test
+ * @returns {Integer} 1 if l < a < r, 0 otherwise
+ */
+Within(l, r, a) => (a > l AND a < r)
+/**
+ * Format an integer value as a 0x-prefixed uppercase hex string
+ * @param {Integer} val - Integer value to format
+ * @returns {String} Hex string e.g. "0xFF00FF"
+ */
+hex(val)        =>   Format("0x{:X}", val)
+/**
+ * Format a number with thousands separators
+ * @param {Number} x - Number to format
+ * @param {String} [s=","] - Separator character
+ * @returns {String} Formatted number string
+ */
+commify(x, s:=",") {
+	return RegExReplace(x, "\G\d+?(?=(\d{3})+(?:\D|$))", "$0" s)
+}
+; Difference between two angles in the range 0-360
+; angleDiff(ang1, ang2) {
+;    diff := abs(ang1 - ang2)
+;    Return Min(diff, 360 - diff)
+; }
+
+; Arctangent of H/W in degrees
+; Atan2Deg(H, W) {
+;    Static FromPi := 180 / 3.14159265
+;    Return DllCall("msvcrt\atan2", "Double", H, "Double", W, "CDECL Double") * FromPi
+; }
+; AngleDifference(angle1, angle2) {
+;     diff := Mod(angle2 - angle1 + 180, 360) - 180
+;     return diff
+; }
+; myAngle(H, W) {
+;    Static FromPi := 180 / 3.14159265
+;    if ((Ang := DllCall("msvcrt\atan2", "Double", H, "Double", W, "CDECL Double") * FromPi) < 0)
+;       Ang += 360
+;    Return Ang
+; }
+/**
+ * Angle of a line from its height and width, like Atan2 but 0 to 360
+ * @param {Number} H - height (y)
+ * @param {Number} W - width (x)
+ * @returns {Float} degrees, 0 to 360
+ */
+myAngle(H, W) {
+   Static FromPi := 180 / 3.14159265
+   if ((Ang := Atan2(H, W) * FromPi) < 0)
+      Ang += 360
+   Return Ang
+}
+/**
+ * Return true if a point is within a rectangle
+ * @param {stRECTI} Rect - Rectangle Structure
+ * @param {Integer} Pt - Packed 64Bit word with point x < 32 || y
+ * @returns {Integer} true if the point is inside
+ */
+PtInRect(Rect, Pt) => DllCall("User32\PtInRect", "UPtr", Rect.ptr, "Int64", Pt, "Uint")
+/**
+ * The part two rectangles have in common. They must overlap by at least 1 unit: one that
+ * starts at the edge of the other doesn't intersect it.
+ * @param {Integer} l1 - left of the first rectangle
+ * @param {Integer} t1 - top of the first rectangle
+ * @param {Integer} r1 - right of the first rectangle
+ * @param {Integer} b1 - bottom of the first rectangle
+ * @param {Integer} l2 - left of the second rectangle
+ * @param {Integer} t2 - top of the second rectangle
+ * @param {Integer} r2 - right of the second rectangle
+ * @param {Integer} b2 - bottom of the second rectangle
+ * @returns {Object|Integer} {l, t, r, b, w, h}, or 0 if they don't overlap
+ */
+IntersectRect(l1, t1, r1, b1, l2, t2, r2, b2) {
+   Static rect1 := Buffer(16), rect2 := Buffer(16)
+   NumPut("int", l1, "int", t1, "int", r1, "int", b1, rect1)
+   NumPut("int", l2, "int", t2, "int", r2, "int", b2, rect2)
+   If DllCall("user32\IntersectRect", stRECTI.Ptr, &rectOut, "Ptr", rect1, "Ptr", rect2)
+      Return { l: rectOut.X1, t: rectOut.Y1, r: rectOut.X2, b: rectOut.Y2, w: rectOut.X2 - rectOut.X1, h: rectOut.y2 - rectOut.y1 }
+   Else
+      Return 0
+}
+/**
+ * What is left of a rectangle when a second one is taken away. Windows only cuts when the
+ * second covers the first completely in the x or y direction; otherwise the first comes back whole.
+ * @param {Integer} l1 - left of the first rectangle
+ * @param {Integer} t1 - top of the first rectangle
+ * @param {Integer} r1 - right of the first rectangle
+ * @param {Integer} b1 - bottom of the first rectangle
+ * @param {Integer} l2 - left of the second rectangle, the one taken away
+ * @param {Integer} t2 - top of the second rectangle
+ * @param {Integer} r2 - right of the second rectangle
+ * @param {Integer} b2 - bottom of the second rectangle
+ * @returns {Object|Integer} {l, t, r, b, w, h}, or 0 if nothing is left
+ */
+SubtractRect(l1, t1, r1, b1, l2, t2, r2, b2) {
+    Static rect1 := Buffer(16), rect2 := Buffer(16)
+    rectOut := stRECTI()
+    NumPut("int", l1, "int", t1, "int", r1, "int", b1, rect1)
+    NumPut("int", l2, "int", t2, "int", r2, "int", b2, rect2)
+    if DllCall("user32\SubtractRect", "Ptr", rectOut, "Ptr", rect1, "Ptr", rect2)
+        Return { l: rectOut.X1, t: rectOut.Y1, r: rectOut.X2, b: rectOut.Y2, w: rectOut.X2 - rectOut.X1, h: rectOut.y2 - rectOut.y1 }
+   Else
+      Return 0
+}
+/**
+ * Make a rectangle larger or smaller on all sides
+ * @param {Buffer} lprc - RECT structure (left, top, right, bottom); changed in place
+ * @param {Integer} dx - added on the left and on the right (negative = smaller)
+ * @param {Integer} dy - added at the top and at the bottom
+ * @returns {Integer} nonzero on success
+ */
+InflateRect(lprc, dx, dy) {
+   return DllCall("user32\InflateRect", "ptr", lprc, "int", dx, "int", dy)
+}
+
+;======================================================================
+; Logging and notifications
+;======================================================================
+/**
+ * Output a debug message with call-site context (file, line, caller) to the debug stream
+ * @param {String} stuff - Message or value to log
+ * @param {Integer} [back=0] - Additional stack frames to walk back
+ */
+debug(stuff, back := 0) {
+   OutputDebug("(D) AHK2 [" Error("", -3 - back).what "@" Error("", -2 - back).line " -> (" BFN(Error("", -1 - back).File) ") " Error("", -2 - back).what "@" Error("", -1 - back).line "] " stuff)
+}
+/**
+ * Output an informational log message with file and line context to the debug stream
+ * @param {String} stuff - Message or value to log
+ */
+dlog(stuff) {
+   OutputDebug("(I) AHK2 (" BFN(Error("", -1).File) " @ " Error("", -1).line ") " stuff)
+}
+/**
+ * Output a warning message with multi-level call-site context to the debug stream
+ * @param {String} stuff - Message or value to log
+ */
+warning(stuff) {
+   OutputDebug("(W) AHK2 (" Error("", -4).what "@" Error("", -3).line " => (" Error("", -3).what "@" Error("", -2).line " -> (" Error("", -2).what "@" Error("", -1).line ") " stuff)
+}
+/**
+ * Output an error message with call-site context to the debug stream
+ * @param {String} stuff - Message or value to log
+ */
+logError(stuff) {
+   OutputDebug("(E) AHK2 (" Error("", -2).what "@" Error("", -1).line ") " stuff)
+}
+/**
+ * Log a caught Error object to the debug stream, including message, source location,
+ * extra info, and full stack trace. Also displays a tray tip notification.
+ * @param {Error} e - Error object to log
+ * @param {String} [extra=""] - Additional context string to prepend
+ */
+elog(e, extra := "") {
+   OutputDebug("(E) AHK2 " (extra ? extra " " : "") e.Message ", from " e.What " @ line " e.Line)
+   ; OutputDebug("    AHK2 File " e.file)
+   If (e.extra)
+      OutputDebug(" AHK2 Specifically " e.extra)
+   For line in StrSplit(e.Stack, '`n') {
+      If (line := Trim(line, ' `n'))
+         OutputDebug(" -> (" A_Index ") Stack:" line)
+   }
+   qTrayTip("AHK Error: " e.Message ", from " e.What " @ line " e.Line, 3 ,"SnipShape Error")
+}
+/**
+ * Log the current and peak GDI/User object counts for the current process to the debug stream
+ * @param {String} [txt=""] - Label prefix for the log line
+ * @param {VarRef} [gdi] - Return variable for current GDI object count
+ * @param {VarRef} [user] - Return variable for current User object count
+ */
+logGDI(txt:="",&gdi?, &user?) {
+   Static hProcess := DllCall("GetCurrentProcess","Ptr")
+   gdiCount      := DllCall("GetGuiResources","Ptr",hProcess,"Int", 0)
+   gdiPeakCount  := DllCall("GetGuiResources","Ptr",hProcess,"Int", 2)
+   userCount     := DllCall("GetGuiResources","Ptr",hProcess,"Int", 1)
+   userPeakCount := DllCall("GetGuiResources","Ptr",hProcess,"Int", 4)
+   gdiStr       := txt " gdi=" gdiCount ", gdiPeak=" gdiPeakCount ", user=" userCount ", userPeak=" userPeakCount
+   OutputDebug("(I) AHK2 (" BFN(Error("", -1).File) " @ " Error("", -1).line ") " gdiStr)
+   ; Always assign; harmless when the optional refs were omitted
+   gdi  := gdiCount
+   user := userCount
+}
+/**
+ * Display a tray tip notification with a short timeout, hiding any existing tip first.
+ * Icon Code: 1 = Info, 2 = Warning, 3 = Error, 4 = Script Icon
+ * @param {String} Message - Notification message text
+ * @param {Integer} [Code=4] - Icon code (1=Info, 2 = Warning, 3=Error, 4=Normal message)
+ * @param {String} [Title="SnipShape"] - Notification title
+ * @param {Integer} [Timeout=2000] - Display duration in milliseconds
+ */
+qTrayTip(Message, Code := 4, Title := "SnipShape", Timeout := 2000) {
+   static sMessage := ""
+   static sTitle   := ""
+   static sCode    := 0
+   static sTimeout := 0
+
+   sMessage := Message
+   sTitle   := Title
+   sCode    := Code
+   sTimeout := Timeout
+   delay := Max(100, Timeout // 10)
+   ; Throttle rate at which they can appear
+   ; Cancel any pending timers
+   SetTimer(TrayTip, 0)
+   SetTimer(ShowTip, 0)
+   ; Need a small timer to delay message on windows 11
+   SetTimer(ShowTip, -delay)
+   Return
+   ; If we use static, we don't create a new function each call
+   Static ShowTip() {
+      TrayTip() ; hide any existing/pending tips
+      TrayTip(sMessage, sTitle, sCode | 0x30)
+      SetTimer(TrayTip, -sTimeout)
+   }
+}
+/**
+ * Show a tooltip (#1) that hides itself after Timeout. A new one replaces the
+ * last and restarts the timer (one shared SetTimer(ToolTip) for all of them).
+ * @param {String} Text - Tooltip text
+ * @param {Integer} [Timeout=2000] - Display duration in milliseconds
+ * @param {Integer} [X] - Screen X (omit both X and Y: at the mouse)
+ * @param {Integer} [Y] - Screen Y
+ * @returns {Integer} the tooltip's window (0 if none)
+ */
+qToolTip(Text, Timeout := 2000, X?, Y?) {
+   If (IsSet(X) AND IsSet(Y)) {
+      cm := CoordMode("ToolTip", "Screen")
+      hTip := ToolTip(Text, X, Y)
+      CoordMode("ToolTip", cm)
+   } Else
+      hTip := ToolTip(Text)
+   SetTimer(ToolTip, -Timeout)
+   Return hTip
+}
+
+;======================================================================
+; Text, files, objects and system
+;======================================================================
+/**
+ * True if a text has nothing to show: empty, or only spaces, tabs and line breaks. A text
+ * shape never keeps such text (it couldn't be drawn again).
+ * @param {String} text - the text to check
+ * @returns {Integer}
+ */
+IsBlankText(text) => Trim(text, " `t`r`n") = ""
+/**
+ * Return the base filename (without directory) from a full path
+ * @param {String} fpath - Full file path
+ * @returns {String} Filename with extension, without directory
+ */
+BFN(fpath) {
+   SplitPath(fpath, &fName)
+   Return fName
+}
+/**
+ * A setting of the user's locale (Control Panel, Region), e.g. LocaleInfo(0x0F) for the
+ * thousands separator ("," in the US) or LocaleInfo(0x0E) for the decimal point
+ * @param {Integer} LCType - LOCALE_* value (LOCALE_SDECIMAL 0x0E, LOCALE_STHOUSAND 0x0F, ...)
+ * @returns {String} "" if it can't be read
+ */
+LocaleInfo(LCType) {
+   buf := Buffer(170, 0)   ; LOCALE_NAME_MAX_LENGTH (85) characters
+   If NOT DllCall("GetLocaleInfoEx", "Ptr", 0, "UInt", LCType, "Ptr", buf, "Int", buf.Size // 2, "Int")
+      Return ""
+   Return StrGet(buf, "UTF-16")
+}
+/**
+ * Create a copy of an existing Buffer object including its contents
+ * @param {Buffer} pSource - Source Buffer object to clone
+ * @param {Integer} [newSize] - Size override for the new buffer (default: same as source)
+ * @returns {Buffer} New Buffer containing a copy of the source data
+ */
+CloneBuffer(pSource, newSize?) {
+   xBytes := newSize ?? pSource.Size
+   newBuffer := Buffer(xBytes, 0)
+   ; Never read past the end of the source when growing
+   DllCall("Ntdll.dll\RtlMoveMemory", "Ptr", newBuffer, "Ptr", pSource, "UPtr", Min(xBytes, pSource.Size))
+   return newBuffer
+}
+/**
+ * Merge all own properties from srcObj into tgtObj, adding or overwriting as needed
+ * @param {Object} tgtObj - Target object to merge properties into
+ * @param {Object} srcObj - Source object whose properties are copied
+ */
+objMerge(tgtObj, srcObj) {
+   For key, value in srcObj.OwnProps() {
+      tgtObj.%key% := srcObj.%key%
+   }
+}
+/**
+ * Turn the name of a function or method into the function (saved draw functions)
+ * @param {String} txt - "Function" or "Class.Method"
+ * @returns {Func}
+ */
+getFunctionObject(txt) {
+   fa := StrSplit(txt, ".")
+   If (fa.length = 1)
+      Return %txt%
+   Else
+      Return %fa[1]%.GetMethod(fa[2])
+}
+/**
+ * Address of a function a loaded DLL exports, found by the DLL's name
+ * @param {String} strModule - name of the function
+ * @param {String} strDLL - name of the DLL
+ * @returns {Integer} address, 0 if not found
+ */
+GetModHandle(strModule, strDLL) => 
+   DllCall("GetProcAddress", "PTR", DllCall("GetModuleHandle", "Str", strDLL, "PTR"), "AStr", strModule, "PTR")
+/**
+ * Address of a function a loaded DLL exports, found by its number
+ * @param {Integer} handle - module handle of the DLL
+ * @param {Integer} function - ordinal number of the function
+ * @returns {Integer} address, 0 if not found
+ */
+GetProcAddress(handle, function) => 
+   DllCall("Kernel32.dll\GetProcAddress", "Ptr", handle, "Ptr", function, "Ptr")
+/**
+ * Return the last Win32 error code for the calling thread
+ * @returns {Integer} Win32 error code
+ */
+GetLastError() => DllCall("kernel32.dll\GetLastError")
 /**
  * Return the current working set memory usage of the script process
- * @param {String} Units "B" for bytes, "K" for kilobytes, "M" for megabytes (default: "M")
+ * @param {String} [Units="M"] - "B" for bytes, "K" for kilobytes, "M" for megabytes
  * @returns {String} Memory usage with unit label e.g. "42 MBytes"
  */
 GetProcessMemoryInfo(Units := "M") {
@@ -1782,56 +1871,9 @@ GetProcessMemoryInfo(Units := "M") {
             : "I am never reached"
 }
 
-/**
- * Return the ArcTang in deg of a H/W
- * @param H Height
- * @param W Width
- * @returns {Number} 
- */
-; Atan2Deg(H, W) {
-;    Static FromPi := 180 / 3.14159265
-;    Return DllCall("msvcrt\atan2", "Double", H, "Double", W, "CDECL Double") * FromPi
-; }
-; AngleDifference(angle1, angle2) {
-;     diff := Mod(angle2 - angle1 + 180, 360) - 180
-;     return diff
-; }
-; myAngle(H, W) {
-;    Static FromPi := 180 / 3.14159265
-;    if ((Ang := DllCall("msvcrt\atan2", "Double", H, "Double", W, "CDECL Double") * FromPi) < 0)
-;       Ang += 360
-;    Return Ang
-; }
-/**
- * Return the angle between H/W, similar to Atan2 (2.1)
- * @param H Height
- * @param W Width
- * @returns {Number} 
- */
-myAngle(H, W) {
-   Static FromPi := 180 / 3.14159265
-   if ((Ang := Atan2(H, W) * FromPi) < 0)
-      Ang += 360
-   Return Ang
-}
-/**
- * Compute the difference between two angles that are in the range 0-360
- * @param ang1 Angle 1
- * @param ang2 Angle 2
- * @returns {Float | Integer} 
- */
-; angleDiff(ang1, ang2) {
-;    diff := abs(ang1 - ang2)
-;    Return Min(diff, 360 - diff)
-; }
-/**
- * Enable visual styles/themes for some window or control
- * @param hwnd handle to window or control
- * @param stMode Theme to apply e.g. DarkMode_Explorer, Explorer. " " to prevent visual styles, 
- */
-SetControlTheme(hwnd, stMode) {
-   DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "str", stMode, "ptr", 0)
-}
+;======================================================================
+; Classes
+;======================================================================
 /**
  * A notification-area (tray) icon of its own, besides the script's tray icon (AutoHotkey has
  * only that one). Clicks arrive as message `Msg` to `hWnd` (wParam = ID, lParam = the mouse
@@ -1852,7 +1894,7 @@ Class NotifyIcon {
     * @param {Integer} ID - this icon's number (unique for the window)
     * @param {Integer} Msg - callback message
     * @param {Integer} hIcon - icon; owned by this object from now on (destroyed by Delete)
-    * @param {String} [Tip] - tooltip (127 characters at most)
+    * @param {String} [Tip=""] - tooltip (127 characters at most)
     */
    __New(hWnd, ID, Msg, hIcon, Tip := "") {
       this.hWnd  := hWnd
@@ -1868,6 +1910,9 @@ Class NotifyIcon {
       this._Call(0)   ; NIM_ADD
       NotifyIcon._live[ID] := this
    }
+   /**
+    * Remove the icon when the object goes
+    */
    __Delete() => this.Delete()
    /**
     * Tooltip shown over the icon
@@ -1894,7 +1939,11 @@ Class NotifyIcon {
          DllCall("DestroyIcon", "Ptr", this.hIcon)
       this.hIcon := 0
    }
-   ; Shell_NotifyIconW with a NOTIFYICONDATAW (message, icon, tip)
+   /**
+    * Shell_NotifyIconW with a NOTIFYICONDATAW (message, icon, tip)
+    * @param {Integer} what - 0 = NIM_ADD, 1 = NIM_MODIFY, 2 = NIM_DELETE
+    * @returns {Integer} nonzero on success
+    */
    _Call(what) {
       Static NIF_MESSAGE := 1, NIF_ICON := 2, NIF_TIP := 4
       nid := Buffer(A_PtrSize = 8 ? 976 : 956, 0)
@@ -1907,11 +1956,16 @@ Class NotifyIcon {
       StrPut(SubStr(this._tip, 1, 127), nid.Ptr + (A_PtrSize = 8 ? 40 : 24), 128, "UTF-16")
       Return DllCall("Shell32\Shell_NotifyIconW", "UInt", what, "Ptr", nid, "Int")
    }
-   ; Explorer restarted: its notification area is empty
+   /**
+    * Explorer restarted, so its notification area is empty: add the icons again
+    */
    Static _ReAddAll() {
       For id, icon in NotifyIcon._live
          icon._Call(0)
    }
+   /**
+    * Remove all icons (the script exits)
+    */
    Static _DeleteAll() {
       For id, icon in NotifyIcon._live.Clone()
          icon.Delete()
@@ -1923,6 +1977,9 @@ Class NotifyIcon {
  */
 Class Timer {
    static freq := 0
+   /**
+    * Read the counter frequency once
+    */
    Static __new() {
       DllCall("Kernel32.dll\QueryPerformanceFrequency", "Int64*", &freq:=-1)
       this.freq := freq
@@ -1933,26 +1990,26 @@ Class Timer {
     */
    Static MilliSeconds() {
       DllCall("Kernel32.dll\QueryPerformanceCounter", "Int64*", &nowt:=0)
-      return nowt/ this.freq * 1000.0
+      Return nowt / this.freq * 1000.0
    }
+   /**
+    * Return the whole microseconds since boot
+    * @returns {Integer} time since boot
+    */
    Static MicroSeconds() {
       DllCall("Kernel32.dll\QueryPerformanceCounter", "Int64*", &nowt:=0)
-      return round(nowt/this.freq,0)
+      return Round(nowt / this.freq * 1000000)
    }
 }
-
 /**
  * Class Wrapper for ImageLists, can store like sized bitmaps in memory without using GDI resources
  * When one is needed it doles out a copy (for menus and such)
  */
 Class ImageList extends map {
    /**
-    * Created a mapped imagelist to hold a large number of icons without tieing up
-    * GDI resources to keep them around
-    * Access like you do a map. Retriving an icon will automatically provide a copy
-    * that can later be discarded when done (e.g. closing a menu after a show)
-    * @param {Integer} iconSize =1 for large icons, 0 (default) for normal size, otherwise specific size
-    * @param {Integer} group default 1, defines which icon in a group of icons
+    * Create a mapped image list, to hold many icons without a GDI resource for each. Use it
+    * like a Map: reading an icon gives a copy, to destroy when done (e.g. after a menu closes).
+    * @param {Integer} [iconSize=0] - 0 = small system icons, 1 = large ones, else the size in pixels
     */
    __New(iconSize:=0) {
 
@@ -1987,7 +2044,7 @@ Class ImageList extends map {
    }
    /**
     * Size of Images, by default either system large/small 
-    * @param {Integer} pixelSize of the height/width of each image
+    * @type {Integer} height and width of each image, in pixels
     */
    Size {
       Get {
@@ -2004,11 +2061,10 @@ Class ImageList extends map {
       }
    }
    /**
-    * Replace a tag and value in the image list
-    * @param oldTag 
-    * @param newTag 
-    * @param hIcon 
-    * @returns {unset?} 
+    * Replace an icon and its tag
+    * @param {String} oldTag - tag of the icon to replace
+    * @param {String} newTag - its new tag
+    * @param {Integer} hIcon - the new icon
     */
    Replace(oldTag, newTag, hIcon) {
       Index := super.Get(oldTag, 0) ;1..N
@@ -2041,8 +2097,8 @@ Class ImageList extends map {
     * Get or set an icon in the ImageList by tag name.
     * Getting returns a copy of the stored icon (caller is responsible for destroying it).
     * Setting accepts an HICON integer or a file path; pass "" to remove the entry.
-    * @param tag String key identifying the icon
-    * @returns {Ptr} HICON handle on get, 0 if not found
+    * @param {String} tag - key identifying the icon
+    * @returns {Integer} HICON handle on get, 0 if not found
     */
    __Item[tag] {
       get {
@@ -2095,8 +2151,8 @@ Class ImageList extends map {
    }
    /**
     * Retrive a hicon from an image list
-    * @param {String} tag Tag used to add the hicon
-    * @param {Integer} Flags optional used for getting icon
+    * @param {String} tag - Tag used to add the hicon
+    * @param {Integer} [Flags=0] - optional used for getting icon
     * @returns {Handle} Hicon handle
     */
    GetIcon(tag, Flags := 0) {
@@ -2123,6 +2179,9 @@ Class FileDialogHook {
    Static OBJID_WINDOW          := 0
    Static WINEVENT_OUTOFCONTEXT := 0
 
+   /**
+    * Start watching for a dialog of this thread, to raise it above the topmost windows
+    */
    __New() {
       this.Callback := CallbackCreate(WinEventProc, , 7)
 
@@ -2149,9 +2208,15 @@ Class FileDialogHook {
          SetWindowTop(hwnd)
       }
    }
+   /**
+    * Stop watching when the object goes (its variable goes out of scope)
+    */
    __Delete() {
-      this.Close
+      this.Close()
    }
+   /**
+    * Stop watching: remove the hook and free its callback
+    */
    Close() {
       If this.hHook {
          DllCall("UnhookWinEvent", "Ptr", this.hHook)
@@ -2165,3 +2230,4 @@ Class FileDialogHook {
    }
 }
 
+logGDI(BFN(Error("", -1).File) " loaded...")
