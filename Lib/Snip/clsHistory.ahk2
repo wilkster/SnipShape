@@ -152,7 +152,7 @@ Class History {
 
    /**
     * A snip is closing (GuiSnip.Destroy, before its shapes are cleared). A snip with a
-    * history file is written again; a snip opened from a file gets a history file only if
+    * history file is written again, unless the file already shows it (_KeepFile); a snip opened from a file gets a history file only if
     * it was changed since it was opened. History keeps one file per file of the user's:
     * the latest version, found by the file's path in the index (HistoryFor), else a new one
     * named as that file. A snip with a file of its own (opened, or saved) has that path
@@ -174,7 +174,7 @@ Class History {
                this.SetPath(SnipObj.HistoryFile, own)
             If (SnipObj.HistoryFile) {
                ; A snip reopened from history is written again only if it changed
-               If ((SnipObj.Edited OR NOT SnipObj.FromHistory) ? this.Write(SnipObj) : FileExist(SnipObj.HistoryFile)) {
+               If ((SnipObj.Edited OR NOT SnipObj.FromHistory) ? (this._KeepFile(SnipObj) OR this.Write(SnipObj)) : FileExist(SnipObj.HistoryFile)) {
                   this.LastClosed := SnipObj.HistoryFile
                   Return
                }
@@ -213,8 +213,11 @@ Class History {
          Upload.SaveMeta(SnipObj, fileName)
          SnipObj.Edited := 0
          ok := FileExist(fileName) ? 1 : 0
-         If (ok)
+         If (ok) {
             this.SetHidden(fileName, 0)   ; a new version: listed in the dock again
+            SnipObj.HistoryState := this._State(SnipObj)
+            SnipObj.HistoryPos   := this._Pos(SnipObj)
+         }
       } Catch as e {
          elog(e, "History: writing " fileName)
          ok := 0
@@ -224,6 +227,54 @@ Class History {
       If (hBitmap)
          GDI.DeleteObject(hBitmap)
       Return ok
+   }
+
+   /**
+    * What a history file without shapes shows of a snip: changes when the picture, zoom,
+    * transparency, corner radius or DPI does
+    * @param {GuiSnip} SnipObj
+    * @returns {String} "" if it has shapes or upload links (always written again)
+    */
+   Static _State(SnipObj) {
+      If (SnipObj.VisibleShapes.Length OR SnipObj.Uploads.Length)
+         Return ""
+      Return SnipObj.BaseBitmap "|" SnipObj.Handle "|" SnipObj.ScaleFactor "|" SnipObj.Alpha "|" SnipObj.Radius "|" MonDPIunderWindow(SnipObj.hWnd)
+   }
+   /**
+    * Position of a snip's window, as SaveSnipPos saves it
+    * @param {GuiSnip} SnipObj
+    * @returns {String} "x,y", or "" while it is minimized
+    */
+   Static _Pos(SnipObj) {
+      If (WinGetMinMax(SnipObj.hWnd) = -1)
+         Return ""
+      SnipObj.GetPos(&X, &Y)
+      Return X "," Y
+   }
+   /**
+    * A closing snip that is as its history file has it (usually a capture closed without
+    * drawing on it): keep the file rather than make the PNG again. Only a new window
+    * position is saved. The file gets the time of closing, as if written again: the dock
+    * and Reopen Last Closed order by it, and Prune counts the days from it.
+    * @param {GuiSnip} SnipObj
+    * @returns {Integer} 1 if the file is good as it is, 0 = write it
+    */
+   Static _KeepFile(SnipObj) {
+      fileName := SnipObj.HistoryFile
+      Try {
+         If (SnipObj.Edited OR SnipObj.HistoryState = "" OR NOT FileExist(fileName) OR this._State(SnipObj) != SnipObj.HistoryState)
+            Return 0
+         pos := this._Pos(SnipObj)
+         If (pos != "" AND pos != SnipObj.HistoryPos) {
+            If NOT FileObject.SaveSnipPos(SnipObj, fileName)
+               Return 0
+         } Else
+            FileSetTime(A_Now, fileName)
+         this.SetHidden(fileName, 0)
+         Return 1
+      } Catch as e
+         elog(e, "History: keeping " fileName)
+      Return 0
    }
 
    /**

@@ -55,6 +55,8 @@ Class GuiSnip extends Gui {
       this.Edited               := 0   ; changed since opened or last written to history (Dirty setter)
       this.HistoryFile          := ""  ; this snip's file in the history folder (clsHistory)
       this.FromHistory          := 0   ; opened from that file (History.Opened)
+      this.HistoryState         := ""  ; what that file shows (History._State), "" = not written yet
+      this.HistoryPos           := ""  ; and the window position saved in it
       this.Dirty                := 0
       this._FileName            := ""
       this.UpdateTitle()
@@ -1017,13 +1019,14 @@ Class GuiSnip extends Gui {
    }
 
    /**
-    * Return Snip Info for the undo/redo handler
-    * @returns {Object} 
+    * Return Snip Info for the undo/redo handler and for saving
+    * @param {Boolean} [withPicture=true] - false: no copy of the picture (hBitmap is 0)
+    * @returns {Object} {hBitmap (a copy, the caller owns it), Zoom, Area}
     */
-   SnipInfo() {
+   SnipInfo(withPicture := true) {
       this.GetPos(&X, &Y, &W, &H)
       ; The master picture and the zoom: restoring rebuilds the display from them
-      Return { hBitmap: GDI.CopyImage(this._base), Zoom: this._zoom, Area: { X: X, Y: Y, W: W, H: H } }
+      Return { hBitmap: withPicture ? GDI.CopyImage(this._base) : 0, Zoom: this._zoom, Area: { X: X, Y: Y, W: W, H: H } }
    }
    /**
     * Zoom info for undo/redo of a zoom step (no picture copy)
