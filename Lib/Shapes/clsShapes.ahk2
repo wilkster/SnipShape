@@ -202,7 +202,9 @@ Class Shapes {
          ["SHAPE_RIGHTARROWTEXT", "Right Arrow Text - >"     , "Text"],
          ; Added 2026-12-05 at the end (shape numbers are saved): a texture shape (ObscureShape)
          ; that shows the picture under it enlarged
-         ["SHAPE_MAGNIFY"      , "Magnify - Z"               , "Highlighters"]
+         ["SHAPE_MAGNIFY"      , "Magnify - Z"               , "Highlighters"],
+         ; Added 2026-12-22: corners placed one by one (PolyShape, PolyDraw)
+         ["SHAPE_POLYGON"      , "Polygon - D"               , "Shapes"]
       ]
       ;----------------------------------------------------------------------
       ; Build the required data for drawing/menus/buttonbar
@@ -415,6 +417,13 @@ Class Shapes {
             changed := Shapes.DrawTag(SnipObj, Shapes.DefaultColor(Shapes.SHAPE_TAG), Factor)
          Case Shapes.SHAPE_FILLTEXT,Shapes.SHAPE_TEXT,Shapes.SHAPE_LEFTARROWTEXT,Shapes.SHAPE_RIGHTARROWTEXT,Shapes.SHAPE_OLTEXT:
             changed := Shapes.AddDispText(SnipObj.hWnd, DrawMode, , Factor)
+         Case Shapes.SHAPE_POLYGON:
+            ; Goes on after the button is up, until it is closed or ended (PolyDraw.Finish
+            ; does the undo and the clipboard)
+            If (pressPoint := this._DragStart(SnipObj))
+               PolyDraw.Start(SnipObj, Factor, pressPoint)
+            Else
+               Snips.SetDrawMode(0)
 
          Default : ; All other shapes
             ; A click without a drag exits draw mode before any shape is made

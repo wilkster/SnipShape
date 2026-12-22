@@ -1,0 +1,550 @@
+/************************************************************************
+ * @description Polygon shape, and drawing one corner by corner
+ *
+ * PolyShape is a body shape (as the rectangle and ellipse: scale, turn, fill, outline,
+ * line type) with a list of corners. Each corner is stored as a fraction of the shape's box
+ * in the shape's own axes, so scaling and turning move them all; dragging a corner moves
+ * only that one (SetCorners works out the new box). Closed = a polygon, else connected lines.
+ *
+ * PolyDraw draws one: the first side is dragged out as a line is, then the next side
+ * follows the mouse and each click puts a corner.
+ ***********************************************************************/
+#Requires AutoHotkey v2.1-
+#include ..\Graphics\clsGDIp.ahk2
+#include clsCommonShape.ahk2
+#include clsBodyShape.ahk2
+
+Class PolyShape extends BodyShape {
+   /**
+    * Set the defaults: no corners yet, not closed
+    */
+   Init(*) {
+      super.Init()
+      ; Corners in order, [fx, fy]: fractions of the box (0, 0 = its top left) in the shape's
+      ; own axes. Never changed in place (undo, duplicates share it): SetCorners makes a new list.
+      this.PolyPts    := []
+      this.PolyClosed := 0
+   }
+   /**
+    * Pens and brushes; the ends of connected lines are round
+    */
+   Startup() {
+      super.Startup()
+      GDIp.SetPenLineJoin(this.pGrab, 2)
+      If (this.PolyClosed)
+         Return
+      GDIp.SetPenLineCaps(this.pPrime, 2, 2)
+      this.SetLineType(this.pPrime)   ; (the caps reset the dash cap)
+      If (this.pOutline)
+         GDIp.SetPenLineCaps(this.pOutline, 2, 2)
+   }
+   /**
+    * Snip positions of the corners
+    * @returns {Array} [[x, y], ...]
+    */
+   Corners() {
+      box := this.Box, out := []
+      For p in this.PolyPts {
+         w := box.ToWorld((p[1] - 0.5) * box.W, (p[2] - 0.5) * box.H)
+         out.Push([w.X, w.Y])
+      }
+      Return out
+   }
+   /**
+    * Take new corners: works out the box that fits them, at the shape's angle. A corner that
+    * isn't changed stays exactly where it was. Doesn't draw.
+    * @param {Array} pts - Snip positions, [[x, y], ...]
+    * @param {Integer} [closed] - 1 = polygon, 0 = connected lines (default: as it is)
+    */
+   SetCorners(pts, closed?) {
+      this.PolyClosed := closed ?? this.PolyClosed
+      If NOT pts.Length
+         Return
+      turned := this.Angle ? this.Box : 0
+      own := []
+      L := T := 1e9, R := B := -1e9
+      For p in pts {
+         q := turned ? turned.ToLocal(p[1], p[2]) : { X: p[1], Y: p[2] }
+         own.Push(q)
+         L := Min(L, q.X), T := Min(T, q.Y), R := Max(R, q.X), B := Max(B, q.Y)
+      }
+      If (turned) {
+         W := Max(R - L, 1), H := Max(B - T, 1)
+         mid := turned.ToWorld(L + W / 2, T + H / 2)
+         this._SetGeometry(OrientedBox(mid.X, mid.Y, W, H, turned.Angle))
+      } Else {
+         ; Whole pixels outside the corners: the corners themselves are not rounded
+         L := Floor(L), T := Floor(T)
+         W := Max(Ceil(R) - L, 1), H := Max(Ceil(B) - T, 1)
+         this.shapeCoord := { X1: L, Y1: T, X2: L + W, Y2: T + H }
+         this._SetUnturned(W, H)
+      }
+      list := []
+      For q in own
+         list.Push([(q.X - L) / W, (q.Y - T) / H])
+      this.PolyPts := list
+   }
+   /**
+    * Draw the polygon or connected lines at X/Y & W/H (BodyShape.Draw and DrawBox)
+    * @param {Ptr} G - Graphics handle
+    * @param {Number} X - Left of the box
+    * @param {Number} Y - Top of the box
+    * @param {Number} W - Width of the box
+    * @param {Number} H - Height of the box
+    */
+   _DrawBody(G, X, Y, W, H) {
+      If (this.PolyPts.Length < 2)
+         Return
+      pts := []
+      For p in this.PolyPts
+         pts.Push([X + p[1] * W, Y + p[2] * H])
+      GDIp.DrawRectangle(G, this.pGrab, X, Y, W, H)   ; so the box handles can be grabbed
+      oPath := GDIp.Path(G)
+      oPath.AddPathArray(pts, this.PolyClosed)
+      oPath.DrawPath(this.pGrab)
+      If (this.PolyClosed) {
+         oPath.SetPathFillMode(1)   ; winding: no holes where sides cross
+         oPath.FillPath(this.fBrush)
+      }
+      If (this.pOutline) {
+         If (this.Dashed) {
+            edge := GDIp.Path(G)
+            edge.AddPathArray(pts, this.PolyClosed)
+            this._DashOutline(edge)
+         } Else
+            oPath.DrawPath(this.pOutline)
+      }
+      oPath.DrawPath(this.pPrime)
+   }
+   ;----------------------------------------------------------------------
+   ; Undo, duplicate, save
+   ;----------------------------------------------------------------------
+   /**
+    * Info to recreate the shape (duplicate, save, undo of a delete)
+    * @returns {Object}
+    */
+   InstanceInfo() => this._AddCorners(super.InstanceInfo())
+   /**
+    * Info for undo/redo of a resize, turn or corner change
+    * @returns {Object}
+    */
+   ResizeInfo() => this._AddCorners(super.ResizeInfo())
+   /**
+    * Add the corners to undo/save info
+    * @param {Object} info
+    * @returns {Object} info
+    */
+   _AddCorners(info) {
+      info.PolyPts    := this.PolyPts   ; never changed in place: sharing it is safe
+      info.PolyClosed := this.PolyClosed
+      Return info
+   }
+   ;----------------------------------------------------------------------
+   ; Handles
+   ;----------------------------------------------------------------------
+   /**
+    * Box handles are round, the corners' are square (as a line's corner points)
+    */
+   FocusSquare => false
+   /**
+    * How near (pixels) an end has to be to the other end to close the shape
+    * @type {Number}
+    */
+   CloseDist => 10 * this.DPIFactor
+   /**
+    * A handle on each corner ("Pt1".."PtN"), then the rotate and box handles, without
+    * the box handles that are under a corner's
+    * @returns {Array}
+    */
+   FocusPoints() {
+      C := this.sCoord, pts := []
+      For q in this.Corners()
+         pts.Push({ C: 9, Ctrl: "Pt" A_Index, Cur: "SizeAll", X: q[1] - C.X, Y: q[2] - C.Y, Square: true })
+      cnt := pts.Length
+      For h in super.FocusPoints() {
+         hidden := false
+         Loop (h.HasOwnProp("Ctrl") ? 0 : cnt)   ; (the rotate handle always shows)
+            If (Max(Abs(h.X - pts[A_Index].X), Abs(h.Y - pts[A_Index].Y)) < Cursor.ResizeBox * 1.5)
+               hidden := true
+         If NOT hidden
+            pts.Push(h)
+      }
+      Return pts
+   }
+   /**
+    * Drag a corner: only it moves. An end of connected lines near the other end snaps to it.
+    * @param {String} name - "Pt1".."PtN", or "Rotate" (commonShape)
+    * @param {Number} X - Snip X of the mouse
+    * @param {Number} Y - Snip Y of the mouse
+    */
+   ControlDrag(name, X, Y) {
+      If NOT RegExMatch(name, "^Pt(\d+)$", &mt) {
+         super.ControlDrag(name, X, Y)
+         Return
+      }
+      n := Integer(mt[1]), pts := this.Corners()
+      If (n > pts.Length)
+         Return
+      pts[n] := [X, Y]
+      If (other := this._OtherEnd(n, pts))
+         If (PolyShape.Dist(pts[other], X, Y) < this.CloseDist)
+            pts[n] := pts[other].Clone()
+      this.SetCorners(pts)
+      this.Refresh()
+   }
+   /**
+    * End of a corner drag: an end dropped on the other end closes the shape
+    * @param {String} name - Ctrl name
+    */
+   ControlDragEnd(name) {
+      If RegExMatch(name, "^Pt(\d+)$", &mt) {
+         n := Integer(mt[1]), pts := this.Corners()
+         If (n <= pts.Length AND (other := this._OtherEnd(n, pts)) AND PolyShape.Dist(pts[other], pts[n]*) < 1) {
+            pts.RemoveAt(n)
+            this.SetCorners(pts, 1)
+            this.Refresh()
+         }
+      }
+      super.ControlDragEnd(name)
+   }
+   /**
+    * The other end of connected lines that can be closed there
+    * @param {Integer} n - Corner number
+    * @param {Array} pts - The corners
+    * @returns {Integer} its number, 0 if corner n is not an end or there are too few
+    */
+   _OtherEnd(n, pts) {
+      If (this.PolyClosed OR pts.Length < 4)   ; (one goes when it closes: 3 left)
+         Return 0
+      Return (n = 1) ? pts.Length : (n = pts.Length) ? 1 : 0
+   }
+   /**
+    * Distance from a point to X/Y
+    * @param {Array} p - [x, y]
+    * @param {Number} X
+    * @param {Number} Y
+    * @returns {Number}
+    */
+   Static Dist(p, X, Y) => Sqrt((p[1] - X) ** 2 + (p[2] - Y) ** 2)
+   ;----------------------------------------------------------------------
+   ; Add and remove corners (shape menu, Ctrl+right-click)
+   ;----------------------------------------------------------------------
+   /**
+    * The corner whose handle is at a snip position
+    * @param {Number} X - Snip X
+    * @param {Number} Y - Snip Y
+    * @returns {Integer} its number, or 0
+    */
+   CornerAt(X, Y) {
+      CI := this.CornerInfo(X, Y)
+      Return (CI.HasOwnProp("Ctrl") AND RegExMatch(CI.Ctrl, "^Pt(\d+)$", &mt)) ? Integer(mt[1]) : 0
+   }
+   /**
+    * Add a corner on the side nearest to X/Y (the shape looks the same until it is
+    * dragged); with no X/Y in the middle of the longest side. Can be undone.
+    * @param {Number} [X=""] - Snip X of the click
+    * @param {Number} [Y=""] - Snip Y of the click
+    * @returns {Integer} the new corner's number, 0 if there is no side
+    */
+   AddCorner(X := "", Y := "") {
+      pts := this.Corners(), cnt := pts.Length, best := ""
+      If (cnt < 2)
+         Return 0
+      Loop (this.PolyClosed ? cnt : cnt - 1) {
+         Pa := pts[A_Index], Pb := pts[Mod(A_Index, cnt) + 1]
+         vx := Pb[1] - Pa[1], vy := Pb[2] - Pa[2], sq := vx * vx + vy * vy
+         If (X = "" OR Y = "")
+            f := 0.5, score := -sq
+         Else {
+            f := sq ? Min(Max(((X - Pa[1]) * vx + (Y - Pa[2]) * vy) / sq, 0), 1) : 0
+            score := PolyShape.Dist([Pa[1] + f * vx, Pa[2] + f * vy], X, Y)
+         }
+         If (best = "" OR score < best)
+            best := score, side := A_Index, q := [Pa[1] + f * vx, Pa[2] + f * vy]
+      }
+      this.PostAction(UnDo.RESIZE_SHAPE)
+      pts.InsertAt(side + 1, q)
+      this.SetCorners(pts)
+      this.Refresh()
+      focusBorder.Sync(this)
+      Return side + 1
+   }
+   /**
+    * Remove a corner. Can be undone. A polygon keeps at least 3, connected lines 2.
+    * @param {Integer} n - The corner's number
+    * @returns {Boolean} true if it was removed
+    */
+   RemoveCorner(n) {
+      pts := this.Corners()
+      If (n < 1 OR n > pts.Length OR pts.Length <= (this.PolyClosed ? 3 : 2))
+         Return false
+      this.PostAction(UnDo.RESIZE_SHAPE)
+      pts.RemoveAt(n)
+      this.SetCorners(pts)
+      this.Refresh()
+      focusBorder.Sync(this)
+      Return true
+   }
+}
+
+/**
+ * Drawing a polygon (SHAPE_POLYGON). Start drags out the first side; from then on a timer
+ * lets the next side follow the mouse and a click puts a corner. A click on the first
+ * corner closes it; a double-click or Enter ends it open; Backspace or Ctrl+Z takes back
+ * the last corner; Esc cancels. Leaving the drawing tool or the snip ends it open too.
+ * The shape itself is redrawn as it grows; its undo entry is posted when it is finished.
+ * The keys are in SnipShape.ahk2 (#HotIf PolyDraw.HasKeys); the button and Backspace are
+ * only hotkeys while one is drawn (_Hook), so other apps' clicks never wait for them.
+ */
+Class PolyDraw {
+   Static Active   := false
+   Static ShapeObj := 0       ; the shape being drawn
+   Static SnipObj  := 0
+   Static snipHwnd := 0
+   Static Pts      := []      ; corners placed so far, snip coordinates
+   Static zoom     := 1       ; the snip's zoom the corners are for
+   Static last     := 0       ; mouse position of the last frame {X, Y}
+   Static lastTick := 0       ; when the last click was (double-click)
+   Static onFrame  := 0, onSnip := 0, onKeys := 0, onClick := 0, onBack := 0   ; made once (_Hook)
+
+   /**
+    * True while the drawing keys (Esc, Enter, Ctrl+Z) belong to the polygon
+    * @type {Integer}
+    */
+   Static HasKeys => this.Active AND WinActive("ahk_id " this.snipHwnd)
+   /**
+    * Start drawing: the button is down and was dragged (Shapes.InitateDrawHandler)
+    * @param {GuiSnip} SnipObj
+    * @param {Number} Factor - Thickness factor (Alt: 2)
+    * @param {Object} pressPoint - {X, Y} where the button was pressed
+    */
+   Static Start(SnipObj, Factor, pressPoint) {
+      this.Begin(SnipObj, Factor, pressPoint.X, pressPoint.Y)
+      ; The first side is a drag, as a line is
+      While (this.Active AND GetKeyState("LButton")) {
+         If GetKeyState("Esc") {
+            this.Cancel()
+            Return
+         }
+         GDI.WaitFrame()
+         this.Frame()
+      }
+      If NOT this.Active
+         Return
+      MouseGetWindowPos(this.snipHwnd, &mX, &mY)
+      this.Place(mX, mY)
+      this.lastTick := 0   ; the drag is not the first click of a double-click
+      this._Hook(true)
+   }
+   /**
+    * Make the shape with its first corner
+    * @param {GuiSnip} SnipObj
+    * @param {Number} Factor - Thickness factor
+    * @param {Number} X - Snip X of the first corner
+    * @param {Number} Y - Snip Y
+    */
+   Static Begin(SnipObj, Factor, X, Y) {
+      If (this.Active)
+         this.Finish()
+      this.SnipObj  := SnipObj, this.snipHwnd := SnipObj.hWnd
+      this.zoom     := SnipObj.ScaleFactor
+      this.Pts      := [[X, Y]]
+      this.last     := 0, this.lastTick := 0
+      this.ShapeObj := SnipObj.AddNewShape(Shapes.SHAPE_POLYGON, Factor)
+      ShapeOnTop(this.ShapeObj)
+      SnipObj.lastDrawn := 0   ; the shape bar must not change the shape drawn before
+      Shapes.ColorQueue.Length := 0
+      Shapes.DrawActive := true
+      this.Active := true
+   }
+   /**
+    * One frame: the open side follows the mouse. Ends the drawing when the snip is closed or
+    * its drawing tool is changed or left.
+    */
+   Static Frame() {
+      If NOT this.Active
+         Return
+      If NOT IsWindow(this.snipHwnd) {
+         this._Done()
+         Return
+      }
+      If (this.SnipObj.DrawMode != Shapes.SHAPE_POLYGON) {
+         this.Finish()
+         Return
+      }
+      ; Zoomed meanwhile: the corners are on the same places of the picture
+      If ((rel := this.SnipObj.ScaleFactor / this.zoom) != 1) {
+         For p in this.Pts
+            p[1] *= rel, p[2] *= rel
+         this.zoom := this.SnipObj.ScaleFactor, this.last := 0
+      }
+      If (Shapes.ColorQueue.Length)
+         this.ShapeObj.Color := Shapes.ColorQueue.Pop(), this.last := 0
+      MouseGetWindowPos(this.snipHwnd, &mX, &mY)
+      If (this.last AND this.last.X = mX AND this.last.Y = mY)
+         Return
+      this.last := { X: mX, Y: mY }
+      this.Track(mX, mY)
+   }
+   /**
+    * Show the shape with the open side going to X/Y (closed when that is the first corner)
+    * @param {Number} X - Snip X
+    * @param {Number} Y - Snip Y
+    */
+   Static Track(X, Y) {
+      q := this.Snap(X, Y)
+      pts := this.Pts.Clone()
+      If NOT q.Close
+         pts.Push([q.X, q.Y])
+      this._Show(pts, q.Close)
+   }
+   /**
+    * Where a corner at X/Y would go: on the first corner when near it (that closes the
+    * shape, from 3 corners on), else straight across, up or down from the last one when
+    * nearly so
+    * @param {Number} X - Snip X
+    * @param {Number} Y - Snip Y
+    * @returns {Object} {X, Y, Close}
+    */
+   Static Snap(X, Y) {
+      first := this.Pts[1], prev := this.Pts[this.Pts.Length]
+      If (this.Pts.Length > 2 AND PolyShape.Dist(first, X, Y) < this.ShapeObj.CloseDist)
+         Return { X: first[1], Y: first[2], Close: 1 }
+      near := 5 * this.ShapeObj.DPIFactor
+      dx := Abs(X - prev[1]), dy := Abs(Y - prev[2])
+      If (dx < near AND dy > near * 2)
+         X := prev[1]
+      Else If (dy < near AND dx > near * 2)
+         Y := prev[2]
+      Return { X: X, Y: Y, Close: 0 }
+   }
+   /**
+    * Put a corner at X/Y: a click. On the first corner it closes and finishes the shape;
+    * a second click on the last corner within the double-click time finishes it open.
+    * @param {Number} X - Snip X
+    * @param {Number} Y - Snip Y
+    */
+   Static Place(X, Y) {
+      If NOT this.Active
+         Return
+      q := this.Snap(X, Y)
+      If (q.Close) {
+         this.Finish(1)
+         Return
+      }
+      If (PolyShape.Dist(this.Pts[this.Pts.Length], X, Y) < 4 * this.ShapeObj.DPIFactor) {
+         If (this.lastTick AND A_TickCount - this.lastTick <= DllCall("GetDoubleClickTime", "UInt"))
+            this.Finish()
+         this.lastTick := A_TickCount
+         Return
+      }
+      this.Pts.Push([q.X, q.Y])
+      this.lastTick := A_TickCount
+      this._Show(this.Pts, 0)
+   }
+   /**
+    * Take back the last corner; the first one stays (Esc cancels)
+    */
+   Static Back() {
+      If (this.Active AND this.Pts.Length > 1) {
+         this.Pts.Pop()
+         this.last := 0   ; drawn again by the next frame
+         this.lastTick := 0
+      }
+   }
+   /**
+    * Finish the shape and post its undo. With fewer than 2 corners there is none.
+    * @param {Integer} [closed=0] - 1 = a polygon, 0 = connected lines
+    */
+   Static Finish(closed := 0) {
+      If NOT this.Active
+         Return
+      If (this.Pts.Length < 2) {
+         this.Cancel()
+         Return
+      }
+      shp := this.ShapeObj, snip := this.SnipObj
+      this._Show(this.Pts, closed)
+      this._Done()
+      shp.PostAction(UnDo.ADD_SHAPE)
+      snip.lastDrawn := shp   ; the shape bar changes it too while this draw mode is on
+      snip.Dirty++
+      If (Snips.UpdateClipboard) {
+         snip.Snip2Clipboard()
+         snip.flashBorder()
+      }
+   }
+   /**
+    * Drop the shape
+    */
+   Static Cancel() {
+      If NOT this.Active
+         Return
+      shp := this.ShapeObj
+      this._Done()
+      If IsWindow(shp.hWnd)
+         shp.Close(true)
+   }
+   /**
+    * Redraw the shape with corners
+    * @param {Array} pts - Snip positions
+    * @param {Integer} closed
+    */
+   Static _Show(pts, closed) {
+      this.ShapeObj.SetCorners(pts, closed)
+      this.ShapeObj.Refresh()
+   }
+   /**
+    * Drawing is over: stop the timer and hotkeys, let go of the shape and snip
+    */
+   Static _Done() {
+      this._Hook(false)
+      this.Active := false
+      Shapes.DrawActive := false
+      this.ShapeObj := 0, this.SnipObj := 0, this.Pts := [], this.last := 0
+   }
+   /**
+    * A click on the snip: the corner goes where the button is let go, so a side can be
+    * dragged out too
+    */
+   Static _Click() {
+      KeyWait("LButton")
+      If NOT (this.Active AND IsWindow(this.snipHwnd))
+         Return
+      MouseGetWindowPos(this.snipHwnd, &mX, &mY)
+      this.Place(mX, mY)
+   }
+   /**
+    * True when a click belongs to the polygon: the mouse is over the snip (or a shape on it),
+    * not over a bar, a popup or another window
+    * @returns {Integer}
+    */
+   Static _OverSnip() {
+      If NOT this.HasKeys
+         Return false
+      MouseGetPos(, , &over)
+      Return over = this.snipHwnd
+   }
+   /**
+    * Turn the mouse button and Backspace hotkeys and the frame timer on or off
+    * @param {Integer} on
+    */
+   Static _Hook(on) {
+      If NOT this.onFrame {
+         If NOT on
+            Return
+         this.onFrame := ObjBindMethod(this, "Frame")
+         this.onSnip  := (*) => this._OverSnip()
+         this.onKeys  := (*) => this.HasKeys
+         this.onClick := (*) => this._Click()
+         this.onBack  := (*) => this.Back()
+      }
+      state := on ? "On" : "Off"
+      HotIf(this.onSnip)
+      Hotkey("*LButton", this.onClick, state)
+      HotIf(this.onKeys)
+      Hotkey("Backspace", this.onBack, state)
+      HotIf()
+      SetTimer(this.onFrame, on ? 15 : 0)
+   }
+}

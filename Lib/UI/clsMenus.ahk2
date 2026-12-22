@@ -431,6 +431,25 @@ Class ShapeMenus {
          ; Bracket: its tip back to the default place and depth
          shapeMenu.AddEntry("Reset Tip (Double-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Straighten"), "Reset.ico")
          hasCurve := true
+      } Else If (ShapeObj is PolyShape) {
+         ; Polygon: corners, as a line's curve points
+         mX := mY := "", cornerAt := 0
+         If (IsRightClick) {
+            MouseGetWindowPos(ShapeObj.Gui.hWnd, &mX, &mY)
+            cornerAt := ShapeObj.CornerAt(mX, mY)
+            If (GetKeyState("Ctrl", "P")) {
+               If (cornerAt)
+                  ShapeMenus.CurveEdit(ShapeObj, "RemoveCorner", cornerAt)
+               Else
+                  ShapeMenus.CurveEdit(ShapeObj, "AddCorner", mX, mY)
+               Return
+            }
+         }
+         If (cornerAt)
+            shapeMenu.AddEntry("Remove Corner (Ctrl+Right-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "RemoveCorner", cornerAt), "Clear.ico")
+         Else
+            shapeMenu.AddEntry("Add Corner (Ctrl+Right-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "AddCorner", mX, mY), "AddControl.ico")
+         hasCurve := true
       }
       ; Everything about the shape itself is on the shape bar (click the shape): properties,
       ; Edit, rotate/flip, Duplicate, Copy, Delete, and in its ... menu reset, z-order,
@@ -478,11 +497,11 @@ Class ShapeMenus {
       ShapeBar.Redraw()
    }
    /**
-    * Change a line/arrow's curve points (shape menu, Ctrl or Shift+right-click), then what any
+    * Change a line/arrow's curve points or a polygon's corners (shape menu, Ctrl or Shift+right-click), then what any
     * shape change needs: the focus border, the snip marked changed, the auto clipboard copy
-    * @param {LineShape} ShapeObj
+    * @param {LineShape|PolyShape} ShapeObj
     * @param {String} what - "Add" (at X/Y), "Remove" (point number in X), "Corner" (point
-    *   number in X: corner <-> smooth) or "Straighten" (a bracket: its tip back to the default)
+    *   number in X: corner <-> smooth), "AddCorner", "RemoveCorner" (polygon, the same) or "Straighten" (a bracket: its tip back to the default)
     * @param {Number|String} [X=""] - Snip X of the click ("" = no position), or the point number
     * @param {Number|String} [Y=""] - Snip Y of the click
     * @returns {Integer} true if the shape changed
@@ -495,6 +514,8 @@ Class ShapeMenus {
                qToolTip("A line can have up to " LineShape.MaxCurvePts " curve points")
          Case "Remove":     done := ShapeObj.RemoveCurvePoint(X)
          Case "Corner":     done := ShapeObj.ToggleCorner(X)
+         Case "AddCorner":    done := ShapeObj.AddCorner(X, Y)
+         Case "RemoveCorner": done := ShapeObj.RemoveCorner(X)
          Case "Straighten": done := ShapeObj.Straighten()
          Default:           done := false
       }
