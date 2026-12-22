@@ -1418,14 +1418,27 @@ Class commonShape extends Gui.Pic {
       Return pen
    }
    /**
+    * Arrow style of an Arrow or arc arrow (shape bar Style): a name from
+    * LineShape.ArrowStyles, or "" for ends no style has. Setting it sets both ends; a value
+    * with no ends is ignored. LineShape adds "Tapered", which changes the shape type.
+    * @type {String}
+    */
+   ArrowStyle {
+      get => LineShape.StyleOf(this.ArrowStart ?? "Flat", this.ArrowEnd ?? "Arrow")
+      set {
+         If (ends := LineShape.ArrowStyles.Get(value, 0))
+            this.ArrowStart := ends[1], this.ArrowEnd := ends[2]
+      }
+   }
+   /**
     * The chosen start (ArrowStart) and end (ArrowEnd) of an Arrow or arc arrow:
     * "Arrow" (a filled head), "Open Arrow" (a head of two strokes), "Flat", "Round",
     * "Circle", "Square" or "Diamond" (a dot of that shape wider than the line) or
     * "Pointed" (a short tip).
     * Outlines are the widened pen path, so they follow these caps.
     * @param {Ptr} pen
-    * @param {String} start - one of the ArrowStart values in ShapeStyles.Build
-    * @param {String} [end="Arrow"] - one of the ArrowEnd values (same choices)
+    * @param {String} start - one of the ends above
+    * @param {String} [end="Arrow"] - one of the ends above
     * @param {Number} [headSize=1] - size of the heads ("Arrow", "Open Arrow") x the original
     */
    SetArrowCaps(pen, start, end := "Arrow", headSize := 1) {
@@ -1435,7 +1448,7 @@ Class commonShape extends Gui.Pic {
    /**
     * Set one end of an arrow pen (see SetArrowCaps)
     * @param {Ptr} pen
-    * @param {String} kind - one of the ArrowStart values in ShapeStyles.Build
+    * @param {String} kind - one of the ends listed at SetArrowCaps
     * @param {Integer} atStart - true for the start of the line, false for its end
     * @param {Number} [headSize=1] - size of a head ("Arrow", "Open Arrow") x the original;
     *   the other ends keep their size. An open head's stroked point stays OpenHeadReach pen
@@ -1468,7 +1481,8 @@ Class commonShape extends Gui.Pic {
                                OR kind = "Square" OR kind = "Diamond")
    /**
     * Set a style property. A thicker line or outline needs more padding first, or the
-    * redraw clips it (Refresh then shrinks the padding to fit)
+    * redraw clips it (Refresh then shrinks the padding to fit). So does an end wider than
+    * the line: an arrow head on a connector, an arrow's or arc arrow's style, a bigger head
     * @param {String} prop - property name
     * @param {Any} value - new value
     */
@@ -1483,6 +1497,13 @@ Class commonShape extends Gui.Pic {
          r := value / cur
          P := this.sPad
          this.sPad := { L: Ceil(P.L * r), T: Ceil(P.T * r), R: Ceil(P.R * r), B: Ceil(P.B * r) }
+      } Else If (cur != value AND (prop = "ArrowStyle"
+          OR ((prop = "ConnectStart" OR prop = "ConnectEnd") AND value = "Arrow")
+          OR ((prop = "ArrowStart" OR prop = "ArrowEnd") AND commonShape.WideArrowCap(value))
+          OR (prop = "HeadSize" AND IsNumber(value) AND IsNumber(cur) AND value > cur))) {
+         g := Ceil(this.shapeThickness * 3) + 2
+         P := this.sPad
+         this.sPad := { L: P.L + g, T: P.T + g, R: P.R + g, B: P.B + g }
       }
       this.%prop% := value
    }

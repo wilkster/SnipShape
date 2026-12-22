@@ -50,8 +50,16 @@ Class Shapes {
    Static outlineColor := "", outlineOpacity := "", rawLineThickness := "", outlineThickFactor := ""
    Static globalShapeColor := ""
    Static shapeOpacity := "", arrowLineThickness := "", ArrowSmoothFactor := "", arrowOpacity := ""
-   Static ArrowStart := ""
-   Static ArrowEnd := "", ArrowStyle := "", HeadSize := "", TailFactor := "", ScaleShortArrows := ""
+   Static ArrowStyle := "", HeadSize := "", TailFactor := "", ScaleShortArrows := ""
+   /**
+    * The arc arrow's default style is the Arrow's: another ShapeStyles key, whose choices
+    * don't have Tapered
+    * @type {String}
+    */
+   Static ArcArrowStyle {
+      get => this.ArrowStyle
+      set => this.ArrowStyle := value
+   }
    Static ArrowLineType := ""
    Static ShapeLineType := "", PenLineType := "", ConnectStart := "", ConnectEnd := ""
    Static BracketForm := "", fillOpacity := ""
@@ -78,15 +86,11 @@ Class Shapes {
       ["arrowLineThickness",   "Arrow Shape", "Arrow Thickness", 5],
       ["ArrowSmoothFactor",    "Arrow Shape", "Arrow Smoothing Factor", "High"],
       ["arrowOpacity",         "Arrow Shape", "Arrow Opacity", 0xFF],
-      ; Ends of the arc arrow (commonShape.SetArrowCaps): "Arrow", "Open Arrow",
-      ; "Flat", "Round", "Pointed", "Circle", "Square" or "Diamond"
-      ["ArrowStart",           "Arrow Shape", "Arrow Start", "Flat"],
-      ["ArrowEnd",             "Arrow Shape", "Arrow End", "Arrow"],
-      ; Arrow style: both ends of the Arrow as one choice (LineShape.ArrowStyles), never
-      ; "Tapered" (that is the tapered arrow tool). With none saved yet: the arc arrow's
-      ; ends when they make a style (the Arrow shared them before), else a flat start
+      ; Arrow style: both ends of the Arrow and arc arrow as one choice
+      ; (LineShape.ArrowStyles), never "Tapered" (that is the tapered arrow tool). With none
+      ; saved yet: from the old Arrow Start and Arrow End (__New)
       ["ArrowStyle",           "Arrow Shape", "Arrow Style", ""],
-      ; Arrow head size of arrows and tapered arrows, x the original head (0.5 - 2)
+      ; Arrow head size of arrows, tapered and arc arrows, x the original head (0.5 - 2)
       ["HeadSize",             "Arrow Shape", "Head Size", 1],
       ; Tapered arrow tail: width of its flat start, % of the shaft width at the head's base
       ; (0 = a point)
@@ -240,10 +244,11 @@ Class Shapes {
          this.CatColors[cat] := RGBval(IniReadValue("Default Color", cat, hex(this.globalShapeColor)))
       ; Magnify border: dark gray until one is chosen
       this.CatColors["Magnify"] := RGBval(IniReadValue("Default Color", "Magnify", "0x404040"))
-      ; No arrow style saved yet: the arc arrow's ends when they make a style (the Arrow
-      ; shared them before), else a flat start
+      ; No arrow style saved yet: the ends older versions saved when they make a style,
+      ; else a flat start
       If NOT LineShape.ArrowStyles.Has(this.ArrowStyle)
-         this.ArrowStyle := LineShape.StyleOf(this.ArrowStart, this.ArrowEnd) || "Flat Start"
+         this.ArrowStyle := LineShape.StyleOf(IniReadValue("Arrow Shape", "Arrow Start", "Flat")
+            , IniReadValue("Arrow Shape", "Arrow End", "Arrow")) || "Flat Start"
 
       ; Text
       this.TagReset               := 1

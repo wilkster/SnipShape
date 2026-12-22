@@ -759,9 +759,8 @@ Some defaults are shared by several kinds of shape:
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background the highlight tints the background and light text stays light; lower opacity gives a fainter tint) |
 | Outline color, opacity and width | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline). The color starts as `Outline Color` in Settings (Silver) |
-| Style                      | Arrow and tapered arrow: both ends as one choice from 12 pictures (Tapered, or a flat, diamond, round, circle or square start with a filled head, a flat, circle, square or diamond start with an open head, a double arrow, a double open arrow). Picking Tapered turns an Arrow into a tapered arrow, and any other style turns a tapered arrow back into an Arrow (one undo step). See [Arrow shapes](#️-arrow-shapes) |
-| Head Size                  | Arrow and tapered arrow: the size of the arrowhead, 0.5x to 2x the original (1x) |
-| Start, End                 | Arc arrow: each end is a filled or open arrowhead, flat, round, pointed, or a circle, square or diamond |
+| Style                      | Arrow, tapered and arc arrow: both ends as one choice from 12 pictures (Tapered, or a flat, diamond, round, circle or square start with a filled head, a flat, circle, square or diamond start with an open head, a double arrow, a double open arrow). Picking Tapered turns an Arrow into a tapered arrow, and any other style turns a tapered arrow back into an Arrow (one undo step). The arc arrow has the same styles except Tapered. See [Arrow shapes](#️-arrow-shapes) |
+| Head Size                  | Arrow, tapered and arc arrow, together: the size of the arrowhead, 0.5x to 2x the original (1x) |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Form (bracket)             | Bracket only: a straight bracket with a triangle tip, or a curly brace. Both have the same ends and tip, so switching keeps the tip where it is. The default for new brackets is `Bracket form` in Settings (Shapes: General) |
 | Line                       | The line type: solid, dash, dot, dash dot or dash dot dot (the bar and its picture popup draw each one; the right-click list shows them as ──── ─ ─ ─ ···· ─ · ─ · ─ ·· ─ ··). Arrow and arc arrow share one default; lines, connectors, brackets, rectangles and ellipses share another; Pen and Wide Pen share a third (`Pen line type` in Settings). A pen stroke converted to a shape keeps its line type. A group of both shares the cell. Outlines follow the dashes |
@@ -823,7 +822,7 @@ Some defaults are shared by several kinds of shape:
   its corners at that roundness, from square (0) to a pill with fully round ends (10).
 - **Tail Factor** (Tapered Arrow) is a drop-down: the cell and the presets show a tapered arrow in the shape color
   whose tail is that % of the shaft's width at the head, from a point (0%) to a straight shaft (100%).
-- **Head Size** (Arrow and Tapered Arrow) is a drop-down: the cell and the presets (0.5x, 1x, 1.5x, 2x) show an
+- **Head Size** (Arrow, Tapered Arrow and Arc Arrow) is a drop-down: the cell and the presets (0.5x, 1x, 1.5x, 2x) show an
   arrowhead of that size in the shape color (an open head when the Style has one); the slider moves in steps of 0.1.
 - **Drop-downs work like menus**: press on a picture list, thickness or color cell, drag down into the drop-down and
   release on a choice (a picture, a preset or a color) to use it; a click on the cell and then on the choice works too.
@@ -834,7 +833,7 @@ Some defaults are shared by several kinds of shape:
   small picture; click one to use it. The one in use is outlined (none when selected shapes differ), and the tooltip
   names the one under the mouse. Border has a rectangle, a rounded rectangle and an ellipse: click the outlined one
   again for no border (None), when none of them is outlined. The mouse wheel and the right-click list work as for a list.
-- **Picture lists** (arrow Style, arc arrow Start and End, Line, text Font and Style): the cell shows a picture of the current choice.
+- **Picture lists** (arrow Style, Line, text Font and Style): the cell shows a picture of the current choice.
   Font shows each font's name written in that font, in two columns. Style
   shows "Aa" in the current font and style, and its popup lists Normal, Bold, Italic, Bold Italic, Underline and
   Strikeout, each written in that style of the font. Click it for a popup
@@ -950,15 +949,14 @@ another style while drawing tapered arrows switches to the Arrow tool with that 
 arrow has **Tail Factor** and no **Line**; the Arrow has **Line**. The outline follows the ends. Arrows in older saved
 snips keep their ends, even ones no Style has (a pointed start, say): the Style cell then shows no picture selected.
 
-**Head Size** (Arrow and tapered arrow) sets the size of the arrowhead from 0.5x to 2x the original (1x), and is kept
+**Head Size** (Arrow, tapered and arc arrow) sets the size of the arrowhead from 0.5x to 2x the original (1x), and is kept
 with the shape defaults (`[Arrow Shape] Head Size`). It changes only the heads, not the start ends. At 0.5x a tapered
 arrow's head is as wide as its shaft. Arrows in older saved snips open at 1x.
 
-The arc arrow (J) keeps its own **Start** and **End**: each end is **Arrow** (a filled arrowhead), **Open Arrow**,
-**Flat**, **Round**, **Pointed** (a short tip), or a **Circle**, **Square** or **Diamond** (a dot of that shape wider
-than the line). It no longer shares its defaults with the Arrow, whose style is saved as `[Arrow Shape] Arrow Style`
-(the first time, it is taken from the old Start and End when they make one of the styles). Arc arrows in older saved
-snips open with a Pointed start, the look they had, and arrows saved before End existed open with a filled head.
+The arc arrow (J) has the same **Style** pictures, except Tapered, and the same **Head Size**. It shares their defaults
+with the Arrow (`[Arrow Shape] Arrow Style` and `Head Size`), as it does the line type, thickness and opacity. Arc
+arrows in older saved snips keep the ends and the head size they had, even ends no Style has. When an arc arrow is
+selected together with arrows, the Style list leaves out Tapered.
 
 **Line** on the shape bar draws the Arrow or arc arrow solid, dashed, dotted, dash dot or dash dot dot. The arrowhead
 stays whole and the outline goes around each dash. The tapered arrow is always solid. Shapes in older saved snips open
@@ -971,7 +969,7 @@ drawn out longer grows back to it. Turn this off with **Scale short arrows** on 
 [Settings window](#️-settings-window) (`[Arrow Shape] Scale Short Arrows` in the ini file). Arc arrows are not scaled.
 
 The plain (never outlined) arrow that V used to draw and the double arrow that / drew are gone: use Arrow with an
-outline width of 0, or Start set to Arrow. Double arrows in saved snips open as Arrows with an arrow start (so Start
+outline width of 0, or the double arrow Style. Double arrows in saved snips open as Arrows with that style (so it
 can be changed); plain arrows still open and can be edited.
 
 ## 🔷 Shape tools

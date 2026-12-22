@@ -51,8 +51,8 @@ Class FreeHandShape extends commonShape {
             this.smoothFactor       := Shapes.ArrowSmoothFactor
             this.outlineColor       := Shapes.outlineColor
             this.outlineThickFactor := Shapes.outlineThickFactor
-            this.ArrowStart         := Shapes.ArrowStart   ; shared with the Arrow
-            this.ArrowEnd           := Shapes.ArrowEnd
+            this.ArrowStyle         := Shapes.ArrowStyle   ; both ends; shared with the Arrow, as
+            this.HeadSize           := Shapes.HeadSize     ; the head size and line type
             this.LineType           := Shapes.ArrowLineType
          Case Shapes.SHAPE_HILITER:
             this.shapeThickness := Shapes.highLightThickness * this.DPIFactor * this.Factor
@@ -113,7 +113,7 @@ Class FreeHandShape extends commonShape {
             }
          Case Shapes.SHAPE_ARCARROW:
             ; Ends as the Arrow's (commonShape.SetArrowCaps)
-            this.SetArrowCaps(this.pPrime, this.ArrowStart ?? "Flat", this.ArrowEnd ?? "Arrow")
+            this.SetArrowCaps(this.pPrime, this.ArrowStart ?? "Flat", this.ArrowEnd ?? "Arrow", this.HeadSize ?? 1)
             ; Dashed or dotted: the outline is the widened pen path, so it follows the dashes
             this.SetLineType(this.pPrime)
             this.pOutline := this.OutlinePen(3) ; Grey thickness/color of the outer border, 0 = none
@@ -205,23 +205,6 @@ Class FreeHandShape extends commonShape {
             super.SetColor(newColor)
          }
       }
-   }
-
-   /**
-    * Set a style property (shape bar). An arrowhead or a circle at an end is wider
-    * than the line: make room for it first, RefillFace only measures the padding it
-    * needs for the next redraw.
-    * @param {String} prop
-    * @param {Any} value
-    */
-   SetStyle(prop, value) {
-      If ((prop = "ArrowStart" OR prop = "ArrowEnd") AND commonShape.WideArrowCap(value)
-          AND (this.%prop% ?? "") != value) {
-         g := Ceil(this.shapeThickness * 3) + 2
-         P := this.sPad
-         this.sPad := { L: P.L + g, T: P.T + g, R: P.R + g, B: P.B + g }
-      }
-      super.SetStyle(prop, value)
    }
 
    /**

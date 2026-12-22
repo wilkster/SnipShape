@@ -162,7 +162,10 @@ Class ShapeBar extends DrawnBar {
    }
    /**
     * Definitions of the properties that shape types share. Different types can use
-    * different keys (Keys: shape type -> key) and slider ranges (joined here).
+    * different keys (Keys: shape type -> key), slider ranges (joined here) and lists of
+    * choices (only those all the types have: no Tapered with an arc arrow selected).
+    * @param {Array} types - shape type numbers
+    * @returns {Array} definitions, as ShapeStyles.Defs with Keys
     */
    Static _GroupDefs(types) {
       defs := []
@@ -170,18 +173,38 @@ Class ShapeBar extends DrawnBar {
          d := ShapeStyles.Def(c.Keys[types[1]])
          If (d.Apply = "")   ; new shapes only (smoothing...)
             Continue
-         rng := 0
-         If IsObject(d.Range) {
+         rng := 0, vals := d.Values
+         If NOT IsObject(d.Range) {
+            For n, key in c.Keys
+               If (key != d.Key)
+                  vals := this._InBoth(vals, ShapeStyles.Def(key).Values)
+         } Else {
             rng := d.Range.Clone()
             For n, key in c.Keys {
                R := ShapeStyles.Def(key).Range
                rng.Min := Min(rng.Min, R.Min), rng.Max := Max(rng.Max, R.Max), rng.Step := Min(rng.Step, R.Step)
             }
          }
-         defs.Push({ Key: d.Key, Owner: d.Owner, Title: d.Title, Param: d.Param, Unit: d.Unit, Values: d.Values
+         defs.Push({ Key: d.Key, Owner: d.Owner, Title: d.Title, Param: d.Param, Unit: d.Unit, Values: vals
             , Labels: d.Labels, Show: d.Show, Presets: d.Presets, NoneValue: d.NoneValue, Apply: d.Apply, Range: rng, Keys: c.Keys })
       }
       Return defs
+   }
+   /**
+    * The values two lists of choices share, in the order of the first
+    * @param {Array} list1
+    * @param {Array} list2
+    * @returns {Array}
+    */
+   Static _InBoth(list1, list2) {
+      both := []
+      For v in list1
+         For w in list2
+            If (v = w) {
+               both.Push(v)
+               Break
+            }
+      Return both
    }
    /**
     * A cell whose property does nothing now: shown faded, ignores clicks, the wheel and
@@ -962,7 +985,7 @@ Class ShapeBar extends DrawnBar {
     */
    Static _IsPen(ShapeObj) => (ShapeObj.Source = "FreeHand" AND ShapeObj.Shape != Shapes.SHAPE_ARCARROW)
    /**
-    * Arrow and arc arrow (Start and End lists): their bar takes two rows, so their ...
+    * Arrow and arc arrow (the arrow styles with two ends): their bar takes two rows, so their ...
     * menu actions go on it as buttons
     * @param {commonShape} ShapeObj
     * @returns {Boolean}
@@ -2077,7 +2100,7 @@ Class ShapeBar extends DrawnBar {
       }
       If (d.Key = "ArrowStyle" AND this._ArrowStyleTool(value))
          Return
-      typeBefore := (d.Key = "ArrowStyle") ? this._TypeSig() : ""
+      typeBefore := (d.Param = "ArrowStyle") ? this._TypeSig() : ""
       If (this._Get(d, &mixed) = value AND NOT mixed AND NOT this._Differs(d, value))
          Return
       If NOT this._Differs(d, value) {

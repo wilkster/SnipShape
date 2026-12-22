@@ -20,9 +20,9 @@ Class LineShape extends commonShape {
    ; Tension of the cardinal curve of bent lines when "Use Bezier curve" is off
    ; (0 = two straight segments, 0.5 = GDI+ default); see _BendSegs
    Static CurveTension := 0.50
-   ; Arrow styles (the shape bar's Style pictures, ArrowStyle): both ends of an Arrow as one
-   ; choice, name -> [ArrowStart, ArrowEnd]. "Tapered" is the tapered arrow (another shape
-   ; type, no ends). Names in picture order (3 per row); saved in the ini (Arrow Style).
+   ; Arrow styles (the shape bar's Style pictures, ArrowStyle): both ends of an Arrow or arc
+   ; arrow as one choice, name -> [ArrowStart, ArrowEnd]. "Tapered" is the tapered arrow
+   ; (another shape type, no ends). Names in picture order (3 per row); saved in the ini (Arrow Style).
    Static ArrowStyleNames := ["Tapered", "Flat Start", "Diamond Start", "Round Start", "Circle Start", "Square Start"
       , "Open, Flat Start", "Open, Circle Start", "Open, Square Start", "Open, Diamond Start", "Double", "Double Open"]
    Static ArrowStyles := Map("Flat Start", ["Flat", "Arrow"], "Diamond Start", ["Diamond", "Arrow"]
@@ -43,25 +43,26 @@ Class LineShape extends commonShape {
       Return ""
    }
    /**
-    * Arrow style of an Arrow or tapered arrow (shape bar Style): "Tapered", a name from
-    * ArrowStyles, or "" for ends no style has. Setting it sets both ends, and turns a
-    * tapered arrow into an Arrow or back (_SetArrowType); the shape bar posts the undo
-    * step first (SHAPE_STYLE: StyleInfo holds the type).
+    * Arrow style of an Arrow or tapered arrow (shape bar Style): "Tapered", or as
+    * commonShape.ArrowStyle, a name from ArrowStyles or "" for ends no style has. Setting it
+    * sets both ends, and turns a tapered arrow into an Arrow or back (_SetArrowType); the
+    * shape bar posts the undo step first (SHAPE_STYLE: StyleInfo holds the type).
     * @type {String}
     */
    ArrowStyle {
       get {
          If (this.Shape = Shapes.SHAPE_TAPARROW)
             Return "Tapered"
-         start := (this.Shape = Shapes.SHAPE_ODARROW) ? "Arrow" : (this.ArrowStart ?? "Flat")
-         Return LineShape.StyleOf(start, this.ArrowEnd ?? "Arrow")
+         If (this.Shape = Shapes.SHAPE_ODARROW)
+            Return LineShape.StyleOf("Arrow", this.ArrowEnd ?? "Arrow")
+         Return super.ArrowStyle
       }
       set {
          If (value = "Tapered") {
             this._SetArrowType(Shapes.SHAPE_TAPARROW)
-         } Else If (ends := LineShape.ArrowStyles.Get(value, 0)) {
+         } Else If LineShape.ArrowStyles.Has(value) {
             this._SetArrowType(Shapes.SHAPE_OARROW)
-            this.ArrowStart := ends[1], this.ArrowEnd := ends[2]
+            super.ArrowStyle := value
          }
       }
    }
@@ -120,9 +121,7 @@ Class LineShape extends commonShape {
             this.shapeOpacity := Shapes.arrowOpacity
             this.shapeThickness := Shapes.arrowLineThickness * this.Factor * this.DPIFactor
             If (this.Shape = Shapes.SHAPE_OARROW) {
-               ; Both ends from the arrow style (the arc arrow keeps ArrowStart/ArrowEnd)
-               ends := LineShape.ArrowStyles.Get(Shapes.ArrowStyle, ["Flat", "Arrow"])
-               this.ArrowStart := ends[1], this.ArrowEnd := ends[2]
+               this.ArrowStyle := Shapes.ArrowStyle   ; both ends
                this.HeadSize := Shapes.HeadSize
             }
             this.LineType := Shapes.ArrowLineType
@@ -212,28 +211,6 @@ Class LineShape extends commonShape {
       If (this.HasProp("fBrush")) { ; highlight/redact brush
           GDIp.SetBrushColor(this.fBrush, this.shapeOpacity << 24 | newColor)
       }
-   }
-
-   /**
-    * Set a style property (shape bar). An arrow head on a connector end is wider than
-    * the circle: make room for it first, since Refresh only trims padding it doesn't need.
-    * The same for an Arrow's wider ends, its style (ArrowStyle) and a bigger Head Size.
-    * @param {String} prop
-    * @param {Any} value
-    */
-   SetStyle(prop, value) {
-      ; (also an Arrow's ends: a head or a circle; its style, both ends or the tapered
-      ; type; a bigger head)
-      If ((((prop = "ConnectStart" OR prop = "ConnectEnd") AND value = "Arrow")
-          OR ((prop = "ArrowStart" OR prop = "ArrowEnd") AND commonShape.WideArrowCap(value))
-          OR prop = "ArrowStyle"
-          OR (prop = "HeadSize" AND IsNumber(value) AND value > (this.HeadSize ?? 1)))
-          AND (this.%prop% ?? "") != value) {
-         g := Ceil(this.shapeThickness * 3) + 2
-         P := this.sPad
-         this.sPad := { L: P.L + g, T: P.T + g, R: P.R + g, B: P.B + g }
-      }
-      super.SetStyle(prop, value)
    }
 
    /**
