@@ -14,38 +14,50 @@
 #include ..\Shapes\clsCommonShape.ahk2
 Class FileObject {
    Static FileTag := "SnipShape"
-   Static PosTag  := "SnipShapePos"   ; window position only (a PNG without the full snip data)
+   Static PosTag  := "SnipShapePos"   ; window position + corner radius only (a PNG without the full snip data)
    /**
-    * Save only the snip window's screen position in a PNG (a small iTXt chunk), so a
-    * picture saved without its snip data (no shapes) opens where it was. A minimized
-    * snip has no position to save.
+    * Save only the snip window's screen position and corner radius in a PNG (a small
+    * iTXt chunk), so a picture saved without its snip data (no shapes) opens where it
+    * was, with its rounded border. A minimized snip has no position to save, only the
+    * radius. The radius is the displayed one: the PNG holds the picture at display size.
     * @param {GuiSnip} SnipObj - Snip whose position is saved
     * @param {String} pngFileName - Existing PNG file to add it to
-    * @returns {Integer} 1 if written
+    * @returns {Integer} 1 if written, 0 if nothing to write or it failed
     */
    Static SaveSnipPos(SnipObj, pngFileName) {
-      If (WinGetMinMax(SnipObj.hWnd) = -1)
+      pos := {}
+      If (WinGetMinMax(SnipObj.hWnd) != -1) {
+         SnipObj.GetPos(&X, &Y)
+         pos.X := X, pos.Y := Y
+      }
+      If ((radius := SnipObj.Radius) > 0)
+         pos.Radius := radius
+      If (ObjOwnPropCount(pos) = 0)
          Return 0
-      SnipObj.GetPos(&X, &Y)
       Try {
-         PngMeta.WriteText(pngFileName, this.PosTag, JSON.Stringify({ X: X, Y: Y }))
+         PngMeta.WriteText(pngFileName, this.PosTag, JSON.Stringify(pos))
          Return 1
       } Catch as E
          elog(E, "FileObject: saving position to " pngFileName)
       Return 0
    }
    /**
-    * Screen area saved by SaveSnipPos, sized for a picture
+    * Screen area saved by SaveSnipPos, sized for a picture, and the corner radius
     * @param {String} pngFileName - PNG file to read
     * @param {Integer} W - Picture width
     * @param {Integer} H - Picture height
-    * @returns {Object|Integer} Area {X, Y, W, H, X2, Y2}, or 0 if none was saved
+    * @param {VarRef} [Radius] - receives the saved corner radius (0 if none)
+    * @returns {Object|Integer} Area {X, Y, W, H, X2, Y2}, or 0 if no position was saved
     */
-   Static LoadSnipPos(pngFileName, W, H) {
+   Static LoadSnipPos(pngFileName, W, H, &Radius?) {
+      Radius := 0
       Try {
-         If ((txt := PngMeta.ReadText(pngFileName, this.PosTag)) AND (pos := JSON.Parse(txt, , false))
-            AND IsNumber(pos.X ?? "") AND IsNumber(pos.Y ?? ""))
-            Return { X: pos.X, Y: pos.Y, W: W, H: H, X2: pos.X + W, Y2: pos.Y + H }
+         If ((txt := PngMeta.ReadText(pngFileName, this.PosTag)) AND (pos := JSON.Parse(txt, , false))) {
+            If (IsNumber(pos.Radius ?? "") AND pos.Radius > 0)
+               Radius := pos.Radius + 0
+            If (IsNumber(pos.X ?? "") AND IsNumber(pos.Y ?? ""))
+               Return { X: pos.X, Y: pos.Y, W: W, H: H, X2: pos.X + W, Y2: pos.Y + H }
+         }
       } Catch as E
          elog(E, "FileObject: reading position from " pngFileName)
       Return 0
@@ -256,15 +268,22 @@ Class FileObject {
       ; 3. Finally load the picture itself with layers merged, transparency is supported
       If (hBitmap := this._LoadPicture(pngFileName, ext)) {
          ; Where it was, if saved (a history file without shapes), else centered
-         area := 0
+         area := radius := 0
          If (ext = "png") {
             GDI.GetHBitmapDimensions(hBitmap, &W, &H)
-            area := this.LoadSnipPos(pngFileName, W, H)
+            area := this.LoadSnipPos(pngFileName, W, H, &radius)
          }
          SnipObj := area ? Snips.CreateSnipFromHBitmap(hBitmap, area) : Snips.CreateSnipFromHBitmap(hBitmap)
          ; Keep the file it came from (window title, and Ctrl-S saves back to it)
-         If (SnipObj)
+         If (SnipObj) {
             SnipObj.FileName := pngFileName
+            ; Corner radius for the border (the picture's corners are already cut);
+            ; SetZoom redraws the border with it, as _buildSnip does
+            If (radius) {
+               SnipObj.ogRadius := radius
+               SnipObj.SetZoom(1)
+            }
+         }
          Return SnipObj
       } Else {
          MsgBox("Did not find a valid bitmap to load for " pngFileName, 0x30)
