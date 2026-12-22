@@ -167,38 +167,14 @@ Class FreeHandShape extends commonShape {
          this.SnipObj.ReleaseBrush(this.imageBrush)
          this.imageBrush := 0
       }
-      this.SnipObj.getPicPos(, , &W, &H)
-      scaleTag := "-" . W . "-" . H ; Bitmap size is part of brush tag
       Switch this.Shape {
          Case Shapes.SHAPE_HILITER:
-            ; The blend (light or dark) follows the background under the stroke, not the snip's
-            bgColor ??= this.HighlightBGColor()
-            this.hlTag := this.HighlightBGTag(bgColor)
-            param := (this.Color . "-" this.shapeOpacity . this.hlTag)
-            brushKey := param . scaleTag
-            If (this.imageBrush := this.SnipObj.GetBrush(this.Shape, brushKey)) {
-               ; debug("Reusing a " this.shapeName " brush " hex(this.imageBrush) " " param)
-            } Else If (this.imageBrush := this.getHighlightedSnipBrush(this.Color, this.shapeOpacity, bgColor)) {
-               ; debug("Adding a " this.shapeName " brush " hex(this.imageBrush) " " param)
-               this.SnipObj.AddBrush(this.imageBrush, this.Shape, brushKey)
-            } Else {
-               warning("Failed to retrieve a text brush from the highlighted shape")
-               Return 0
-            }
+            this.imageBrush := this.CachedHighlightBrush(bgColor?)
 
          Case Shapes.SHAPE_SMUDGE:
-            param := Constrain(1, 100, Round(this.Factor))
-            brushKey := param . scaleTag
-            If (this.imageBrush := this.SnipObj.GetBrush(this.Shape, brushKey)) {
-               ; debug("Reusing a " this.shapeName " brush")
-            } Else If (pBitInput := GDIp.CreateARGBBitmapFromHBITMAP(this.GUI.handle)) {
-               pBitOutput := BitMap.BlurBitmap(pBitInput, param) ; don't scale with DPI?
-               this.imageBrush := GDIp.BrushCreateTexture(pBitOutput)
-               GDIp.DisposeImage(pBitOutput)
-               this.SnipObj.AddBrush(this.imageBrush, this.Shape, brushKey)
-            } Else {
-               warning("Failed to retrieve the Snip picture for " this.ShapeName)
-            }
+            param := Constrain(1, 100, Round(this.Factor)) ; don't scale with DPI?
+            this.imageBrush := this.CachedBrush(param
+               , () => this.SnipPictureBrush(pBit => BitMap.BlurBitmap(pBit, param)))
          Default:
       }
       ; During a move we may have changed the translation

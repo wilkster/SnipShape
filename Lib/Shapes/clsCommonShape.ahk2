@@ -1167,6 +1167,57 @@ Class commonShape extends Gui.Pic {
          Return 0
    }
    /**
+    * The snip's shared texture brush for this shape type and parameter, made if there is
+    * none yet. It counts as a reference: let go of it with SnipObj.ReleaseBrush.
+    * @param {String|Number} param - what the brush depends on besides the shape type and
+    * the picture's size (blur amount, highlight color...)
+    * @param {Func} makeBrush - no parameters, returns a new GDI+ brush or 0
+    * @returns {Integer} GDI+ brush handle, or 0 on failure (with a warning)
+    */
+   CachedBrush(param, makeBrush) {
+      this.SnipObj.GetPicPos(, , &W, &H)
+      brushKey := param . "-" . W . "-" . H   ; picture size is part of the key
+      If (brush := this.SnipObj.GetBrush(this.Shape, brushKey))
+         Return brush
+      If (brush := makeBrush())
+         this.SnipObj.AddBrush(brush, this.Shape, brushKey)
+      Else
+         warning("Failed to make a brush from the Snip picture for " this.ShapeName)
+      Return brush
+   }
+   /**
+    * New texture brush of the whole snip picture run through a filter
+    * @param {Func} [filter] - takes a pBitmap, which it disposes unless it returns it, and
+    * returns the filtered pBitmap (or an error code < 0, input kept). Omit for the picture as it is.
+    * @param {Integer} [pixelFormat=0x26200A] - GDI+ format the picture is read as (ARGB)
+    * @returns {Integer} GDI+ texture brush, or 0 on failure
+    */
+   SnipPictureBrush(filter?, pixelFormat := 0x26200A) {
+      If NOT (pBitInput := GDIp.CreateARGBBitmapFromHBITMAP(this.GUI.handle, pixelFormat))
+         Return 0
+      pBitOutput := IsSet(filter) ? filter(pBitInput) : pBitInput
+      If (pBitOutput <= 0) {
+         GDIp.DisposeImage(pBitInput)
+         Return 0
+      }
+      brush := GDIp.BrushCreateTexture(pBitOutput)
+      GDIp.DisposeImage(pBitOutput)
+      Return brush
+   }
+   /**
+    * Shared highlight brush for the shape's color and opacity (Block Highlight,
+    * Highlighter). The blend (light or dark) follows the background under the shape, not
+    * the snip's; hlTag remembers which one.
+    * @param {Integer} [bgColor] - background under the shape, if already known
+    * @returns {Integer} GDI+ texture brush, or 0 on failure
+    */
+   CachedHighlightBrush(bgColor?) {
+      bgColor ??= this.HighlightBGColor()
+      this.hlTag := this.HighlightBGTag(bgColor)
+      Return this.CachedBrush(this.Color . "-" . this.shapeOpacity . this.hlTag
+         , () => this.getHighlightedSnipBrush(this.Color, this.shapeOpacity, bgColor))
+   }
+   /**
     * Background color under a highlighter, which picks its light or dark blend
     * (HighlightBrush): the most common color under the shape (as Redact), or near the
     * cursor before the shape has a size (the start of a draw).

@@ -100,9 +100,10 @@ Class GuiSnip extends Gui {
     * Destructor — releases all cached GDI+ texture brushes when the GUI object is garbage-collected
     */
    __Delete(*) {
-      For key, brush in this.BrushMap {
+      ; BrushCount, not BrushMap: it also has the ones ReleaseAllBrushes took out of the map
+      For brush in this.BrushCount {
          GDIp.DeleteBrush(brush)
-         debug("Deleted brush " key)
+         debug("Deleted brush " hex(brush))
       }
       this.BrushMap := Map()
       this.BrushCount := Map()
@@ -802,31 +803,29 @@ Class GuiSnip extends Gui {
     * @returns {Integer} Remaining reference count, or 0 if the brush was not found
     */
    ReleaseBrush(handle) {
+      If NOT this.BrushCount.Has(handle)
+         Return 0
+      If ((res := this._BrushRefCount(handle, -1)) > 0)
+         Return res
+      ; No more references to the brush: delete it, and its key if it still has one
+      ; (ReleaseAllBrushes takes the keys away)
+      GDIp.DeleteBrush(handle)
+      this.BrushCount.Delete(handle)
       For key, brush in this.BrushMap {
          If (brush = handle) {
-            ; If there remain no more references to the brush delete it
-            if ((res := this._BrushRefCount(brush,-1)) == 0) {
-               GDIp.DeleteBrush(brush)
-               this.BrushMap.Delete(key)
-               this.BrushCount.Delete(brush)
-               ; debug("Deleted a brush " key " " hex(brush) ", " this.BrushMap.Count " remaining unique brushes")
-            }
-            Return res
+            this.BrushMap.Delete(key)
+            Break
          }
       }
       Return 0
    }
    /**
-    * Reset all the texture/image brushes ref count to 1
-    * Needed if the bitmap changes underneath
-    * Next time we refresh a brush, it will be replaces since
-    * Count is only 1
+    * Forget the cached texture/image brushes, needed if the bitmap changes underneath:
+    * the next refresh of a shape makes a new brush (shared again by key). The old brushes
+    * keep their reference counts, so each is deleted when the last shape using it lets go.
     */
    ReleaseAllBrushes() {
-      For key, brush in this.BrushMap {
-         if (this.BrushCount[brush] > 1)
-            this.BrushCount[brush] := 1
-      }
+      this.BrushMap.Clear()
    }
    /**
     * Get or set the area object describing the captured screen region
@@ -1359,11 +1358,7 @@ Class GuiSnip extends Gui {
       this.PostAction(UnDo.MOVE_SNIP, tag)
       this.PostAction(UnDo.CHANGE_SNIP, tag)
       this.SetBase(BitMap.CropHBITMAP(this._base, R.X, R.Y, R.W, R.H, 1), gX1 + dX, gY1 + dY)
-      For ShapeObj in this.VisibleShapes {
-         ShapeObj.GetPos(&X, &Y)
-         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-         ShapeObj.Move(X - dX, Y - dY)
-      }
+      this._ShiftShapes(tag, -dX, -dY)
       this.RefreshTextures()
       this.Dirty++
       ButtonBar.Show()
@@ -1540,11 +1535,7 @@ Class GuiSnip extends Gui {
       this._Ratios(&rX, &rY)
       dX := Round(bR.X * rX), dY := Round(bR.Y * rY)
       this.SetBase(BitMap.CropHBITMAP(this._base, bR.X, bR.Y, bR.W, bR.H, 1), gX1 + dX, gY1 + dY)
-      For ShapeObj in this.VisibleShapes {
-         ShapeObj.GetPos(&X, &Y)
-         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-         ShapeObj.Move(X - dX, Y - dY)
-      }
+      this._ShiftShapes(tag, -dX, -dY)
       this.RefreshTextures()
       this.Dirty++
       ButtonBar.Show()
@@ -1598,16 +1589,10 @@ Class GuiSnip extends Gui {
       ; Shapes past the band move back by the band size so they stay on their pixels
       ; (the window moved instead when the band started at the left/top edge)
       edge := (vert AND C.X1 < pX1) OR (NOT vert AND C.Y1 < pY1)
-      For ShapeObj in this.VisibleShapes {
-         ShapeObj.GetPos(&X, &Y)
-         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-         If (edge)
-            ShapeObj.Move(X - (vert ? deltaW : 0), Y - (vert ? 0 : deltaH))
-         Else If (vert)
-            ShapeObj.Move(X - (X > bandX ? deltaW : 0), Y)
-         Else
-            ShapeObj.Move(X, Y - (Y > bandY ? deltaH : 0))
-      }
+      If (vert)
+         this._ShiftShapes(tag, -deltaW, 0, edge ? unset : bandX)
+      Else
+         this._ShiftShapes(tag, 0, -deltaH, , edge ? unset : bandY)
       this.RefreshTextures()
       this.Dirty++
       ButtonBar.Show()
@@ -1704,25 +1689,10 @@ Class GuiSnip extends Gui {
                nrX := W / nbW, nrY := H / nbH
                this._SetPicture(hBase, hDisp)
                ; Shapes past the insert point move by the inserted amount
-               If (t = 0 AND b = 0) {
-                  at := BW + Round(lb * nrX), amt := W - pW
-                  For ShapeObj in this.VisibleShapes {
-                     ShapeObj.GetPos(&X, &Y)
-                     If (X > at) {
-                        ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-                        ShapeObj.Move(X + amt, Y)
-                     }
-                  }
-               } Else {
-                  at := BW + Round(tb * nrY), amt := H - pH
-                  For ShapeObj in this.VisibleShapes {
-                     ShapeObj.GetPos(&X, &Y)
-                     If (Y > at) {
-                        ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-                        ShapeObj.Move(X, Y + amt)
-                     }
-                  }
-               }
+               If (t = 0 AND b = 0)
+                  this._ShiftShapes(tag, W - pW, 0, BW + Round(lb * nrX))
+               Else
+                  this._ShiftShapes(tag, 0, H - pH, , BW + Round(tb * nrY))
             Case "Extend": ; enlarge outside
                this._GrowPicture(hBase, lb, tb, tag)
          }
@@ -1755,13 +1725,35 @@ Class GuiSnip extends Gui {
       dl := Round(lb * nrX), dt := Round(tb * nrY)
       this._SetPicture(hBase, hDisp, gX1 - dl, gY1 - dt)
       ; Shift the shapes so they stay in the same place (has to be after the resize)
-      If (dl > 0 OR dt > 0) {
-         For ShapeObj in this.VisibleShapes {
-            ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
-            this.ShiftShape(ShapeObj, dl, dt)
-         }
-      }
+      this._ShiftShapes(tag, dl, dt)
       Return { rX: nrX, rY: nrY }
+   }
+   /**
+    * Move the shapes (and callout tips) along with the picture under them, MOVE_SHAPE
+    * under tag for each one that moves. With a limit only what is past it moves: the body
+    * and the tip are tested separately, so a callout across the limit keeps pointing at
+    * the same pixels. A tip in a removed band (Slice) stops at the limit, where the band was.
+    * @param {String} tag - undo tag
+    * @param {Number} dX - window pixels right
+    * @param {Number} dY - window pixels down
+    * @param {Number} [pastX] - move only what is right of this window position
+    * @param {Number} [pastY] - move only what is below this window position
+    */
+   _ShiftShapes(tag, dX, dY, pastX?, pastY?) {
+      If (dX = 0 AND dY = 0)
+         Return
+      IsPast(X, Y) => (X > (pastX ?? X - 1) AND Y > (pastY ?? Y - 1))
+      For ShapeObj in this.VisibleShapes {
+         ShapeObj.GetPos(&X, &Y)
+         moveBody := IsPast(X, Y)
+         moveTip  := (tip := ShapeObj.CalloutTip) AND IsPast(tip.X, tip.Y)
+         If NOT (moveBody OR moveTip)
+            Continue
+         ShapeObj.PostAction(UnDo.MOVE_SHAPE, tag)
+         If (moveTip)
+            ShapeObj.Tip := { X: Max(tip.X + dX, pastX ?? tip.X + dX), Y: Max(tip.Y + dY, pastY ?? tip.Y + dY) }
+         ShapeObj.Move(X + (moveBody ? dX : 0), Y + (moveBody ? dY : 0))
+      }
    }
    /**
     * Move a shape by an amount, its callout tip too (as a group move does). No undo.
