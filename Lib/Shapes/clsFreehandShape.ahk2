@@ -135,6 +135,7 @@ Class FreeHandShape extends commonShape {
       this.MyPoints.pOutline     := this.pOutline
       this.MyPoints.OkToClose    := this.OkToClose
       this.MyPoints.shapeOpacity := this.shapeOpacity
+      this.MyPoints.restSlop     := 3 * this.DPIFactor
       ; Smoothing levels in RefineLevels also refine the finished points: respaced, drawn as a B-spline
       lvl := this.smoothFactor ?? "", refine := false
       For r in FreeHandShape.RefineLevels
@@ -774,6 +775,9 @@ Class FreeHandShape extends commonShape {
          this.lastEdx      := 0
          this.dcutoff      := 1.0 ; < 1 a bit more smoothing
          this.nextTick     := Timer.Milliseconds()
+         this.restX        := -1000 ; where the mouse last really moved to (dwell check)
+         this.restY        := -1000
+         this.restSlop     := 3     ; smaller moves are hand tremor and don't end a pause
          this.coord        := { X1: 10000, Y1: 10000, X2: -10000, Y2: -10000 }
          this.firstPoint   := { X: -1000, Y: -1000 }
          this.DrawFunction := GDIp.DrawCurve2 ; default
@@ -830,12 +834,13 @@ Class FreeHandShape extends commonShape {
 
             ; Low-pass the derivative itself (fixed dcutoff) before using it to drive the
             ; adaptive cutoff — raw per-sample velocity is noisy and otherwise makes alpha jitter.
-            dAlpha := (TwoPi * this.dcutoff) / (TwoPi * this.dcutoff + Fs)
+            k := TwoPi * this.dcutoff
+            dAlpha := k / (k + Fs)
             edx := this.lastEdx + (dx - this.lastEdx) * dAlpha
             this.lastEdx := edx
 
             k := TwoPi * (this.mincutoff + this.beta * edx)
-            ; NOTE alpha is linear with K (velocity)
+            ; NOTE alpha rises with k (velocity), leveling off at 1
             alpha := k / (k + Fs)
             Y := Y * alpha + (1 - alpha) * this.lastInY
             X := X * alpha + (1 - alpha) * this.lastInX
@@ -843,9 +848,10 @@ Class FreeHandShape extends commonShape {
          ; Decide whether to add this as an official point
          ; If we dwelled (lines only), the cursor point is still where the mouse rested:
          ; keep it as the corner. The caller only calls when the mouse moves, so this runs on
-         ; the first sample after the pause, which is already past the corner.
-         If (useLines AND NOT first AND now > this.nextTick
-            AND this.distance(this.lastXc, this.lastX, this.lastYc, this.lastY) > 1) {
+         ; the first real move (over restSlop) after the pause, which is already past the corner.
+         moved := (this.distance(Xc, this.restX, Yc, this.restY) > this.restSlop)
+         If (useLines AND NOT first AND moved AND now > this.nextTick
+            AND this.distance(this.lastXc, this.lastX, this.lastYc, this.lastY) > this.restSlop) {
             this.lastX := this.lastXc, this.lastY := this.lastYc
             this.Added++ ; cursor point at Offset becomes the corner
             this.Offset += 8
@@ -862,7 +868,10 @@ Class FreeHandShape extends commonShape {
          ; Ensures the moust cursor will always be the end of the shape
          NumPut("Float", Xc, "Float", Yc, this.pBuf, this.Offset)
          this.lastInX := X, this.lastInY := Y
-         this.nextTick := now + 300 ; HC of 300 ms pause
+         If (moved) {
+            this.restX := Xc, this.restY := Yc
+            this.nextTick := now + 300 ; HC of 300 ms pause
+         }
          this.lastXc   := Xc, this.lastYc := Yc
          this.lastTick := now
       }
@@ -914,7 +923,8 @@ Class FreeHandShape extends commonShape {
                this.Offset := prev
             }
          }
-         If (this.OkToClose AND this.distance(this.firstPoint.X, this.lastInX, this.firstPoint.Y, this.lastInY) < this.closeMinGap) {
+         ; The cursor's position, not the smoothed one, which trails far behind at high smoothing
+         If (this.OkToClose AND this.distance(this.firstPoint.X, this.lastXc, this.firstPoint.Y, this.lastYc) < this.closeMinGap) {
             this.DrawFunction := UseLines ? GDIp.DrawPolygon : GDIp.DrawClosedCurve
          } Else {
             this.DrawFunction := UseLines ? GDIp.DrawLines : GDIp.DrawCurve2
