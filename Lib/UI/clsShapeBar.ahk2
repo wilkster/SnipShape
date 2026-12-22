@@ -481,7 +481,7 @@ Class ShapeBar extends DrawnBar {
             cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, SelObj) })
          }
          If (SelObj.HasProp("CanSnapShape") AND SelObj.CanSnapShape)
-            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip, Action: this._SnapConvert.Bind(this, [SelObj]) })
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: SelObj.Shape = Shapes.SHAPE_ARCARROW ? this.ArcConvertTip : this.SnapConvertTip, Action: this._SnapConvert.Bind(this, [SelObj]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Duplicate.ico", Tip: "Duplicate selected shape (Ctrl-D)", Action: this._Duplicate.Bind(this, SelObj) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shape (Ctrl-C)", Action: (*) => ShapeGroup.CopyShapes(SelObj.Gui, [SelObj]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Close.ico", Tip: "Delete selected shape (Del)", Action: (*) => ShapeSelect.Delete() })
@@ -493,10 +493,10 @@ Class ShapeBar extends DrawnBar {
                cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off for the selected pictures", On: (*) => ShapeGroup.AllShadowed(), Action: (*) => ShapeGroup.ToggleShadow() })
                Break
             }
-         ; Pen strokes among them: snap them to shapes
+         ; Pen strokes or arc arrows among them: snap them to shapes
          For ShapeObj in ShapeGroup.List
             If (ShapeObj.HasProp("CanSnapShape") AND ShapeObj.CanSnapShape) {
-               cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip, Action: (*) => this._SnapConvert(ShapeGroup.List.Clone()) })
+               cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: this.SnapConvertTip ". Arc arrows become Arrows", Action: (*) => this._SnapConvert(ShapeGroup.List.Clone()) })
                Break
             }
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Clipboard.ico", Tip: "Copy selected shapes (Ctrl-C)", Action: (*) => ShapeGroup.CopyToClipboard(true) })
@@ -509,7 +509,12 @@ Class ShapeBar extends DrawnBar {
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png"
             , Tip: lineOnly ? "Convert to shape: a nearly straight stroke becomes straight (on/off)"
                             : "Convert to shape: a stroke that looks like a line, a rectangle or an ellipse becomes one (on/off)"
-            , On: (*) => Shapes.PenSnapShape, Action: this._SnapToggle.Bind(this) })
+            , On: (*) => Shapes.PenSnapShape, Action: this._SnapToggle.Bind(this, "PenSnapShape") })
+      } Else If (content.Shape = Shapes.SHAPE_ARCARROW) {
+         ; Draw mode, arc arrow: make each one an Arrow with curve points as it is drawn
+         cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png"
+            , Tip: "Convert to Arrow: an arc arrow becomes an Arrow with curve points you can drag (on/off)"
+            , On: (*) => Shapes.ArcSnapArrow, Action: this._SnapToggle.Bind(this, "ArcSnapArrow") })
       }
       this.Items := [{ Kind: "Icon", Def: 0, X: pad, Y: pad, W: icoW, H: rowH }]
       ; Selected shape(s) of one type with a drawing tool: clicking the icon draws another
@@ -2619,15 +2624,17 @@ Class ShapeBar extends DrawnBar {
       focusBorder.ShowSelected(true)
    }
    Static SnapConvertTip := "Convert to shape: strokes that look like a line, a rectangle or an ellipse become one (highlighter, whiteout and smudge: a line only)"
+   Static ArcConvertTip  := "Convert to Arrow: the same curve as an Arrow with curve points you can drag"
    /**
-    * Draw mode, pens: turn Convert to shape on or off for the strokes drawn next
+    * Draw mode, pens and arc arrow: turn Convert to shape on or off for the strokes drawn next
+    * @param {String} setting - Shapes property: "PenSnapShape" or "ArcSnapArrow"
     */
-   Static _SnapToggle(*) {
-      Shapes.PenSnapShape := Shapes.PenSnapShape ? 0 : 1
+   Static _SnapToggle(setting, *) {
+      Shapes.%setting% := Shapes.%setting% ? 0 : 1
       this.Redraw()   ; the button's pressed look
    }
    /**
-    * Snap selected pen strokes to shapes (Shapes.ConvertPens, one undo step) and select
+    * Snap selected pen strokes and arc arrows to shapes (Shapes.ConvertPens, one undo step) and select
     * what they became, with the strokes that stayed
     * @param {Array} list - the selected shapes
     */
@@ -2635,7 +2642,10 @@ Class ShapeBar extends DrawnBar {
       snip := list.Length ? list[1].Gui : 0
       done := Shapes.ConvertPens(list)
       If NOT done.Count {
-         qTrayTip("No line, rectangle or ellipse found in the stroke" (list.Length > 1 ? "s" : ""), 2)
+         If (list.Length = 1 AND list[1].Shape = Shapes.SHAPE_ARCARROW)
+            qTrayTip("Not converted: too many bends for an Arrow, or its ends meet", 2)
+         Else
+            qTrayTip("No line, rectangle or ellipse found in the stroke" (list.Length > 1 ? "s" : ""), 2)
          Return
       }
       sel := []

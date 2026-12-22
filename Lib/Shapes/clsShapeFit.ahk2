@@ -140,6 +140,157 @@ Class ShapeFit {
    }
 
    /**
+    * Fit a curve with few points to an open stroke: from the two ends, add one point at a
+    * time until the miss is at most tol or maxPts points are used. For each count two
+    * layouts are tried, the better one is kept: the last one plus a point where it misses
+    * the stroke most, and evenly spaced points (the first can get stuck in a poor layout).
+    * In both the points are slid along the stroke to where they fit best (_Slide).
+    * Used to convert an arc arrow to an Arrow (FreeHandShape._FitStroke).
+    * @param {Array} xs - X values along the stroke, evenly spaced
+    * @param {Array} ys - Y values
+    * @param {Func} segsOf - ([[x, y], ...]) => [[start, control 1, control 2, end], ...]:
+    *   the curve drawn through points, one Bezier segment per gap (LineShape._BendSegs)
+    * @param {Integer} maxPts - Most points to add between the ends
+    * @param {Number} tol - Largest miss allowed, pixels
+    * @returns {Object|Integer} {Pts: [[x, y], ...] with the ends, Segs, Miss, Ok: Miss is
+    *   within tol}, or 0 for fewer than 3 stroke points
+    */
+   Static FitCurve(xs, ys, segsOf, maxPts, tol) {
+      cnt := xs.Length
+      If (cnt < 3)
+         Return 0
+      idx  := [1, cnt]   ; stroke points the curve passes through
+      best := this._CurveMiss(xs, ys, idx, segsOf)
+      While (best.Miss > tol AND idx.Length - 2 < maxPts) {
+         count := idx.Length - 1   ; points between the ends this time
+         even  := [1]
+         Loop count
+            even.Push(1 + Round(A_Index * (cnt - 1) / (count + 1)))
+         even.Push(cnt)
+         gap := 2
+         While (idx[gap] < best.At)
+            gap++
+         If (idx[gap] = best.At OR even[2] = 1)
+            Break
+         idx.InsertAt(gap, best.At)
+         best := this._Slide(xs, ys, idx, segsOf)
+         If (best.Miss > tol) {
+            other := this._Slide(xs, ys, even, segsOf)
+            If (other.Miss < best.Miss)
+               best := other, idx := even
+         }
+      }
+      Return { Pts: best.Pts, Segs: best.Segs, Miss: best.Miss, Ok: best.Miss <= tol }
+   }
+   /**
+    * Slide the points a curve passes through along the stroke, in smaller and smaller
+    * steps, while that brings the curve closer to it
+    * @param {Array} xs - X values along the stroke
+    * @param {Array} ys - Y values
+    * @param {Array} idx - Numbers of the stroke points the curve passes through, changed
+    *   in place (the ends stay)
+    * @param {Func} segsOf - See FitCurve
+    * @returns {Object} the best result (_CurveMiss)
+    */
+   Static _Slide(xs, ys, idx, segsOf) {
+      best   := this._CurveMiss(xs, ys, idx, segsOf)
+      stride := Max(1, xs.Length // 12)
+      Loop 20 {
+         moved := false
+         Loop idx.Length - 2 {
+            k := A_Index + 1
+            For way in [-stride, stride] {
+               was := idx[k], new := was + way
+               If (new <= idx[k - 1] OR new >= idx[k + 1])
+                  Continue
+               idx[k] := new
+               test := this._CurveMiss(xs, ys, idx, segsOf, best.Score - 0.01)
+               If (test)
+                  best := test, moved := true
+               Else
+                  idx[k] := was
+            }
+         }
+         If (moved)
+            Continue
+         If (stride = 1)
+            Break
+         stride := stride // 2
+      }
+      Return best
+   }
+   /**
+    * How far a stroke is from the curve through some of its points
+    * @param {Array} xs - X values along the stroke
+    * @param {Array} ys - Y values
+    * @param {Array} idx - Numbers of the stroke points the curve passes through, in order
+    * @param {Func} segsOf - See FitCurve
+    * @param {Number} [limit] - Stop as soon as the Score can't be below this
+    * @returns {Object|Integer} {Miss: largest distance, At: its stroke point, Score: Miss
+    *   plus the RMS distance (lower = better), Pts, Segs}, or 0 if stopped by limit
+    */
+   Static _CurveMiss(xs, ys, idx, segsOf, limit := 1e9) {
+      pts := []
+      For ix in idx
+         pts.Push([xs[ix], ys[ix]])
+      segs := segsOf(pts)
+      worst := 0, worstAt := 0, sum := 0
+      whole := (segs.Length = 1)   ; one segment for all the points (a one-point Bezier curve)
+      For sg in segs {
+         gap   := A_Index
+         first := idx[gap], last := whole ? idx[-1] : idx[gap + 1]
+         res := this._SegMiss(xs, ys, first, last, sg)
+         sum += res.Sum
+         If (res.Worst > worst)
+            worst := res.Worst, worstAt := res.At
+         If (Sqrt(worst) + Sqrt(sum / xs.Length) >= limit)
+            Return 0
+      }
+      Return { Miss: Sqrt(worst), At: worstAt, Score: Sqrt(worst) + Sqrt(sum / xs.Length), Pts: pts, Segs: segs }
+   }
+   /**
+    * Distances from the stroke points between two of them to one Bezier segment
+    * @param {Array} xs - X values along the stroke
+    * @param {Array} ys - Y values
+    * @param {Integer} first - Stroke point the segment starts on
+    * @param {Integer} last - Stroke point it ends on
+    * @param {Array} sg - [[start], [control 1], [control 2], [end]]
+    * @returns {Object} {Sum, Worst: of the squared distances, At: the worst point's number}
+    */
+   Static _SegMiss(xs, ys, first, last, sg) {
+      Static Steps := 12   ; straight pieces the segment is measured as
+      cx := [sg[1][1]], cy := [sg[1][2]]
+      Loop Steps {
+         tt := A_Index / Steps, u := 1 - tt
+         a := u * u * u, b := 3 * u * u * tt, c := 3 * u * tt * tt, d := tt * tt * tt
+         cx.Push(a * sg[1][1] + b * sg[2][1] + c * sg[3][1] + d * sg[4][1])
+         cy.Push(a * sg[1][2] + b * sg[2][2] + c * sg[3][2] + d * sg[4][2])
+      }
+      sum := 0, worst := 0, worstAt := 0
+      Loop last - first - 1 {
+         px := xs[first + A_Index], py := ys[first + A_Index], near := 1e18
+         ; Only the pieces about as far along the segment as the point is along its part of
+         ; the stroke: the nearest is among them when the curve fits at all
+         from := Constrain(0, Steps - 7, Round(A_Index / (last - first) * Steps) - 4)
+         Loop 7 {
+            ; Distance (squared) to one straight piece
+            j := from + A_Index
+            x0 := cx[j], y0 := cy[j]
+            dx := cx[j + 1] - x0, dy := cy[j + 1] - y0
+            len2 := dx * dx + dy * dy
+            f := len2 > 0 ? ((px - x0) * dx + (py - y0) * dy) / len2 : 0
+            f := f < 0 ? 0 : f > 1 ? 1 : f
+            ex := x0 + f * dx - px, ey := y0 + f * dy - py
+            If ((dd := ex * ex + ey * ey) < near)
+               near := dd
+         }
+         sum += near
+         If (near > worst)
+            worst := near, worstAt := first + A_Index
+      }
+      Return { Sum: sum, Worst: worst, At: worstAt }
+   }
+   /**
     * Is the stroke closed: the point of its first part (StartPart of its length) nearest
     * to the end, if the end is within CloseGap x the length of it
     * @returns {Integer} index of that point (1 = the start), 0 if open

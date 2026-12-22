@@ -23,6 +23,8 @@ Class FreeHandShape extends commonShape {
    ; and arc arrows alike. Levels: "Extreme", "Very High", "High", "Medium", "Low",
    ; "Minimal", "None". Experimental, not a setting yet (was "Extreme" only).
    Static RefineLevels := ["Extreme", "Very High", "High"]
+   ; Convert to Arrow: farthest the arrow may be from the stroke, pixels at 100% scaling
+   Static FitTolerance      := 3
 
    /**
     * Initializes the FreeHandShape instance with default values and settings
@@ -537,19 +539,20 @@ Class FreeHandShape extends commonShape {
     */
    setSmoothingFactor(amount) {
       ; Ratio of minGap to alpha smoothing
+      ; Extreme - High get post smoothing done
       Switch amount {
          Case "Extreme":
             this.beta   := 0.0015
             this.cutoff := 0.0
-            this.minGap := 25
+            this.minGap := 50
          Case "Very High":
             this.beta   := 0.008
             this.cutoff := 0.10
-            this.minGap := 15
+            this.minGap := 25
          Case "High":
             this.beta   := 0.015
             this.cutoff := 0.5
-            this.minGap := 10
+            this.minGap := 15
          Case "Medium":
             this.beta   := 0.03
             this.cutoff := 1.5
@@ -575,10 +578,17 @@ Class FreeHandShape extends commonShape {
    }
 
    /**
-    * Strokes "Convert to shape" works on (Shapes.PenToShape): all but arc arrows
+    * Strokes "Convert to shape" works on (Shapes.PenToShape): all; an arc arrow becomes
+    * an Arrow
     * @type {Boolean}
     */
-   CanSnapShape => (this.Shape != Shapes.SHAPE_ARCARROW)
+   CanSnapShape => true
+   /**
+    * Convert to shape is on for strokes like this one as they are drawn: arc arrows have
+    * their own setting
+    * @type {Boolean}
+    */
+   SnapOnDraw => (this.Shape = Shapes.SHAPE_ARCARROW) ? Shapes.ArcSnapArrow : Shapes.PenSnapShape
    /**
     * Convert to shape only straightens these: a highlighter, whiteout or smudge stroke has
     * no line, rectangle or ellipse twin that paints the same way
@@ -624,6 +634,69 @@ Class FreeHandShape extends commonShape {
       }
       fn := (this.HasProp("DrawFunction") AND IsObject(this.DrawFunction)) ? this.DrawFunction.Name : ""
       Return { xs: xs, ys: ys, Closed: (fn = "GDIp.DrawPolygon" OR fn = "GDIp.DrawClosedCurve") }
+   }
+
+   /**
+    * Fit an arrow's curve to this stroke as it is drawn now (Shapes.ArcToArrow)
+    * @returns {Object|Integer} see _FitStroke
+    */
+   FitArrow() {
+      pts := this.SnipPoints()
+      Return pts.Closed ? 0 : this._FitStroke(pts.xs, pts.ys)
+   }
+   /**
+    * Fit an arrow's curve to the curve this stroke draws through its points
+    * (ShapeFit.FitCurve, measured against the curve a LineShape draws)
+    * @param {Array} xs - X values of the stroke's points
+    * @param {Array} ys - Y values
+    * @returns {Object|Integer} {Pts: [[x, y], ...] start, curve points, end, Segs, Miss, Ok:
+    *   within FitTolerance with at most LineShape.MaxCurvePts points}, or 0 if the stroke
+    *   has no direction (its ends meet) or no length
+    */
+   _FitStroke(xs, ys) {
+      cnt := xs.Length
+      ; Curve points are stored relative to the line between the ends: it needs a length
+      If (cnt < 2 OR Sqrt((xs[cnt] - xs[1]) ** 2 + (ys[cnt] - ys[1]) ** 2) < 5 * this.DPIFactor)
+         Return 0
+      ; The curve as drawn: Bezier points (start, then control 1, control 2, end per
+      ; segment), 8 samples per segment. Straight segments (Shift) are used as they are.
+      fnName := this.DrawFunction.Name
+      If (cnt > 2 AND InStr(fnName, "Curve") OR fnName = "GDIp.DrawBSpline") {
+         bX := [], bY := []
+         If (fnName = "GDIp.DrawBSpline") {
+            ctl := Buffer(cnt * 8)
+            Loop cnt
+               NumPut("Float", xs[A_Index], "Float", ys[A_Index], ctl, (A_Index - 1) * 8)
+            bz := GDIp.BSplineToBeziers(ctl, cnt)
+            Loop bz.Size // 8
+               bX.Push(NumGet(bz, (A_Index - 1) * 8, "Float")), bY.Push(NumGet(bz, (A_Index - 1) * 8 + 4, "Float"))
+         } Else {
+            ; Cardinal curve (GDIp.DrawCurve2, tension 0.5)
+            k := 0.5 / 3
+            bX.Push(xs[1]), bY.Push(ys[1])
+            Loop cnt - 1 {
+               i0 := Max(1, A_Index - 1), i1 := A_Index, i2 := A_Index + 1, i3 := Min(cnt, A_Index + 2)
+               bX.Push(xs[i1] + k * (xs[i2] - xs[i0]), xs[i2] - k * (xs[i3] - xs[i1]), xs[i2])
+               bY.Push(ys[i1] + k * (ys[i2] - ys[i0]), ys[i2] - k * (ys[i3] - ys[i1]), ys[i2])
+            }
+         }
+         xs := [bX[1]], ys := [bY[1]]
+         Loop (bX.Length - 1) // 3 {
+            j := (A_Index - 1) * 3
+            Loop 8 {
+               tt := A_Index / 8, u := 1 - tt
+               xs.Push(u ** 3 * bX[j + 1] + 3 * u * u * tt * bX[j + 2] + 3 * u * tt * tt * bX[j + 3] + tt ** 3 * bX[j + 4])
+               ys.Push(u ** 3 * bY[j + 1] + 3 * u * u * tt * bY[j + 2] + 3 * u * tt * tt * bY[j + 3] + tt ** 3 * bY[j + 4])
+            }
+         }
+      }
+      ; About 80 evenly spaced samples, enough for the fit at any length
+      total := 0
+      Loop xs.Length - 1
+         total += Sqrt((xs[A_Index + 1] - xs[A_Index]) ** 2 + (ys[A_Index + 1] - ys[A_Index]) ** 2)
+      FreeHandShape.clsPoints.Prototype.Resample(&xs, &ys, total / 80)
+      Return ShapeFit.FitCurve(xs, ys, (pts) => LineShape.Prototype._BendSegs(pts)
+                             , LineShape.MaxCurvePts, FreeHandShape.FitTolerance * this.DPIFactor)
    }
 
    /**

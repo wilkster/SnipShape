@@ -958,6 +958,16 @@ with the Arrow (`[Arrow Shape] Arrow Style` and `Head Size`), as it does the lin
 arrows in older saved snips keep the ends and the head size they had, even ends no Style has. When an arc arrow is
 selected together with arrows, the Style list leaves out Tapered.
 
+**Convert to Arrow** (the circle-and-square button on the arc arrow's shape bar) turns an arc arrow into an Arrow that
+follows the same curve, with as few curve points as it needs (up to 8), so you can
+[reshape it](#reshaping-shapes-control-points) by dragging them. The color, thickness, opacity, outline, line type,
+style and head size are kept. An arc arrow with too many bends, or whose ends meet, stays as it is.
+
+- While drawing arc arrows, the button is an on/off setting: when on, each one becomes an Arrow as you release the
+  mouse button. It is remembered, separately from the pens' [Convert to shape](#️-freehand-drawing)
+  (`[Arrow Shape] Arc Arrow Convert To Arrow`, also on the Arrows page of the [Settings window](#️-settings-window)).
+- With arc arrows already drawn, select one or more and press the button to convert them, in one undo step.
+
 **Line** on the shape bar draws the Arrow or arc arrow solid, dashed, dotted, dash dot or dash dot dot. The arrowhead
 stays whole and the outline goes around each dash. The tapered arrow is always solid. Shapes in older saved snips open
 solid.
@@ -1005,7 +1015,7 @@ dash dot or dash dot dot. Dots are round, and a rectangle's or ellipse's outline
 | Shift   | How down to create straight line segments |
 
 **Smoothing** on the shape bar sets how much freehand strokes (pens, highlighters, arc arrows) are smoothed while they
-are drawn. At **Extreme** the finished stroke is smoothed again when the button is released, so it loses the wobble of
+are drawn. At **High** and above the finished stroke is smoothed again when the button is released, so it loses the wobble of
 the hand. The Arc Arrow uses this setting by default. With Shift held, straight lines are drawn, and a pause marks a 
 corner exactly where the mouse stopped.
 
@@ -1281,7 +1291,7 @@ shape instead of resizing it. Undo/redo, duplicating and saving keep the new sha
 
 | Shape                                   | Control point                    | Dragging it                                                                                     |
 | --------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Line, Arrow, Tapered Arrow              | Middle, then each curve point    | Bends the line into a smooth curve through that point. For S-curves and waves, add more points: **Ctrl+Right-Click** on the line (or **Add Curve Point** on its right-click menu) puts one there, up to 8. Each point moves on its own and the curve passes through all of them. To remove a point, Ctrl+Right-Click its handle (or use **Remove Curve Point**), or drop it back near the straight line between its neighbors. Double-click the line (or **Straighten**) to remove them all. Arrowheads follow the curve. **Use Bezier curve** (Shapes: General page of the [Settings window](#️-settings-window)) picks the shape of a one-point curve: a single even arc (on, the default) or a fuller curve (off); two or more points always make the fuller kind. |
+| Line, Arrow, Tapered Arrow              | Middle, then each curve point    | Bends the line into a smooth curve through that point. For S-curves and waves, add more points: **Ctrl+Right-Click** on the line (or **Add Curve Point** on its right-click menu) puts one there, up to 8. Each point moves on its own and the curve passes through all of them. To remove a point, Ctrl+Right-Click its handle (or use **Remove Curve Point**), or drop it back near the straight line between its neighbors. Double-click the line (or **Straighten**) to remove them all. Arrowheads follow the curve. **Use Bezier curve** (Shapes: General page of the [Settings window](#️-settings-window)) picks the shape of a one-point curve: a single even arc (on, the default) or a fuller curve (off); two or more points always make one smooth curve through all of them, and moving one also shifts the curve a little beyond the points next to it. Curved lines and arrows in older saved snips open with this smoother curve, so their shape can change slightly. |
 | Bracket                                 | Tip of the center triangle       | Along the bracket moves the triangle; away from or towards the bracket makes it deeper or shallower. Double-click the bracket (or **Reset Tip** on its right-click menu) to put the triangle back in the middle at its default depth. |
 | Connector                               | Middle of the center segment     | Slides the middle segment left/right (or up/down), between the two ends.                        |
 | Text shapes                             | Callout tip                      | See [💬 Callouts](#-callouts).                                                                       |

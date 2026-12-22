@@ -65,7 +65,7 @@ Class Shapes {
    Static BracketForm := "", fillOpacity := ""
    Static Roundness := "", BendBezier := "", penLineThickness := "", widePenThickness := ""
    Static penOpacity := ""
-   Static PenSmoothFactor := "", PenSnapShape := "", highLightThickness := ""
+   Static PenSmoothFactor := "", PenSnapShape := "", ArcSnapArrow := "", highLightThickness := ""
    Static HighlightSmoothFactor := ""
    Static highlightOpacity := "", highlightColor := "", PixelateBlockSize := "", BlurDivisor := ""
    Static RedactBelow := ""
@@ -112,7 +112,7 @@ Class Shapes {
       ["fillOpacity",          "Body Shape", "Shape Fill Opacity", 0],
       ; Rectangle corners: 0 square .. 10 fully round ends (2 = the old rounded rectangle)
       ["Roundness",            "Body Shape", "Rectangle Roundness", 2],
-      ; Bent lines/arrows: 1 = one Bezier (a parabola through the Bend handle), 0 = cardinal curve
+      ; Bent lines/arrows: 1 = one Bezier (a parabola through the Bend handle), 0 = the smooth curve of 2+ points
       ["BendBezier",           "Common Shape", "Use Bezier Curve", 1, "bool"],
       ; Freehand
       ["penLineThickness",     "Freehand Shape", "Pen Thickness", 3],
@@ -121,6 +121,8 @@ Class Shapes {
       ["PenSmoothFactor",      "Freehand Shape", "Pen Smoothing Factor", "Low"],
       ; Convert to shape: a pen stroke that looks like a line, rectangle or ellipse becomes one
       ["PenSnapShape",         "Freehand Shape", "Pen Convert To Shape", 0, "bool"],
+      ; The same for arc arrows: one becomes an Arrow with curve points
+      ["ArcSnapArrow",         "Arrow Shape", "Arc Arrow Convert To Arrow", 0, "bool"],
       ; Highlighters / Redact
       ["highLightThickness",   "Highlight Shape", "Highlight/Whiteout Factor", 18],
       ["HighlightSmoothFactor", "Highlight Shape", "Highlight/Whiteout Smoothing Factor", "High"],
@@ -1075,8 +1077,9 @@ Class Shapes {
                SnipObj.OCRShape(ShapeObj)
             Default:
                ; Convert to shape (pens): a stroke that looks like a line, a rectangle or an
-               ; ellipse is replaced by one, which gets the undo entry below
-               If (newShape AND this.PenSnapShape AND ShapeObj.HasMethod("SnipPoints")
+               ; ellipse is replaced by one, which gets the undo entry below. An arc arrow
+               ; is replaced by an Arrow.
+               If (newShape AND ShapeObj.HasMethod("SnipPoints") AND ShapeObj.SnapOnDraw
                   AND (body := this.PenToShape(ShapeObj))) {
                   ShapeObj.Close(true)
                   ShapeObj := body
@@ -1492,7 +1495,7 @@ Class Shapes {
     * Convert to shape: make the line, rectangle or ellipse a pen stroke looks like (ShapeFit),
     * in the stroke's place in the z-order, with its color, thickness, opacity and line type (boxes:
     * no fill and no outline). A highlighter, whiteout or smudge stroke can only become a straight
-    * stroke of its own kind (SnapLineOnly). The stroke is left as it is (the caller closes it)
+    * stroke of its own kind (SnapLineOnly). An arc arrow becomes an Arrow (ArcToArrow). The stroke is left as it is (the caller closes it)
     * and no undo is posted.
     * @param {FreeHandShape} pen
     * @returns {LineShape|BodyShape|FreeHandShape|Integer} the new shape, 0 if the stroke isn't a pen or
@@ -1501,6 +1504,8 @@ Class Shapes {
    Static PenToShape(pen) {
       If NOT pen.CanSnapShape
          Return 0
+      If (pen.Shape = this.SHAPE_ARCARROW)
+         Return this.ArcToArrow(pen)
       pts := pen.SnipPoints()
       If (pen.SnapLineOnly) {
          If NOT (fit := ShapeFit.FitLine(pts.xs, pts.ys))
@@ -1544,7 +1549,8 @@ Class Shapes {
 
    /**
     * Convert to shape for pen strokes already drawn (shape bar button): each stroke that
-    * looks like a line, a rectangle or an ellipse is replaced by one. One undo step for all.
+    * looks like a line, a rectangle or an ellipse is replaced by one, an arc arrow by an
+    * Arrow. One undo step for all.
     * @param {Array} list - shapes (those that aren't pens are skipped)
     * @returns {Map} stroke -> the shape that replaced it
     */
@@ -1560,6 +1566,42 @@ Class Shapes {
          done[ShapeObj] := body
       }
       Return done
+   }
+
+   /**
+    * Convert to shape for an arc arrow (PenToShape): make an Arrow with as few curve points as follow it closely
+    * (FreeHandShape.FitArrow), in its place in the z-order and with its look: color,
+    * thickness, opacity, outline, line type, ends and head size. The arc arrow is left as it
+    * is (the caller closes it) and no undo is posted.
+    * @param {FreeHandShape} arc
+    * @returns {LineShape|Integer} the Arrow, or 0 if the arc arrow needs more than
+    *   LineShape.MaxCurvePts points or its ends meet
+    */
+   Static ArcToArrow(arc) {
+      If (arc.Shape != this.SHAPE_ARCARROW OR NOT (fit := arc.FitArrow()) OR NOT fit.Ok)
+         Return 0
+      arrow := arc.Gui.AddNewShape(this.SHAPE_OARROW)
+      ; Older arc arrows lack some of these: what they are drawn with, not today's defaults
+      arrow.ArrowStart := "Flat", arrow.ArrowEnd := "Arrow", arrow.HeadSize := 1, arrow.LineType := "Solid"
+      arrow.Color := arc.Color   ; (a property of the class, not the shape's own)
+      For prop in ["Factor", "shapeOpacity", "outlineColor", "outlineOpacity", "outlineThickFactor"
+                 , "ArrowStart", "ArrowEnd", "HeadSize", "LineType"]
+         If (arc.HasOwnProp(prop))
+            arrow.%prop% := arc.%prop%
+      arrow.shapeThickness := arc._PenWidthAt(arc.shapeCoord)   ; as drawn: a stretched one's is scaled
+      P1 := fit.Pts[1], P2 := fit.Pts[-1]
+      arrow.shapeCoord := { X1: Round(P1[1]), Y1: Round(P1[2]), X2: Round(P2[1]), Y2: Round(P2[2]) }
+      curve := []
+      Loop fit.Pts.Length - 2
+         curve.Push(arrow._LineFrame(fit.Pts[A_Index + 1]*))
+      If (curve.Length) {
+         arrow.CurvePts := curve
+         arrow._EnsureCurvePad()
+      }
+      arrow.Refresh()
+      arrow.SetZOrder({ ZAbove: WindowAbove(arc.hWnd) })
+      arc.Gui.Dirty++
+      Return arrow
    }
 
    /**

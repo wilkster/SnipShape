@@ -17,9 +17,6 @@
  * Handles drawing and management of linear shapes including arrows, lines, brackets, and connectors.
  */
 Class LineShape extends commonShape {
-   ; Tension of the cardinal curve of bent lines when "Use Bezier curve" is off
-   ; (0 = two straight segments, 0.5 = GDI+ default); see _BendSegs
-   Static CurveTension := 0.50
    ; Arrow styles (the shape bar's Style pictures, ArrowStyle): both ends of an Arrow or arc
    ; arrow as one choice, name -> [ArrowStart, ArrowEnd]. "Tapered" is the tapered arrow
    ; (another shape type, no ends). Names in picture order (3 per row); saved in the ini (Arrow Style).
@@ -275,7 +272,7 @@ Class LineShape extends commonShape {
                   this._AddBendPath(oPath, bend)
                Else
                   oPath.AddPathLine(dX1, dY1, dX2, dY2)
-               oPath.WidenPath(this.pPrime)
+               oPath.WidenPath(this.pPrime, , 0.25)   ; (the default, 1 px, shows as facets on a curve)
                ; The widened shaft and head are overlapping figures: merge them into their
                ; outer edge only, or the outline (and the seam band below) follows their
                ; inside edges too, which show through a translucent line
@@ -721,8 +718,8 @@ Class LineShape extends commonShape {
    }
 
    /**
-    * A snip point in the shape's line frame (the inverse of _LinePoint, for shapeCoord):
-    * t kept a little inside the ends so a point never sits on an end
+    * A snip point in the shape's line frame (the inverse of _LinePoint, for shapeCoord).
+    * t can be outside 0..1: a curve may swing back past an end.
     * @param {Number} X - Snip X
     * @param {Number} Y - Snip Y
     * @returns {Array|Integer} [t, d], or 0 for a line too short to have a frame
@@ -734,7 +731,7 @@ Class LineShape extends commonShape {
          Return 0
       ux := (C.X2 - C.X1) / len, uy := (C.Y2 - C.Y1) / len
       vx := X - C.X1, vy := Y - C.Y1
-      Return [Constrain(0.02, 0.98, (vx * ux + vy * uy) / len), -vx * uy + vy * ux]
+      Return [(vx * ux + vy * uy) / len, -vx * uy + vy * ux]
    }
 
    /**
@@ -796,7 +793,7 @@ Class LineShape extends commonShape {
    /**
     * A curved line as cubic Bezier segments. One curve point and "Use Bezier curve"
     * (Shapes.BendBezier) on: one segment (_BendBezier, a parabola through the point).
-    * Otherwise the cardinal curve through every point (_CardinalSegs).
+    * Otherwise the smooth curve through every point (_SplineSegs).
     * Everything that draws or measures the curve uses this, so they always match.
     * @param {Array} pts - [[start], [curve point], ..., [end]] from _BendPoints
     * @returns {Array} of [[start], [control 1], [control 2], [end]]
@@ -804,44 +801,52 @@ Class LineShape extends commonShape {
    _BendSegs(pts) {
       If (Shapes.BendBezier AND pts.Length = 3)
          Return [this._BendBezier(pts)]
-      Return this._CardinalSegs(pts)
+      Return this._SplineSegs(pts)
    }
 
    /**
-    * The cardinal curve through all the points at LineShape.CurveTension: one segment
-    * per gap, the same ones GDI+ draws for AddPathCurve2 (controls tension/3 along the
-    * neighbouring chords). The two handles at an inner point keep the cardinal direction
-    * (next - previous point) but are sized by their own segment's length (2 dIn/(dIn+dOut)
-    * and 2 dOut/(dIn+dOut) of the cardinal length): with a point off-centre, the short
-    * side gets a short handle, so the curve doesn't overshoot the near point and hook
-    * back into it. Evenly spaced points give exactly the cardinal curve.
+    * The smooth curve through all the points: a natural cubic spline, spaced by the
+    * distances between the points. Its bend (curvature) changes gradually through every
+    * point and is 0 at the ends (a cardinal curve's jumps at each point, which shows as a
+    * slight corner). Moving a point also moves the curve a little beyond its neighbours.
     * @param {Array} pts - [[start], [curve point], ..., [end]]
     * @returns {Array} of [[start], [control 1], [control 2], [end]], one per gap
     */
-   _CardinalSegs(pts) {
-      k := LineShape.CurveTension / 3
+   _SplineSegs(pts) {
       cnt := pts.Length
-      ; Handles on each side of every point (none before the start or after the end)
-      hIn := [], hOut := []
-      hIn.Length := hOut.Length := cnt
-      P0 := pts[1], P1 := pts[2]
-      hOut[1] := [P0[1] + k * (P1[1] - P0[1]), P0[2] + k * (P1[2] - P0[2])]
-      P0 := pts[cnt], P1 := pts[cnt - 1]
-      hIn[cnt] := [P0[1] + k * (P1[1] - P0[1]), P0[2] + k * (P1[2] - P0[2])]
-      Loop cnt - 2 {
-         ix := A_Index + 1
-         Pa := pts[ix - 1], Pb := pts[ix], Pc := pts[ix + 1]
-         dIn  := Sqrt((Pb[1] - Pa[1]) ** 2 + (Pb[2] - Pa[2]) ** 2)
-         dOut := Sqrt((Pc[1] - Pb[1]) ** 2 + (Pc[2] - Pb[2]) ** 2)
-         kIn := kOut := k
-         If (dIn + dOut > 0)
-            kIn := 2 * k * dIn / (dIn + dOut), kOut := 2 * k * dOut / (dIn + dOut)
-         hIn[ix]  := [Pb[1] - kIn * (Pc[1] - Pa[1]), Pb[2] - kIn * (Pc[2] - Pa[2])]
-         hOut[ix] := [Pb[1] + kOut * (Pc[1] - Pa[1]), Pb[2] + kOut * (Pc[2] - Pa[2])]
+      gaps := []
+      Loop cnt - 1
+         gaps.Push(Max(0.01, Sqrt((pts[A_Index + 1][1] - pts[A_Index][1]) ** 2 + (pts[A_Index + 1][2] - pts[A_Index][2]) ** 2)))
+      ; Slope (change per pixel) at each point, X and Y: one equation per point, each with
+      ; its neighbours only. Solved from the first to the last, then back.
+      diag := [2], upper := [1]
+      rx := [3 * (pts[2][1] - pts[1][1]) / gaps[1]], ry := [3 * (pts[2][2] - pts[1][2]) / gaps[1]]
+      Loop cnt - 1 {
+         ix := A_Index + 1, gA := gaps[ix - 1]
+         sX := (pts[ix][1] - pts[ix - 1][1]) / gA, sY := (pts[ix][2] - pts[ix - 1][2]) / gA
+         If (ix < cnt) {
+            gB := gaps[ix]
+            low := gB, mid := 2 * (gA + gB), up := gA
+            vX := 3 * (gB * sX + gA * (pts[ix + 1][1] - pts[ix][1]) / gB)
+            vY := 3 * (gB * sY + gA * (pts[ix + 1][2] - pts[ix][2]) / gB)
+         } Else
+            low := 1, mid := 2, up := 0, vX := 3 * sX, vY := 3 * sY
+         w := low / diag[ix - 1]
+         diag.Push(mid - w * upper[ix - 1]), upper.Push(up)
+         rx.Push(vX - w * rx[ix - 1]), ry.Push(vY - w * ry[ix - 1])
+      }
+      rx[cnt] /= diag[cnt], ry[cnt] /= diag[cnt]
+      Loop cnt - 1 {
+         ix := cnt - A_Index
+         rx[ix] := (rx[ix] - upper[ix] * rx[ix + 1]) / diag[ix]
+         ry[ix] := (ry[ix] - upper[ix] * ry[ix + 1]) / diag[ix]
       }
       segs := []
-      Loop cnt - 1
-         segs.Push([pts[A_Index], hOut[A_Index], hIn[A_Index + 1], pts[A_Index + 1]])
+      Loop cnt - 1 {
+         Pa := pts[A_Index], Pb := pts[A_Index + 1], third := gaps[A_Index] / 3
+         segs.Push([Pa, [Pa[1] + third * rx[A_Index], Pa[2] + third * ry[A_Index]]
+                      , [Pb[1] - third * rx[A_Index + 1], Pb[2] - third * ry[A_Index + 1]], Pb])
+      }
       Return segs
    }
 
@@ -1097,10 +1102,10 @@ Class LineShape extends commonShape {
       C := this.shapeCoord
       If (Sqrt((C.X2 - C.X1) ** 2 + (C.Y2 - C.Y1) ** 2) < 1)
          Return 0
-      ; Gaps between the points the curve passes through. The cardinal curve is used
-      ; even for a one-point Bezier curve: two points and more are always cardinal.
+      ; Gaps between the points the curve passes through, with the curve it has with two
+      ; points and more (even for a one-point Bezier curve)
       bend := this._BendPoints(C.X1, C.Y1, C.X2, C.Y2) || [[C.X1, C.Y1], [C.X2, C.Y2]]
-      segs := this._CardinalSegs(bend)
+      segs := this._SplineSegs(bend)
       If (X = "" OR Y = "") {
          ; The longest stretch, at its middle
          gap := 1, best := -1
@@ -1230,6 +1235,10 @@ Class LineShape extends commonShape {
       If (this.Bendable AND RegExMatch(name, "^Bend(\d*)$", &mt)) {
          If NOT (f := this._LineFrame(X, Y))
             Return
+         ; Never on an end: closer than this it stays a little inside
+         C := this.shapeCoord, near := 6 * this.DPIFactor
+         If (Min(Sqrt((X - C.X1) ** 2 + (Y - C.Y1) ** 2), Sqrt((X - C.X2) ** 2 + (Y - C.Y2) ** 2)) < near)
+            f[1] := Constrain(0.02, 0.98, f[1])
          list := this.CurveList.Clone()   ; never change the stored list in place
          n := (mt[1] = "") ? 1 : Integer(mt[1])
          If (n > list.Length) {
