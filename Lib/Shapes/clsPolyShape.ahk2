@@ -21,7 +21,7 @@ Class PolyShape extends BodyShape {
    Init(*) {
       super.Init()
       ; Corners in order, [fx, fy]: fractions of the box (0, 0 = its top left) in the shape's
-      ; own axes. Never changed in place (undo, duplicates share it): SetCorners makes a new list.
+      ; own axes; [fx, fy, 1] = a smooth one (IsSmooth). Never changed in place (undo, duplicates share it): SetCorners makes a new list.
       this.PolyPts    := []
       this.PolyClosed := 0
    }
@@ -39,21 +39,81 @@ Class PolyShape extends BodyShape {
          GDIp.SetPenLineCaps(this.pOutline, 2, 2)
    }
    /**
+    * True if a corner is smooth (marked with a third value): the sides curve through it
+    * @param {Array} p - From PolyPts or Corners()
+    * @returns {Boolean}
+    */
+   Static IsSmooth(p) => (p.Length > 2 AND p[3]) ? true : false
+   /**
+    * A corner at another place, keeping its smooth mark
+    * @param {Array} p - The corner
+    * @param {Number} X
+    * @param {Number} Y
+    * @returns {Array} [X, Y] or [X, Y, 1]
+    */
+   Static _At(p, X, Y) => PolyShape.IsSmooth(p) ? [X, Y, 1] : [X, Y]
+   /**
     * Snip positions of the corners
-    * @returns {Array} [[x, y], ...]
+    * @returns {Array} [[x, y], ...], [x, y, 1] = a smooth one
     */
    Corners() {
       box := this.Box, out := []
       For p in this.PolyPts {
          w := box.ToWorld((p[1] - 0.5) * box.W, (p[2] - 0.5) * box.H)
-         out.Push([w.X, w.Y])
+         out.Push(PolyShape._At(p, w.X, w.Y))
       }
       Return out
    }
    /**
+    * The sides as cubic Bezier segments when any of them is curved. Between two hard corners
+    * (or an end) the sides are one smooth curve through the smooth corners (the lines'
+    * LineShape._CornerSegs); with no hard corner a closed shape is one smooth ring.
+    * @param {Array} pts - Corners, from Corners() or in the box's own axes
+    * @param {Integer} closed
+    * @returns {Array|Integer} [[start], [control 1], [control 2], [end]] per side, side 1
+    *   from corner 1 to 2; 0 if all sides are straight
+    */
+   Static Sides(pts, closed) {
+      Static wrap := 8   ; corners repeated on each side of a ring: enough for its ends to match
+      cnt := pts.Length, hard := 0, curved := false
+      For p in pts {
+         If NOT PolyShape.IsSmooth(p)
+            hard := hard || A_Index
+         Else If (closed OR (A_Index > 1 AND A_Index < cnt))
+            curved := true
+      }
+      If (NOT curved OR cnt < 3)
+         Return 0
+      line := LineShape.Prototype
+      ; (LineShape marks the corners, not the smooth points)
+      Mark(p) => PolyShape.IsSmooth(p) ? [p[1], p[2]] : [p[1], p[2], 1]
+      run := []
+      If NOT closed {
+         For p in pts
+            run.Push(Mark(p))
+         Return line._CornerSegs(run)
+      }
+      segs := []
+      If (hard) {
+         ; Once round from a hard corner, then back in order from corner 1
+         Loop cnt + 1
+            run.Push(Mark(pts[Mod(hard + A_Index - 2, cnt) + 1]))
+         from := line._CornerSegs(run)
+         Loop cnt
+            segs.Push(from[Mod(A_Index - hard + cnt, cnt) + 1])
+      } Else {
+         Loop cnt + 2 * wrap
+            run.Push(Mark(pts[Mod(A_Index - 1 - wrap + wrap * cnt, cnt) + 1]))
+         from := line._SplineSegs(run)
+         Loop cnt
+            segs.Push(from[wrap + A_Index])
+      }
+      Return segs
+   }
+   /**
     * Take new corners: works out the box that fits them, at the shape's angle. A corner that
     * isn't changed stays exactly where it was. Doesn't draw.
-    * @param {Array} pts - Snip positions, [[x, y], ...]
+    * @param {Array} pts - Snip positions, [[x, y], ...], [x, y, 1] = a smooth one
     * @param {Integer} [closed] - 1 = polygon, 0 = connected lines (default: as it is)
     */
    SetCorners(pts, closed?) {
@@ -65,9 +125,16 @@ Class PolyShape extends BodyShape {
       L := T := 1e9, R := B := -1e9
       For p in pts {
          q := turned ? turned.ToLocal(p[1], p[2]) : { X: p[1], Y: p[2] }
-         own.Push(q)
+         own.Push(PolyShape._At(p, q.X, q.Y))
          L := Min(L, q.X), T := Min(T, q.Y), R := Max(R, q.X), B := Max(B, q.Y)
       }
+      ; Curved sides can bulge past the corners
+      If (segs := PolyShape.Sides(own, this.PolyClosed))
+         For sg in segs
+            Loop 15 {
+               q := LineShape.Prototype._SegPoint(sg, A_Index / 16)
+               L := Min(L, q[1]), T := Min(T, q[2]), R := Max(R, q[1]), B := Max(B, q[2])
+            }
       If (turned) {
          W := Max(R - L, 1), H := Max(B - T, 1)
          mid := turned.ToWorld(L + W / 2, T + H / 2)
@@ -81,7 +148,7 @@ Class PolyShape extends BodyShape {
       }
       list := []
       For q in own
-         list.Push([(q.X - L) / W, (q.Y - T) / H])
+         list.Push(PolyShape._At(q, (q[1] - L) / W, (q[2] - T) / H))
       this.PolyPts := list
    }
    /**
@@ -97,10 +164,11 @@ Class PolyShape extends BodyShape {
          Return
       pts := []
       For p in this.PolyPts
-         pts.Push([X + p[1] * W, Y + p[2] * H])
+         pts.Push(PolyShape._At(p, X + p[1] * W, Y + p[2] * H))
+      segs := PolyShape.Sides(pts, this.PolyClosed)
       GDIp.DrawRectangle(G, this.pGrab, X, Y, W, H)   ; so the box handles can be grabbed
       oPath := GDIp.Path(G)
-      oPath.AddPathArray(pts, this.PolyClosed)
+      AddEdge(oPath)
       oPath.DrawPath(this.pGrab)
       If (this.PolyClosed) {
          oPath.SetPathFillMode(1)   ; winding: no holes where sides cross
@@ -109,12 +177,28 @@ Class PolyShape extends BodyShape {
       If (this.pOutline) {
          If (this.Dashed) {
             edge := GDIp.Path(G)
-            edge.AddPathArray(pts, this.PolyClosed)
+            AddEdge(edge)
             this._DashOutline(edge)
          } Else
             oPath.DrawPath(this.pOutline)
       }
       oPath.DrawPath(this.pPrime)
+      Return
+
+      /**
+       * Add the sides to a path
+       * @param {GDIp.Path} toPath
+       */
+      AddEdge(toPath) {
+         If NOT segs {
+            toPath.AddPathArray(pts, this.PolyClosed)
+            Return
+         }
+         For sg in segs
+            toPath.AddPathBezier(sg)
+         If (this.PolyClosed)
+            toPath.ClosePathFigure()
+      }
    }
    ;----------------------------------------------------------------------
    ; Undo, duplicate, save
@@ -143,7 +227,7 @@ Class PolyShape extends BodyShape {
    ; Handles
    ;----------------------------------------------------------------------
    /**
-    * Box handles are round, the corners' are square (as a line's corner points)
+    * Box handles are round, and so are smooth corners'; hard corners' are square (as a line's)
     */
    FocusSquare => false
    /**
@@ -158,8 +242,12 @@ Class PolyShape extends BodyShape {
     */
    FocusPoints() {
       C := this.sCoord, pts := []
-      For q in this.Corners()
-         pts.Push({ C: 9, Ctrl: "Pt" A_Index, Cur: "SizeAll", X: q[1] - C.X, Y: q[2] - C.Y, Square: true })
+      For q in this.Corners() {
+         pt := { C: 9, Ctrl: "Pt" A_Index, Cur: "SizeAll", X: q[1] - C.X, Y: q[2] - C.Y }
+         If NOT PolyShape.IsSmooth(q)
+            pt.Square := true
+         pts.Push(pt)
+      }
       cnt := pts.Length
       For h in super.FocusPoints() {
          hidden := false
@@ -185,10 +273,10 @@ Class PolyShape extends BodyShape {
       n := Integer(mt[1]), pts := this.Corners()
       If (n > pts.Length)
          Return
-      pts[n] := [X, Y]
+      pts[n] := PolyShape._At(pts[n], X, Y)
       If (other := this._OtherEnd(n, pts))
          If (PolyShape.Dist(pts[other], X, Y) < this.CloseDist)
-            pts[n] := pts[other].Clone()
+            pts[n] := PolyShape._At(pts[n], pts[other][1], pts[other][2])
       this.SetCorners(pts)
       this.Refresh()
    }
@@ -199,7 +287,7 @@ Class PolyShape extends BodyShape {
    ControlDragEnd(name) {
       If RegExMatch(name, "^Pt(\d+)$", &mt) {
          n := Integer(mt[1]), pts := this.Corners()
-         If (n <= pts.Length AND (other := this._OtherEnd(n, pts)) AND PolyShape.Dist(pts[other], pts[n]*) < 1) {
+         If (n <= pts.Length AND (other := this._OtherEnd(n, pts)) AND PolyShape.Dist(pts[other], pts[n][1], pts[n][2]) < 1) {
             pts.RemoveAt(n)
             this.SetCorners(pts, 1)
             this.Refresh()
@@ -241,7 +329,8 @@ Class PolyShape extends BodyShape {
    }
    /**
     * Add a corner on the side nearest to X/Y (the shape looks the same until it is
-    * dragged); with no X/Y in the middle of the longest side. Can be undone.
+    * dragged; a curved side can change a little); with no X/Y in the middle of the longest
+    * side. On a curved side the new corner is smooth. Can be undone.
     * @param {Number} [X=""] - Snip X of the click
     * @param {Number} [Y=""] - Snip Y of the click
     * @returns {Integer} the new corner's number, 0 if there is no side
@@ -250,8 +339,13 @@ Class PolyShape extends BodyShape {
       pts := this.Corners(), cnt := pts.Length, best := ""
       If (cnt < 2)
          Return 0
+      segs := PolyShape.Sides(pts, this.PolyClosed)
       Loop (this.PolyClosed ? cnt : cnt - 1) {
          Pa := pts[A_Index], Pb := pts[Mod(A_Index, cnt) + 1]
+         If (segs AND (PolyShape.IsSmooth(Pa) OR PolyShape.IsSmooth(Pb))) {
+            this._NearCurve(segs[A_Index], A_Index, X, Y, &best, &side, &q)
+            Continue
+         }
          vx := Pb[1] - Pa[1], vy := Pb[2] - Pa[2], sq := vx * vx + vy * vy
          If (X = "" OR Y = "")
             f := 0.5, score := -sq
@@ -268,6 +362,52 @@ Class PolyShape extends BodyShape {
       this.Refresh()
       focusBorder.Sync(this)
       Return side + 1
+   }
+   /**
+    * AddCorner on a curved side: the place on it nearest to X/Y (its middle without X/Y),
+    * kept if it is better than the best so far
+    * @param {Array} sg - The side's Bezier segment
+    * @param {Integer} sideNo - The side's number
+    * @param {Number|String} X - Snip X, "" = none
+    * @param {Number|String} Y - Snip Y
+    * @param {VarRef} best - Best score so far (lower is better), "" = none yet
+    * @param {VarRef} side - Side of the best
+    * @param {VarRef} q - The new corner there, [x, y, 1]
+    */
+   _NearCurve(sg, sideNo, X, Y, &best, &side, &q) {
+      noPoint := (X = "" OR Y = "")
+      Loop (noPoint ? 1 : 31) {
+         p := LineShape.Prototype._SegPoint(sg, noPoint ? 0.5 : A_Index / 32)
+         score := noPoint ? -((sg[4][1] - sg[1][1]) ** 2 + (sg[4][2] - sg[1][2]) ** 2) : PolyShape.Dist(p, X, Y)
+         If (best = "" OR score < best)
+            best := score, side := sideNo, q := [p[1], p[2], 1]
+      }
+   }
+   /**
+    * Whether a corner can be smooth: any but the ends of connected lines
+    * @param {Integer} n - The corner's number
+    * @returns {Boolean}
+    */
+   CanSmooth(n) {
+      cnt := this.PolyPts.Length
+      Return (n >= 1 AND n <= cnt AND cnt > 2 AND (this.PolyClosed OR (n > 1 AND n < cnt))) ? true : false
+   }
+   /**
+    * Make a hard corner smooth, or a smooth one hard again (shape menu, Shift+right-click on
+    * its handle; the same name as the lines'). Can be undone.
+    * @param {Integer} n - The corner's number
+    * @returns {Boolean} true if it was changed
+    */
+   ToggleCorner(n) {
+      If NOT this.CanSmooth(n)
+         Return false
+      this.PostAction(UnDo.RESIZE_SHAPE)
+      pts := this.Corners(), p := pts[n]
+      pts[n] := PolyShape.IsSmooth(p) ? [p[1], p[2]] : [p[1], p[2], 1]
+      this.SetCorners(pts)
+      this.Refresh()
+      focusBorder.Sync(this)
+      Return true
    }
    /**
     * Remove a corner. Can be undone. A polygon keeps at least 3, connected lines 2.

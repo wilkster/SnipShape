@@ -735,6 +735,11 @@ Class focusBorder {
          compBrush := GDIp.BrushCreateSolid(0xC4000000 | cColor)
          colorPen  := GDIp.CreatePen(0xFF000000 | this.ShapeObj.Color, this.BW)
          GDIp.SetPenAlignment(colorPen, 0)
+         ; Control points (they move a part of the shape) have the two colors swapped, with a
+         ; thicker ring that shows on the shape's own line. Not the rotate handle.
+         ctlBrush := GDIp.BrushCreateSolid(0xFF000000 | this.ShapeObj.Color)
+         ctlPen   := GDIp.CreatePen(0xFF000000 | cColor, this.BW * 2)
+         GDIp.SetPenAlignment(ctlPen, 0)
 
          ; NOTE - we rely on the shapeobj coordinated being updated first (H/W that is)
          ;----------------------------------------------------------------------
@@ -746,6 +751,8 @@ Class focusBorder {
          For objFP in FPs {
             ; A handle can ask to be round or square regardless of the shape's style
             fn := objFP.HasOwnProp("Round") ? resizeCircle : objFP.HasOwnProp("Square") ? resizeSquare : fnShape
+            isCtl := objFP.HasOwnProp("Ctrl") AND objFP.Ctrl != "Rotate"
+            hBrush := isCtl ? ctlBrush : compBrush, hPen := isCtl ? ctlPen : colorPen
             ; Don't draw the grap points if they are off the shape, only the rectangle
             ; Mask X: a negative X (monitor left of the primary) would fill Y's half with ones
             If (PtInRect(Rect, (Round(Y + objFP.Y) << 32 | (Round(X + objFP.X) & 0xFFFFFFFF))))
@@ -759,7 +766,9 @@ Class focusBorder {
          ; Cleanup
          GDIp.DeletePen(dashPen)
          GDIp.DeletePen(colorPen)
+         GDIp.DeletePen(ctlPen)
          GDIp.DeleteBrush(compBrush)
+         GDIp.DeleteBrush(ctlBrush)
          GDIp.DeleteGraphics(G)
          Result := 0
       } Else {
@@ -777,12 +786,12 @@ Class focusBorder {
       ; Draw square/circle resize points, all done in screen coordinates
       ;----------------------------------------------------------------------
       resizeCircle(inX, inY) {
-         GDIp.FillEllipse(G, compBrush, inX + RW2, inY + RW2, RW, RW)
-         GDIp.DrawEllipse(G, colorPen, inX + RW2, inY + RW2, RW, RW)
+         GDIp.FillEllipse(G, hBrush, inX + RW2, inY + RW2, RW, RW)
+         GDIp.DrawEllipse(G, hPen, inX + RW2, inY + RW2, RW, RW)
       } 
       resizeSquare(inX, inY) {
-         GDIp.FillRectangle(G, compBrush, inX + RW2, inY + RW2, RW, RW)
-         GDIp.DrawRectangle(G, colorPen, inX + RW2, inY + RW2, RW, RW)
+         GDIp.FillRectangle(G, hBrush, inX + RW2, inY + RW2, RW, RW)
+         GDIp.DrawRectangle(G, hPen, inX + RW2, inY + RW2, RW, RW)
       }
       ; The shape's box, or its turned outline
       DrawOutline() {

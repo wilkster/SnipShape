@@ -1001,7 +1001,8 @@ mouse and each click puts a corner (or drag each side out). A side that is nearl
 - **Backspace** or **Ctrl+Z** takes back the last corner, and **Esc** cancels the shape.
 - Changing tools or leaving the snip ends it as connected lines.
 
-Afterwards, drag a square corner handle to move just that corner, or a round handle to scale or turn the whole shape.
+Afterwards, drag a corner's handle to move just that corner, or a handle of the dashed box to scale or turn the whole shape.
+**Shift+Right-Click** a corner to make it smooth instead of hard.
 Dragging one end of connected lines onto the other closes them. See
 [Reshaping shapes](#reshaping-shapes-control-points). A closed polygon is filled at the shape bar's **Fill Opacity**
 (0, clear, by default). A polygon or connected lines count as one shape and one undo step.
@@ -1300,13 +1301,14 @@ The history is kept in the settings file, `[Color Picker History]`.
 
 <img src="Snips/ControlPointExample.png" alt="Control Point Examples" width="400">
 
-Some shapes have an extra round handle (a control point) in addition to the resize handles. Dragging it reshapes the
-shape instead of resizing it. Undo/redo, duplicating and saving keep the new shape.
+Some shapes have extra handles (control points) in addition to the resize handles. They are filled with the shape's
+color and have a ring in the opposite color; resize handles are the other way around. Dragging one reshapes the shape
+instead of resizing it. Undo/redo, duplicating and saving keep the new shape.
 
 | Shape                                   | Control point                    | Dragging it                                                                                     |
 | --------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Line, Arrow, Tapered Arrow              | Middle, then each curve point    | Bends the line into a smooth curve through that point. For S-curves and waves, add more points: **Ctrl+Right-Click** on the line (or **Add Curve Point** on its right-click menu) puts one there, up to 8. Each point moves on its own and the curve passes through all of them. To remove a point, Ctrl+Right-Click its handle (or use **Remove Curve Point**), or drop it back near the straight line between its neighbors. For a hard angle instead of a curve, **Shift+Right-Click** a point's handle (or use **Make Corner Point**); the same again makes it smooth. A corner point's handle is square, a smooth point's is round. The line is straight between two corner points, or a corner point and an end, and one line can mix both kinds. Double-click the line (or **Straighten**) to remove them all. Arrowheads follow the curve. **Use Bezier curve** (Shapes: General page of the [Settings window](#️-settings-window)) picks the shape of a one-point curve: a single even arc (on, the default) or a fuller curve (off); two or more points always make one smooth curve through all of them, and moving one also shifts the curve a little beyond the points next to it. Curved lines and arrows in older saved snips open with this smoother curve, so their shape can change slightly. |
-| Polygon, connected lines                | Each corner (square)             | Moves only that corner; the others stay where they are. **Ctrl+Right-Click** on a side adds a corner, and on a corner's handle removes it (also on the right-click menu). A polygon keeps at least 3 corners, connected lines 2. Dropping one end of connected lines on the other closes the shape. |
+| Polygon, connected lines                | Each corner                      | Moves only that corner; the others stay where they are. **Ctrl+Right-Click** on a side adds a corner, and on a corner's handle removes it (also on the right-click menu). A polygon keeps at least 3 corners, connected lines 2. **Shift+Right-Click** a corner's handle (or **Make Smooth Point**) curves the sides through it, and the same again makes it hard; smooth corners have round handles. The ends of connected lines can't be smooth. Dropping one end of connected lines on the other closes the shape. |
 | Bracket                                 | Tip of the center triangle       | Along the bracket moves the triangle; away from or towards the bracket makes it deeper or shallower. Double-click the bracket (or **Reset Tip** on its right-click menu) to put the triangle back in the middle at its default depth. |
 | Connector                               | Middle of the center segment     | Slides the middle segment left/right (or up/down), between the two ends.                        |
 | Text shapes                             | Callout tip                      | See [💬 Callouts](#-callouts).                                                                       |
