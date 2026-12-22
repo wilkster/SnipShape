@@ -9,29 +9,35 @@
  * Start (tray, or the hotkey) -> drag a region -> Begin(Area). While it runs (Active):
  *   - a click-through ring just outside the region and a bar beside it (Pause/Resume,
  *     Stop, Cancel; elapsed time, file size, frames), both never in screen captures
- *   - a native timer (IdleTimer) captures the region Fps times a second, with the mouse
- *     pointer drawn in (ShowCursor)
- *   - MP4 (MFMp4): a whole frame is written only when the capture differs from the last one,
- *     with its start time and length (variable frame rate)
- *   - GIF: FrameDiff (MCode) compares each capture with what the GIF shows so far (_prev): only
- *     the changed rectangle is written, its unchanged pixels clear. A frame is written when
- *     the next change arrives, so how long it shows is known; delays add up from the start
- *     time, so they don't drift.
+ *   - a capture thread (MCode/RecCapture.c) captures the region Fps times a second on its
+ *     own timer, with the mouse pointer drawn in (ShowCursor), into a ring of DIBs (about
+ *     1.5 s of frames, at most RingMB).
+ *     It keeps capturing while this thread is busy (drag loops, Critical code): each frame
+ *     carries its capture time and is posted (WM_RECFRAME) to be written when this thread
+ *     is free. A full ring skips captures (counted as dropped).
+ *   - At100 (default): on a scaled monitor the video is made at 100% size (200% -> half
+ *     width and height): the thread reduces each capture by area averaging, so the
+ *     compare, the encoder, the ring and the file all handle fewer pixels
+ *   - MP4 (MFMp4): a whole frame is posted only when the capture differs from the last one,
+ *     written with its start time and length (variable frame rate)
+ *   - GIF: the thread compares each capture with what the GIF shows so far (_prev, as
+ *     FrameDiff.c): only the changed rectangle is written, its unchanged pixels clear. A
+ *     frame is written when the next change arrives, so how long it shows is known; delays
+ *     add up from the start time, so they don't drift.
  *   - the [HotKey] RecordPause key (default Pause, live only while recording) pauses and
  *     resumes, as the bar's Pause button does
  *   - Esc, the hotkey again or Stop ends it; MaxSeconds stops it by itself
  * Stop writes the last frame and the end of the file (in the snip folder, named as snips
  * are, .gif) and the bar turns into Open / Folder / Copy (the file, CF_HDROP) / Close.
  *
- * Memory: nothing is held while it isn't recording. Begin makes the two capture DIBs, the
- * _prev copy and the encoder; Stop and Cancel free them, release the WIC objects, let COM
- * unload unused libraries and trim the working set.
+ * Memory: nothing is held while it isn't recording. Begin makes the capture DIBs (the
+ * ring), the _prev copy, the shared block and the encoder; Stop and Cancel end the thread,
+ * free them, release the WIC objects, let COM unload unused libraries and trim the working set.
  * @file clsRecorder.ahk2
  * @author Tom Wilkason
  * @date 2026-12-20
  ***********************************************************************/
 #include ..\..\Core\libMisc.ahk2
-#include ..\..\Core\IdleTimer.ahk2
 #include ..\..\Core\clsAddOns.ahk2
 #include ..\..\Graphics\clsGDIp.ahk2
 #include ..\..\Graphics\clsBitmap.ahk2
@@ -42,32 +48,58 @@
 #include clsMFMp4.ahk2
 
 /**
- * The changed rectangle FrameDiff writes (x, y, w, h)
+ * The block shared with the capture thread (RecShared in MCode/RecCapture.c: same fields,
+ * same order). This thread fills in the setup fields before RecStart and frees the block
+ * only after the thread has ended. The thread writes a slot's time, seq and rectangle, then
+ * sets its state to 1; this thread sets it back to 0 once the frame is written.
  */
-Struct RecRect {
-   x : Int32
-   y : Int32
-   w : Int32
-   h : Int32
-}
-/**
- * CURSORINFO (GetCursorInfo)
- */
-Struct RecCursorInfo {
-   cbSize      : UInt32 := this.Size
-   flags       : UInt32        ; CURSOR_SHOWING = 1
-   hCursor     : IntPtr
-   ptScreenPos : stPointI
-}
-/**
- * ICONINFO (GetIconInfo): the pointer's hot spot; the two bitmaps must be deleted
- */
-Struct RecIconInfo {
-   fIcon    : Int32
-   xHotspot : UInt32
-   yHotspot : UInt32
-   hbmMask  : IntPtr
-   hbmColor : IntPtr
+Struct RecShared {
+   stop        : Int32          ; 1 = end the thread
+   paused      : Int32          ; paused time is left out of the frame times
+   x           : Int32          ; screen region
+   y           : Int32
+   w           : Int32
+   h           : Int32
+   intervalMs  : Int32          ; capture period
+   mode        : Int32          ; 0 = MP4 (whole frames), 1 = GIF (changed rectangle)
+   showCursor  : Int32
+   nSlots      : Int32          ; DIBs in the ring (3..32)
+   msg         : UInt32         ; WM_RECFRAME
+   gen         : Int32          ; recording number, in wParam: stale messages are ignored
+   hwnd        : IntPtr         ; A_ScriptHwnd
+   dpiCtx      : IntPtr         ; this thread's DPI awareness context
+   prev        : IntPtr         ; w*h pixels: the last frame (what the GIF shows)
+   hbm         : IntPtr[32]      ; the slot DIBs (top-down 32bpp) and their pixels
+   bits        : IntPtr[32]
+   state       : Int32[32]       ; 0 free, 1 holds a posted frame
+   timeMs      : Int32[32]       ; recording time at the capture
+   seq         : Int32[32]       ; order of the posted frames (0 = the first, whole one)
+   rx          : Int32[32]       ; rectangle to write (GIF: changed area; MP4: whole frame)
+   ry          : Int32[32]
+   rw          : Int32[32]
+   rh          : Int32[32]
+   captures    : Int32          ; counters for the log
+   posted      : Int32
+   dropped     : Int32          ; skipped: the ring was full
+   unchanged   : Int32
+   maxUs       : Int32          ; longest capture (us)
+   running     : Int32          ; 1 while the thread runs
+   sumUs       : Int64
+   t0          : Int64          ; QueryPerformanceCounter at the start
+   pausedTicks : Int64
+   pauseStart  : Int64
+   msPerTick   : Float64        ; filled in here: no float constants in the MCode
+   usPerTick   : Float64
+   cw          : Int32          ; captured size in screen pixels (= w, h when not scaled)
+   ch          : Int32
+   scaled      : Int32          ; capture into chbm, then reduce into the slot: 1 = tables, 2 = exactly half
+   chbm        : IntPtr         ; cw x ch top-down DIB and its pixels
+   cbits       : IntPtr
+   mid         : IntPtr         ; w x ch: the capture reduced across
+   xtab        : IntPtr         ; per output column / row: start, n, 5 weights (_Taps)
+   ytab        : IntPtr
+   bltSumUs    : Int64          ; of sumUs: the screen copy (BitBlt + pointer), for the log
+   bltMaxUs    : Int32
 }
 
 Class Recorder extends DrawnBar {
@@ -76,6 +108,7 @@ Class Recorder extends DrawnBar {
    Static ShowCursor := Integer(IniReadValue("Recorder", "Show Cursor", 1))
    Static MaxSeconds := Integer(IniReadValue("Recorder", "Max Seconds", 60))
    Static Dither     := Integer(IniReadValue("Recorder", "Dither", 0))
+   Static At100      := Integer(IniReadValue("Recorder", "Record At 100%", 1))   ; scaled monitor: video at 100% size
    Static Format     := IniReadValue("Recorder", "Format", "GIF")   ; GIF or MP4: the hotkey's format
    Static Formats    := ["GIF", "MP4"]
    ; Ring colors: recording, paused
@@ -88,35 +121,31 @@ Class Recorder extends DrawnBar {
    Static FileName  := ""      ; the file being written / just saved
    Static _mode     := 0       ; SnipMode for SelectScreenRegion (AddOns.AddRegionMode)
    Static _enc      := 0       ; encoder: WICGif or MFMp4
-   Static _memDC    := 0
-   Static _dib      := [0, 0]  ; two top-down capture DIBs
-   Static _bits     := [0, 0]  ; their pixels
-   Static _prev     := 0       ; Buffer: what the GIF shows so far
-   Static _cur      := 1       ; DIB the next capture goes into
-   Static _pend     := 0       ; DIB holding the frame not written yet (0 = none)
+   Static RingMB    := 128     ; most memory for the capture ring (while recording only)
+   Static WM_RECFRAME := 0x8130   ; WM_APP + 0x130: the capture thread posts a frame (or a heartbeat)
+   Static _sh       := 0       ; RecShared: the block shared with the capture thread
+   Static _hThread  := 0       ; capture thread handle
+   Static _gen      := 0       ; recording number (stale messages are ignored)
+   Static _onMsg    := 0       ; bound _OnFrame, while registered
+   Static _orphans  := []      ; blocks of a thread that didn't end: never freed
+   Static _prev     := 0       ; Buffer: the last frame (what the GIF shows so far)
+   Static _pend     := 0       ; slot (1-based) holding the frame not written yet (0 = none)
    Static _pendFull := false   ; it is the first, full frame (no transparency)
-   Static _pendRect := 0       ; RecRect of the pending frame
-   Static _rect     := 0       ; RecRect FrameDiff writes
-   Static _first    := true
    Static _fmt      := "GIF"   ; format of this recording
    Static _pendMs   := 0       ; MP4: when the pending frame started showing (ms)
-   Static _t0       := 0       ; A_TickCount at the start
-   Static _pausedMs := 0       ; time spent paused
-   Static _pauseAt  := 0
+   Static _lastMs   := 0       ; time of the last message from the thread (ms)
+   Static _pauseQ   := 0       ; QueryPerformanceCounter when paused
    Static _writtenCs := 0      ; 1/100 s of frames written so far
    Static _lastSec  := -1      ; second shown on the bar
-   Static _timer    := 0
-   Static _busy     := false
    Static _ring     := 0
-   Static _curH     := 0       ; pointer whose hot spot is cached
-   Static _hotX     := 0
-   Static _hotY     := 0
-   Static _ticks    := 0       ; captures, and their total and longest time (ms)
-   Static _tickMs   := 0
-   Static _tickMax  := 0
    Static _doneTimer := 0
    Static _seconds  := 0       ; length of the saved recording
-   Static _fd       := 0       ; FrameDiff routine (-1 = failed to load)
+   Static _cap      := 0       ; RecStart routine (-1 = failed to load)
+   Static _encUs    := 0       ; encoding on this thread: total and longest (us), for the log
+   Static _outW     := 0       ; size of the video (the region reduced to 100% size, or the same)
+   Static _outH     := 0
+   Static _scaleBufs := 0      ; Buffers the thread reads while scaling (mid, xtab, ytab)
+   Static _encMax   := 0
 
    /**
     * Recording or paused (the Esc key and the hotkey stop it)
@@ -151,7 +180,8 @@ Class Recorder extends DrawnBar {
    }
    /**
     * The region was picked (Snips.SelectScreenRegion, after its window is hidden): open
-    * the file, make the capture buffers, show the ring and bar and start the timer
+    * the file, make the capture ring, show the ring window and bar and start the capture
+    * thread
     * @param {Object} Area - screen area {X, Y, W, H}
     */
    Static Begin(Area) {
@@ -163,15 +193,28 @@ Class Recorder extends DrawnBar {
          qTrayTip("Recording: select a larger area", 3)
          Return
       }
-      mp4 := this._fmt = "MP4"
-      If (NOT mp4 AND this._LoadDiff() = -1) {
-         qTrayTip("Recording: the frame compare code could not be loaded", 3)
+      If (this._LoadCapture() = -1) {
+         qTrayTip("Recording: the capture code could not be loaded", 3)
          Return
       }
-      ; H.264 needs an even size: the region loses a column or row if odd
-      W := mp4 ? Area.W & ~1 : Area.W, H := mp4 ? Area.H & ~1 : Area.H
-      this.Region   := { X: Area.X, Y: Area.Y, W: W, H: H }
+      mp4 := this._fmt = "MP4"
+      this.Region := { X: Area.X, Y: Area.Y, W: Area.W, H: Area.H }
+      this.Scale  := MonDPIatPoint(Area.X + Area.W // 2, Area.Y + Area.H // 2) / 96
+      ; Video size: at 100% (the region divided by the monitor scale, at most 4x smaller) or
+      ; the region's own size. H.264 needs an even size: a column or row less if odd.
+      ; 200% exactly: the fast 2x2 average (scaled 2, half size rounded down); other scales:
+      ; area-average tables (scaled 1)
+      f := this.At100 ? Min(4, this.Scale) : 1
+      scaled := Abs(f - 2) < 0.01 ? 2 : f > 1.01 ? 1 : 0
+      W := scaled = 2 ? Area.W // 2 : scaled ? Max(16, Round(Area.W / f)) : Area.W
+      H := scaled = 2 ? Area.H // 2 : scaled ? Max(16, Round(Area.H / f)) : Area.H
+      If (mp4)
+         W &= ~1, H &= ~1
+      ; Not scaled: capture only what the video holds (an odd column or row left out)
+      CW := scaled ? Area.W : W, CH := scaled ? Area.H : H
+      this._outW := W, this._outH := H
       this.FileName := RTrim(Settings.SavePath_Image, "\") "\" Snips.timeTag " (" W "x" H ")." StrLower(this._fmt)
+      sh := this._sh := RecShared()
       Try {
          If NOT DirExist(Settings.SavePath_Image)
             DirCreate(Settings.SavePath_Image)
@@ -180,77 +223,114 @@ Class Recorder extends DrawnBar {
          Else {
             WICGif.Dither := this.Dither ? 8 : 0
             this._enc := WICGif(this.FileName, W, H)
-            this._prev := Buffer(W * H * 4)   ; what the GIF shows so far (FrameDiff)
          }
-         this._memDC := GDI.CreateCompatibleDC()
-         Loop 2 {
-            this._dib[A_Index] := GDI.CreateDIBSection(W, -H, this._memDC, 32, &pBits := 0)   ; -H: top-down
-            this._bits[A_Index] := pBits
+         this._prev := Buffer(W * H * 4)   ; the last frame: what the video shows so far
+         ; Ring: about 1.5 s of frames (how long this thread can be busy before captures
+         ; are skipped), 3 to 32 frames, at most RingMB
+         n := Max(3, Min(32, Round(this.Fps * 1.5) + 2, (this.RingMB * 1048576) // (W * H * 4)))
+         memDC := GDI.CreateCompatibleDC()
+         If (scaled) {
+            ; The full-size capture, the reduced-across copy and the weight tables
+            sh.chbm := GDI.CreateDIBSection(CW, -CH, memDC, 32, &pBits := 0)
+            If NOT (sh.chbm AND pBits)
+               Throw Error("no memory for the capture frame")
+            sh.cbits := pBits
+            If (scaled = 1) {
+               this._scaleBufs := { mid: Buffer(W * CH * 4), xtab: this._Taps(CW, W), ytab: this._Taps(CH, H) }
+               sh.mid := this._scaleBufs.mid.Ptr, sh.xtab := this._scaleBufs.xtab.Ptr, sh.ytab := this._scaleBufs.ytab.Ptr
+            }
          }
+         Loop n {
+            hbm := GDI.CreateDIBSection(W, -H, memDC, 32, &pBits := 0)   ; -H: top-down
+            If NOT (hbm AND pBits)
+               Throw Error("no memory for the capture frames")
+            sh.hbm[A_Index] := hbm, sh.bits[A_Index] := pBits
+         }
+         GDI.DeleteDC(memDC)
       } Catch as e {
          elog(e, "Recorder.Begin")
          qTrayTip("Recording could not start: " e.Message, 3)
+         Try GDI.DeleteDC(memDC)
+         If (this._enc)
+            this._enc.Abort()
          this._Free()
          Try FileDelete(this.FileName)
          Return
       }
-      this._cur := 1, this._pend := 0, this._pendFull := false
-      this._pendRect := RecRect(), this._rect := RecRect()
-      this._first := true, this._writtenCs := 0, this._pendMs := 0, this._pausedMs := 0, this._lastSec := -1
-      this._ticks := 0, this._tickMs := 0, this._tickMax := 0
+      DllCall("QueryPerformanceFrequency", Int64.Ptr, &qf := 0)
+      sh.x := Area.X, sh.y := Area.Y, sh.w := W, sh.h := H
+      sh.cw := CW, sh.ch := CH, sh.scaled := scaled
+      sh.intervalMs := Max(1, Round(1000 / Max(1, this.Fps)))
+      sh.mode       := mp4 ? 0 : 1
+      sh.showCursor := this.ShowCursor ? 1 : 0
+      sh.nSlots     := n
+      sh.msg        := this.WM_RECFRAME
+      sh.gen        := this._gen := Mod(this._gen + 1, 0x7FFFFF)
+      sh.hwnd       := A_ScriptHwnd
+      sh.dpiCtx     := GetDPIContext()   ; a new thread gets the process default otherwise
+      sh.prev       := this._prev.Ptr
+      sh.msPerTick  := 1000 / qf
+      sh.usPerTick  := 1000000 / qf
+      this._pend := 0, this._pendFull := false
+      this._writtenCs := 0, this._pendMs := 0, this._lastMs := 0, this._lastSec := -1
+      this._encUs := 0, this._encMax := 0
       this.State := "Rec", this.Paused := false
-      this.Scale := MonDPIatPoint(Area.X + W // 2, Area.Y + H // 2) / 96
       this._ShowRing()
       this._InitBar(true)
       SetWindowExcludeFromCapture(this.hWnd)   ; a tool, not content
+      Snips.ShowSelectInCaptures(true)         ; a snip's region drag shows in the video
       this._Layout()
       this._Place()
-      this._t0 := A_TickCount
-      this._Tick()                             ; the first frame now
-      this._timer := this._Tick.Bind(this)
-      IdleTimer.Set(this._timer, Max(50, Round(1000 / Max(1, this.Fps))))
+      this._onMsg := this._OnFrame.Bind(this)
+      OnMessage(this.WM_RECFRAME, this._onMsg)
+      ; HANDLE RecStart(RecShared *s): the thread captures the first frame at once
+      If NOT (this._hThread := DllCall(this._cap, RecShared.Ptr, sh, "Cdecl Ptr")) {
+         elog("Recorder.Begin: CreateThread failed " A_LastError)
+         qTrayTip("Recording could not start the capture thread", 3)
+         this.Cancel()
+      }
    }
    /**
     * Pause or resume (bar). Paused time isn't recorded: the frame on screen just shows
-    * on when it resumes.
+    * on when it resumes. The capture thread skips captures while paused.
     */
    Static Pause(*) {
-      If NOT (this.Active AND this._timer)
+      If NOT (this.Active AND this._sh)
          Return
-      If (this.Paused) {
-         this._pausedMs += A_TickCount - this._pauseAt
-         this.Paused := false
-         IdleTimer.Set(this._timer, Max(50, Round(1000 / Max(1, this.Fps))))
-      } Else {
-         this.Paused := true
-         this._pauseAt := A_TickCount
-         IdleTimer.Set(this._timer, 0)
-      }
+      this.Paused := NOT this.Paused
+      If (this.Paused)
+         DllCall("QueryPerformanceCounter", Int64.Ptr, &q := 0), this._pauseQ := q
+      this._sh.paused := this.Paused ? 1 : 0
       this._DrawRing()
       this.Redraw()
    }
    /**
-    * Stop and save: write the last frame and finish the file; the bar turns into
-    * Open / Folder / Copy / Close
+    * Stop and save: end the capture thread, write the frames it posted that aren't written
+    * yet and the last one, and finish the file; the bar turns into Open / Folder / Copy / Close
     */
    Static Stop(*) {
       If NOT this.Active
          Return
       Critical("On")
-      If (this.Paused)
-         this._pausedMs += A_TickCount - this._pauseAt
       this.Paused := false
-      now := this._Now()
+      ended := this._EndThread()
       ok := false
       Try {
+         ; Frames posted but not handled yet (their messages are ignored from now on)
+         If (ended)
+            this._Drain()
+         now := Max(this._Now(), this._lastMs)
          this._WritePend(now)
          ok := this._enc.Close()
       } Catch as e
          elog(e, "Recorder.Stop")
       frames := this._enc ? this._enc.Frames : 0
-      dlog(Format("Recorder: {}x{}, {} captures, {:.1f} ms average, {} ms longest, {} frames, {:.1f} s"
-         , this.Region.W, this.Region.H, this._ticks, this._ticks ? this._tickMs / this._ticks : 0
-         , this._tickMax, frames, now / 1000))
+      sh := this._sh
+      dlog(Format("Recorder: {} {}x{} (captured {}x{}) at {} fps, ring {}: {} captures, {} posted, {} unchanged, {} dropped, "
+         . "capture {:.1f} ms average ({:.1f} screen copy), {:.1f} ms longest; encode {:.1f} ms average, {:.1f} ms longest; {} frames, {:.1f} s"
+         , this._fmt, this._outW, this._outH, sh.cw, sh.ch, this.Fps, sh.nSlots, sh.captures, sh.posted, sh.unchanged, sh.dropped
+         , sh.captures ? sh.sumUs / sh.captures / 1000 : 0, sh.captures ? sh.bltSumUs / sh.captures / 1000 : 0, sh.maxUs / 1000
+         , frames ? this._encUs / frames / 1000 : 0, this._encMax / 1000, frames, now / 1000))
       this._seconds := now / 1000
       this._Free()
       Critical("Off")
@@ -274,6 +354,7 @@ Class Recorder extends DrawnBar {
       If NOT this.Active
          Return
       Critical("On")
+      this._EndThread()
       If (this._enc)
          this._enc.Abort()
       this._Free()
@@ -294,28 +375,69 @@ Class Recorder extends DrawnBar {
       this._DestroyBar()
    }
    /**
-    * Free what a recording holds: timer, encoder, DIBs, DC, _prev, ring. Then let COM
-    * unload libraries no longer used and trim the working set.
+    * End the capture thread: set its stop flag and wait for it (it wakes at least once a
+    * second). Its messages still queued are ignored from now on (the recording number moves on).
+    * @returns {Integer} true if no thread runs any more (the ring may be freed)
+    */
+   Static _EndThread() {
+      If (this._onMsg)
+         OnMessage(this.WM_RECFRAME, this._onMsg, 0)
+      this._onMsg := 0
+      this._gen := Mod(this._gen + 1, 0x7FFFFF)
+      If NOT this._hThread
+         Return true
+      this._sh.stop := 1
+      r := DllCall("WaitForSingleObject", IntPtr, this._hThread, UInt32, 3000, UInt32)
+      DllCall("CloseHandle", IntPtr, this._hThread)
+      this._hThread := 0
+      If (r != 0) {
+         ; Still running: it writes to the ring, so keep that memory for good
+         elog("Recorder: the capture thread did not end (" r ")")
+         this._orphans.Push({ sh: this._sh, prev: this._prev, bufs: this._scaleBufs })
+         this._sh := RecShared(), this._prev := 0, this._scaleBufs := 0   ; _Free then has nothing to delete
+         this._pend := 0                            ; its frame is in the kept memory
+         Return false
+      }
+      Return true
+   }
+   /**
+    * Write the frames the ended thread posted that weren't handled yet, in the order taken
+    */
+   Static _Drain() {
+      sh := this._sh
+      Loop {
+         best := 0
+         Loop sh.nSlots
+            If (sh.state[A_Index] AND A_Index != this._pend AND (NOT best OR sh.seq[A_Index] < sh.seq[best]))
+               best := A_Index
+         If NOT best
+            Break
+         this._Accept(best)
+      }
+   }
+   /**
+    * Free what a recording holds: encoder, ring DIBs, shared block, _prev, ring window. The
+    * capture thread must have ended (_EndThread). Then let COM unload libraries no longer
+    * used and trim the working set.
     */
    Static _Free() {
-      If (this._timer)
-         IdleTimer.Set(this._timer, 0)
-      this._timer := 0
+      Snips.ShowSelectInCaptures(false)
+      If (this._onMsg)
+         OnMessage(this.WM_RECFRAME, this._onMsg, 0)
+      this._onMsg := 0
       this._enc := 0
-      Loop 2 {
-         If (this._dib[A_Index])
-            GDI.DeleteObject(this._dib[A_Index])
-         this._dib[A_Index] := 0, this._bits[A_Index] := 0
+      If (this._sh AND NOT this._hThread) {
+         Loop 32 {
+            If (h := this._sh.hbm[A_Index])
+               GDI.DeleteObject(h)
+         }
+         If (this._sh.chbm)
+            GDI.DeleteObject(this._sh.chbm)
       }
-      If (this._memDC)
-         GDI.DeleteDC(this._memDC)
-      this._memDC := 0
-      this._prev := 0, this._pend := 0, this._pendRect := 0, this._rect := 0
-      this._curH := 0
+      this._sh := 0, this._prev := 0, this._pend := 0, this._scaleBufs := 0
       If (this._ring)
          this._ring.Destroy()
       this._ring := 0
-      this._busy := false
       DllCall("ole32\CoFreeUnusedLibrariesEx", UInt32, 0, UInt32, 0)
       DllCall("psapi\EmptyWorkingSet", IntPtr, -1)
    }
@@ -324,166 +446,283 @@ Class Recorder extends DrawnBar {
    ; Capture
    ;----------------------------------------------------------------------
    /**
-    * Recording time so far, in ms (paused time left out)
+    * Recording time so far, in ms (paused time left out), on the capture thread's clock
     * @returns {Integer}
     */
-   Static _Now() => A_TickCount - this._t0 - this._pausedMs
+   Static _Now() {
+      If NOT (sh := this._sh) OR NOT sh.t0
+         Return this._lastMs
+      DllCall("QueryPerformanceCounter", Int64.Ptr, &q := 0)
+      ; The pause running now (the thread adds a pause to pausedTicks when it resumes)
+      paused := this.Paused ? q - this._pauseQ : 0
+      Return Round((q - sh.t0 - sh.pausedTicks - paused) * sh.msPerTick)
+   }
    /**
-    * Timer: capture the region, compare it with what the video shows, and when something
-    * changed write the pending frame and keep this one pending
+    * WM_RECFRAME from the capture thread: wParam = slot (1-based; 0 = heartbeat, 0xFF = the
+    * thread could not start) | recording number << 8, lParam = recording time in ms. A frame
+    * writes the pending one and becomes pending. Also: time limit, the bar's seconds.
+    * @param {Integer} wParam
+    * @param {Integer} lParam
+    * @returns {Integer} 0 (handled)
     */
-   Static _Tick() {
-      If NOT this.Active OR this.Paused OR this._busy
-         Return
-      Critical("On")   ; Stop / Cancel wait for the capture to finish
-      this._busy := true
-      DllCall("QueryPerformanceCounter", Int64.Ptr, &q0 := 0)
-      now := this._Now()
-      R := this.Region
-      Try {
-         cur := this._cur
-         hdc := GDI.GetDC(0)
-         old := GDI.SelectObject(this._memDC, this._dib[cur])
-         GDI.BitBlt(this._memDC, 0, 0, R.W, R.H, hdc, R.X, R.Y, 0x40CC0020)   ; CAPTUREBLT | SRCCOPY
-         If (this.ShowCursor)
-            this._DrawCursor(this._memDC)
-         GDI.SelectObject(this._memDC, old)
-         GDI.ReleaseDC(hdc)
-         DllCall("GdiFlush")
-         If (this._first) {
-            ; The first frame is whole: it is what the video shows from the start
-            If (this._prev)
-               DllCall("RtlMoveMemory", IntPtr, this._prev.Ptr, IntPtr, this._bits[cur], IntPtr, R.W * R.H * 4)
-            this._pendMs := 0
-            this._SetPend(cur, 0, 0, R.W, R.H, true)
-            this._first := false
-         } Else If (this._fmt = "MP4") {
-            ; Whole frames: a new one only when the capture differs from the pending one
-            size := R.W * R.H * 4
-            If (DllCall("ntdll\RtlCompareMemory", IntPtr, this._bits[cur], IntPtr, this._bits[this._pend], IntPtr, size, IntPtr) != size) {
-               this._WritePend(now)
-               this._pendMs := now
-               this._SetPend(cur, 0, 0, R.W, R.H, true)
-            }
-         } Else {
-            n := DllCall(this._fd, IntPtr, this._bits[cur], IntPtr, this._prev.Ptr, Int32, R.W, Int32, R.H
-               , Int32, R.W, RecRect.Ptr, this._rect, "Cdecl Int")
-            If (n) {
-               this._WritePend(now)
-               rc := this._rect
-               this._SetPend(cur, rc.x, rc.y, rc.w, rc.h, false)
-            }
-         }
-      } Catch as e {
-         elog(e, "Recorder._Tick")
-         this._busy := false
-         Critical("Off")
+   Static _OnFrame(wParam, lParam, *) {
+      Critical("On")
+      If NOT (this.Active AND this._sh) OR (wParam >> 8) != this._gen
+         Return 0
+      slot := wParam & 0xFF
+      If (slot = 0xFF) {
+         elog("Recorder: the capture thread could not start")
          this.Cancel()
-         qTrayTip("Recording stopped: " e.Message, 3)
-         Return
+         qTrayTip("Recording stopped: the capture thread could not start", 3)
+         Return 0
       }
-      DllCall("QueryPerformanceCounter", Int64.Ptr, &q1 := 0)
-      DllCall("QueryPerformanceFrequency", Int64.Ptr, &qf := 0)
-      ms := Round((q1 - q0) * 1000 / qf)
-      this._ticks++, this._tickMs += ms, this._tickMax := Max(this._tickMax, ms)
-      this._busy := false
-      Critical("Off")
-      If (now >= this.MaxSeconds * 1000) {
+      this._lastMs := Max(this._lastMs, lParam)
+      If (slot) {
+         Try this._Accept(slot)
+         Catch as e {
+            elog(e, "Recorder._OnFrame")
+            this.Cancel()
+            qTrayTip("Recording stopped: " e.Message, 3)
+            Return 0
+         }
+      }
+      If (this._lastMs >= this.MaxSeconds * 1000) {
          this.Stop()
-         Return
+         Return 0
       }
-      If ((sec := now // 1000) != this._lastSec) {
+      If ((sec := this._lastMs // 1000) != this._lastSec) {
          this._lastSec := sec
          this.Redraw()
       }
+      Return 0
    }
    /**
-    * The capture in DIB idx becomes the pending frame; the other DIB takes the next capture
-    * @param {Integer} idx - 1 or 2
-    * @param {Integer} x - its rectangle in the region
-    * @param {Integer} y
-    * @param {Integer} w
-    * @param {Integer} h
-    * @param {Integer} full - the first, whole frame (written without transparency)
+    * A posted frame in slot: write the pending frame (shown until this one's time), then this
+    * one is pending
+    * @param {Integer} slot - 1-based slot the thread filled
     */
-   Static _SetPend(idx, x, y, w, h, full) {
-      this._pend := idx, this._pendFull := full
-      pr := this._pendRect
-      pr.x := x, pr.y := y, pr.w := w, pr.h := h
-      this._cur := 3 - idx
+   Static _Accept(slot) {
+      sh := this._sh
+      If (sh.seq[slot] = 0) {
+         ; The first frame is whole: it is what the video shows from the start
+         this._pendMs := 0
+         this._pend := slot, this._pendFull := true
+         Return
+      }
+      t := sh.timeMs[slot]
+      this._WritePend(t)
+      this._pendMs := t
+      this._pend := slot, this._pendFull := (this._fmt = "MP4")
    }
    /**
-    * Write the pending frame, shown until now. GIF: its delay is the whole time so far less
-    * what is written already (in 1/100 s, at least 2: viewers show shorter delays as 1/10 s).
-    * MP4: it starts at _pendMs and lasts until now.
+    * Write the pending frame, shown until now, and give its slot back to the capture thread.
+    * GIF: its delay is the whole time so far less what is written already (in 1/100 s, at
+    * least 2: viewers show shorter delays as 1/10 s). MP4: it starts at _pendMs and lasts
+    * until now.
     * @param {Integer} now - recording time in ms
     */
    Static _WritePend(now) {
-      If NOT (this._pend AND this._enc)
+      If NOT (this._pend AND this._enc AND this._sh)
          Return
-      If (this._fmt = "MP4") {
-         this._enc.AddFrame(this._bits[this._pend], this.Region.W * 4, this._pendMs, Max(1, now - this._pendMs))
-         this._pend := 0
-         Return
-      }
-      d := Max(2, Round(now / 10) - this._writtenCs)
-      this._writtenCs += d
-      pr := this._pendRect
-      this._enc.AddFrame(this._bits[this._pend], this.Region.W * 4, pr.x, pr.y, pr.w, pr.h, d, NOT this._pendFull)
+      sh := this._sh, s := this._pend
       this._pend := 0
-   }
-   /**
-    * Draw the mouse pointer into the capture (DrawIconEx at its hot spot)
-    * @param {Integer} hdc - memory DC with the capture selected
-    */
-   Static _DrawCursor(hdc) {
-      ci := RecCursorInfo()
-      If NOT DllCall("GetCursorInfo", RecCursorInfo.Ptr, ci) OR NOT (ci.flags & 1)
-         Return
-      h := ci.hCursor
-      If (h != this._curH) {
-         ii := RecIconInfo()
-         If NOT DllCall("GetIconInfo", IntPtr, h, RecIconInfo.Ptr, ii)
-            Return
-         this._hotX := ii.xHotspot, this._hotY := ii.yHotspot
-         If (ii.hbmMask)
-            GDI.DeleteObject(ii.hbmMask)
-         If (ii.hbmColor)
-            GDI.DeleteObject(ii.hbmColor)
-         this._curH := h
+      DllCall("QueryPerformanceCounter", Int64.Ptr, &q0 := 0)
+      Try {
+         If (this._fmt = "MP4") {
+            this._enc.AddFrame(sh.bits[s], this._outW * 4, this._pendMs, Max(1, now - this._pendMs))
+         } Else {
+            d := Max(2, Round(now / 10) - this._writtenCs)
+            this._writtenCs += d
+            this._enc.AddFrame(sh.bits[s], this._outW * 4, sh.rx[s], sh.ry[s], sh.rw[s], sh.rh[s], d, NOT this._pendFull)
+         }
+      } Finally {
+         sh.state[s] := 0   ; the slot is free for the thread again
+         DllCall("QueryPerformanceCounter", Int64.Ptr, &q1 := 0)
+         us := Round((q1 - q0) * sh.usPerTick)
+         this._encUs += us, this._encMax := Max(this._encMax, us)
       }
-      x := ci.ptScreenPos.X - this._hotX - this.Region.X
-      y := ci.ptScreenPos.Y - this._hotY - this.Region.Y
-      DllCall("DrawIconEx", IntPtr, hdc, Int32, x, Int32, y, IntPtr, h, Int32, 0, Int32, 0
-         , UInt32, 0, IntPtr, 0, UInt32, 3)   ; DI_NORMAL
    }
    /**
-    * Load the FrameDiff routine (MCode/FrameDiff.c) once
+    * Area-average weights to reduce src pixels to dst (src / dst at most 4): per output pixel
+    * Int32 start, n, then 5 weights summing to 16384 (RecCapture.c Reduce)
+    * @param {Integer} src - pixels across (or down) in the capture
+    * @param {Integer} dst - pixels in the video
+    * @returns {Buffer}
+    */
+   Static _Taps(src, dst) {
+      buf := Buffer(dst * 28, 0)
+      sc := src / dst
+      Loop dst {
+         i := A_Index - 1
+         x0 := i * sc, x1 := Min(src, (i + 1) * sc)
+         j0 := Floor(x0), j1 := Min(src, Ceil(x1)) - 1
+         n := Min(5, j1 - j0 + 1)
+         o := i * 28
+         NumPut("Int", j0, "Int", n, buf, o)
+         sum := 0, big := 0
+         Loop n {
+            j := j0 + A_Index - 1
+            wt := Round((Min(j + 1, x1) - Max(j, x0)) / sc * 16384)
+            NumPut("Int", wt, buf, o + 4 + A_Index * 4)
+            sum += wt
+            If (NOT big OR wt > NumGet(buf, o + 4 + big * 4, "Int"))
+               big := A_Index
+         }
+         ; Rounding: the largest weight takes the difference, so they add up to 16384
+         NumPut("Int", NumGet(buf, o + 4 + big * 4, "Int") + 16384 - sum, buf, o + 4 + big * 4)
+      }
+      Return buf
+   }
+   /**
+    * Load the capture thread routine (MCode/RecCapture.c, RecStart) once. Blobs made with
+    * MCode/mcode_blob.py (same format as MCode Factory): base64 of .text, then its imports.
     * @returns {Integer} pointer, or -1 if it can't be loaded
     */
-   Static _LoadDiff() {
-      If (this._fd)
-         Return this._fd
-      x64 := "SIPsWEiLhCSIAAAARYXJD46CAgAATIl8JFBFic9NY9hMY4wkgAAAAMdEJAT/////Qbr/////TIlMJAhIiUwkYEiJVCRoSIlsJDBE"
-           . "icVMiXQkSE6NNJ0AAAAASIlcJBhOjQQySo0cMUiJdCQgMfZIiXwkKEqNPI0AAAAATIlkJDhBiexMiWwkQEG9/////2aQhe0PjtAB"
-           . "AABJidlMicExwE0p8Uwp8esoZpBmZi4PH4QAAAAAAGZmLg8fhAAAAAAASI1QAUw52g+EkwEAAEiJ0EGLFIEzFIGB4v///wB04TnF"
-           . "dEVBg/3/jU3/RA9E7kE5xEQPT+AxwEQ50X8Q6x9mkIPpAUiD6AREOdF0EYtUA/xBM1QA/IHi////AHTjQTnKiXQkBEQPTNGDxgFI"
-           . "AftJAfhBOfcPhVb///9Mi0wkCEiLTCRgSItUJGhIi4QkiAAAAEGD/f8PhBQBAABFMdtEO2wkBA+PoAAAAEWJ6It0JAREidNFMdtN"
-           . "D6/ITWPERCnjjW4BRInuTQHBScHhAk6NBAlJAdGQZmYuDx+EAAAAAABFOdR/VzHS6yiQZmYuDx+EAAAAAABmZi4PH4QAAAAAAEHH"
-           . "BJAAAAAASDnadC9Ig8IBQYsMkEWLNJFBMc5Bgeb///8AdNuByQAAAP9Bg8MBQYkMkEGJDJFIOdp10YPGAUkB+EkB+TnudZdEi3wk"
-           . "BEUp4kiLXCQYRIkgQY1SAUSJaARIi3QkIEUp70iLfCQoSItsJDCJUAhBjVcBTItkJDhMi2wkQEyLdCRITIt8JFCJUAxEidhIg8RY"
-           . "ww8fgAAAAACDwAHpd/7//zHA6XD+//9Ii1wkGEiLdCQgSIt8JChIi2wkMEyLZCQ4TItsJEBMi3QkSEyLfCRQZg/vwEUx2w8RAESJ"
-           . "2EiDxFjDkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJA="
-      x86 := "VYnlg+wwi0UUiX38i30QhcAPjlUCAACLRRiJXfQxybr/////i10IiXwkHMHgAsdEJAz/////iUQkGMdEJBT/////iVwkIIl1+It1"
-           . "DI10JgCF/w+OAQIAAIlUJBCLXCQgMcDrJ+saZpAujbQmAAAAAC6NtCYAAAAALo20JgAAAACDwAE5xw+EvQEAAIsUgzMUhoHi////"
-           . "AHTnOccPhI8BAACJXCQgi1QkEItcJBSD+/8PRNmJXCQUi1wkHDnDD07DiUQkHI1H/znQfjKJTCQQi1wkIOsSjXYALo20JgAAAACD"
-           . "6AE50HQOiwyDMwyGgeH///8AdOuJXCQgi0wkEDnCiUwkDA9M0ItEJBiDwQEBRCQgAcY5TRQPhTT///+LRCQUg/j/D4Q9AQAAMf85"
-           . "RCQMD4y/AAAAi0QkFA+vRRiJVCQIMf+LdQiLXQyNDAKNdI4Ei0wkHAHIjQSDi1wkFIlEJCCLRCQMg8ABiUQkBInIKdCJ2otcJCCN"
-           . "DIX8////iQwki0wkHDlMJAh8VYsEJIlUJCCJ2YlcJBAB8OsVLo10JgDHAAAAAACDwASDwQQ5xnQnixCLGTHTgeP///8AdOKBygAA"
-           . "AP+DwASDxwGDwQSJUPyJUfw5xnXZi1QkIItcJBCLRCQYg8IBAcYBwztUJAR1kItUJAiLRCQci3Uci130KcKJBonxi3QkFI1CAYlB"
-           . "CItEJAyJcQQp8It1+IPAAYlBDIn4i338ycOQLo20JgAAAACDwQE5TRR0GItEJBgBwwHG6Rv+//+NdgCDwQE7TRR16ItUJBDpw/7/"
-           . "/w+Ep/7//zHA6UP+//+LXfSLdfiLRRwx/2YP78APEQCJ+It9/MnDkA=="
-      Return this._fd := MCode.Load("FrameDiff", x64, x86)
+   Static _LoadCapture() {
+      If (this._cap)
+         Return this._cap
+      ; gcc -x c -O2 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns -fno-stack-protector
+      ;     -fno-asynchronous-unwind-tables -fno-pic -fno-tree-vectorize -c RecCapture.c (-m64 / -m32)
+      x64 := "
+      (
+         U0mJyUiJyzHSTI0FUAAAAEiD7DDHgdwFAAABAAAAMclIx0QkKAAAAADHRCQgAAAAAP8VAAAAAEiFwHQMSIPEMFvDZg8fRAAAx4Pc
+         BQAAAAAAAEiDxDBbww8fhAAAAAAASIHsqAEAAEiJtCRwAQAASInOSItJOEiJnCRoAQAASIXJdAb/FQAAAAD/FQAAAAC6AQAAAEiJ
+         wf8VAAAAAEiLHQAAAAAx0jHJQbkDAB8AQbgCAAAA/9NIiUQkaEiFwA+ENw0AADHJ/xUAAAAASImEJJAAAABIhcAPhGEJAABIibwk
+         eAEAAEyJtCSYAQAASItMJGhIjZQkGAEAAEUxycdEJCgAAAAASMdEJCAAAAAARItGGEjHhCQYAQAA//////8VAAAAAIt+EIteFEiN
+         jCRAAQAASIsFAAAAAIm8JMgAAACJnCTYAAAASIlEJHD/0EiLhCRAAQAARIs2SMeG8AUAAAAAAABIiYboBQAARYX2D4XkAwAAD6/7
+         SImsJIABAABMiaQkiAEAAEyJrCSQAQAASGPHTIm8JKABAABIweACibwk3AAAAEiJhCTQAAAAx4Qk7AAAAAAAAADHhCToAAAAAAAA
+         AMeEJMwAAAAAAAAAx4QkwAAAAAAAAADHhCScAAAAAAAAAEjHhCTgAAAAAAAAAOsUg4bQBQAAAUUx9osGhcAPhSkDAABIi0wkaLro
+         AwAA/xUAAAAAicOFwHXgiy6F7Q+FCQMAAEiNjCRAAQAA/1QkcIt+BEyLpCRAAQAAhf8PhWwDAABIi4bwBQAARYX2dBRMieJIK5b4
+         BQAASAHQSImG8AUAAEhjvCScAAAASI0svkiJvCSIAAAARIudSAIAAEWF2w+Faf///0yJ4kgrlugFAABmD+/AMclIKcLySA8qwvIP
+         WYYABgAA8g8swImEJMQAAABIi4QkiAAAAEyLlMZIAQAATIlUJFD/FQAAAABEi5YYBgAASInHRYXSTItUJFAPhOUCAABIi5YgBgAA
+         TIu8JJAAAABMiVQkUEyJ+f8VAAAAAEUxwDHSTIn5x0QkQCAAzEBJicWLRgyJRCQ4i0YISIl8JCiJRCQwi4YUBgAAiUQkIESLjhAG
+         AAD/FQAAAABEi04gTItUJFBFhckPhSADAABMiVQkUEiLjCSQAAAATInq/xUAAAAASIn6Mcn/FQAAAAD/FQAAAABIjYwkQAEAAP9U
+         JHBIi4QkQAEAAGYP78BMi1QkUEwp4PJIDyrA8g9ZhggGAADyDyzASGPQSAGWSAYAADmGUAYAAH0GiYZQBgAAi4YYBgAAg/gCD4Su
+         BgAAhcAPhQsEAABEi4QkwAAAAIOGyAUAAAFFhcAPhLYDAABEi3YcSItOQEGD/gEPhGQKAACLlCTcAAAATIuEJNAAAAAxwIXSfxTp
+         wAEAAGaQSIPABEk5wA+EsQEAAEGLFAIzFAGB4v///wB05EyLhCTQAAAAMcBBixQCiRQBSIPABEk5wHXwi4QkyAAAAEG+AQAAAMeF
+         yAMAAAAAAADHhUgEAAAAAAAAiYXIBAAAi4Qk2AAAAImFSAUAAEiNjCRAAQAA/1QkcEiLhCRAAQAAZg/vwEwp4PJIDyrA8g9ZhggG
+         AADyDyzASGPQSAGW4AUAADmG2AUAAH0GiYbYBQAATGOMJMQAAABFhfYPhQcBAABJadnTTWIQTInIg4bUBQAAAcH4H0jB+yYpwzmc
+         JMwAAAAPhPb8//9Ei0Ysi1YoSItOMEHB4AhNY8D/FQAAAACLBomcJMwAAACFwA+E1/z//0WF9g+FnQsAAEiLrCSAAQAATIukJIgB
+         AABMi6wkkAEAAEyLvCSgAQAASIt8JGhIifn/FQAAAABIifn/FQAAAABIi4wkkAAAAP8VAAAAAEiLvCR4AQAATIu0JJgBAAAxwMeG
+         3AUAAAAAAABIi5wkaAEAAEiLtCRwAQAASIHEqAEAAMNFhfYPhUL8//9Miab4BQAAQb4BAAAA6TD8//9Ii4QkiAAAAEiLVMZI6RD9
+         //9FMfbppP7//4ucJMAAAABIi4wkiAAAAEyJz7gBAAAARImNyAIAAImdSAMAAIeEjkgCAABFMfaLjCScAAAARItGLIOGzAUAAAGD
+         wQFBweAIichBCchIi04wmcH/H01jwPd+JElpwdNNYhBIwfgmKfiJhCTMAAAAiZQknAAAAItWKP8VAAAAAI1DAYmEJMAAAADpifv/
+         /8eEJCABAAAYAAAASI2MJCABAAD/FQAAAABMi1QkUIXAD4S6/P//9oQkJAEAAAEPhKz8//9Ii4wkKAEAAEg7jCTgAAAAdHxIjZQk
+         QAEAAP8VAAAAAEyLVCRQhcAPhH/8//+LhCREAQAASIuMJFABAACJhCToAAAAi4QkSAEAAImEJOwAAABIhcl0C/8VAAAAAEyLVCRQ
+         SIuMJFgBAABIhcl0EEyJVCRQ/xUAAAAATItUJFBIi4QkKAEAAEiJhCTgAAAATIlUJFBEi4QkNAEAAIuUJDABAABEK4Qk7AAAACuU
+         JOgAAABMi4wk4AAAACtWCEiLjCSQAAAAx0QkQAMAAABIx0QkOAAAAADHRCQwAAAAAMdEJCgAAAAAx0QkIAAAAABEK0YM/xUAAAAA
+         TItUJFDpq/v//4uMJNwAAACFyQ+On/z//0iLTkBMi4Qk0AAAADHAZmYuDx+EAAAAAABBixQCiRQBSIPABEk5wHXw6XH8//+LhhQG
+         AABMi55ABgAATIuGMAYAAImEJKgAAACFwH5WSIuGOAYAAExjjCTIAAAAMclFMe1Mi7YoBgAASImEJKAAAABIY4YQBgAATInKSImE
+         JLAAAAAxwIXSD4/LAwAAg8EBTAHITAOsJLAAAAA5jCSoAAAAdeGLvCTYAAAAhf8PjnH7//9MY4wkyAAAAI0E/QAAAAAp+EyJyomE
+         JIAAAAAxwIXSfxdMAciDwwc5nCSAAAAAD4Q9+///hdJ+6YuUJMgAAABMiZwkqAAAAEiJwUqNPI0AAAAATImEJLAAAABMiZQkoAAA
+         AEiJ0InaTImkJPAAAABMiYwkuAAAAEiJrCT4AAAASIm0JLABAABIi7QkqAAAAEGJ0UiJTCRgSYnAiVQkeE6NLI5Ii7QksAAAAElj
+         bQBID6/oTI0MrQAAAABMjTwoTo0kDkiLtCSgAAAATI00jk0pzmYPH0QAAEGLRQSFwA+OpAQAAEyJbCRQTInqSY10hQBNieJIiWwk
+         WEG7ACAAAEG5ACAAALsAIAAADx8AZmYuDx+EAAAAAABBiwKLSghIg8IESQH6RA+26A+27MHoEEQPr+kPtsAPr8FEAetBie1ED6/p
+         QQHDRQHpSDnWdcpBwesOQcHpDkyLbCRQSItsJFhBweMQQcHhCEUJ2cHrDkEJ2UGByQAAAP9FiQyuSIPFAUmDxARJOe8PhUv///+L
+         VCR4SItMJGBMicBIA4wkuAAAAIPCBzmUJIAAAAAPhdf+//9Mi5QkoAAAAEyLpCTwAAAASIusJPgAAABIi7QksAEAAOmc+f//SItM
+         JGj/FQAAAABEi0Ysi1Yox4bcBQAAAAAAAEnHwf////9Ii04wQcHgCEGAyP9NY8D/FQAAAAC4AQAAAOkZ+///i4wk2AAAAIXJD45L
+         +f//SGOUJMgAAACLhhAGAABNiddEjRwJSIu+KAYAAEyNDJUAAAAAhdJ/E4PDAk0Bz0E52w+EFPn//4XSfu1IY8hIiXwkYIuUJMgA
+         AABIjQSNAAAAAEyJlCSAAAAASIlEJFhMiaQkoAAAAEiJTCR4SIm0JLABAABIie5Ii6wksAEAAInYSA+vRCR4SIt8JGBFMdKJXCRQ
+         TI0sh0iLRCRYTY10BQBDi3zVAEOLXNUEQ4sM1keLRNYEQYn8idiB5/8A/wCB4/8A/wBBwewIwegIjZwfAgACAEGB5P8A/wAl/wD/
+         AEGNhAQCAAIAQYnMgeH/AP8AQcHsCAHZQYHk/wD/AEQB4EWJxEGB4P8A/wBBwewIRAHBQYHk/wD/AMHpAkQB4IHh/wD/AMHgBiUA
+         /wAACcgNAAAA/0OJBJdJg8IBTDnSD4Vd////i1wkUE0Bz4PDAkQ52w+FKP///0iJrCSwAQAATIuUJIAAAABIifVMi6QkoAAAAEiL
+         tCSwAQAA6cz3//+LlCTIAAAATImEJLgAAABMiXQkYEyJpCQAAQAATGv6HEwDvCSgAAAATIlsJFhIiawkCAEAAEyJnCTwAAAASYnz
+         TImUJPgAAABBidoPH4AAAAAASIu0JLgAAABIiYQkgAAAAEWJ0EiLvCSgAAAAiUwkeEyJyUyNJIZmLg8fhAAAAAAAi3cEhfYPjkUB
+         AABIi1wkYEiJTCRQSMHmAjHSSGMHSANEJFhBugAgAABBuQAgAABIjSyDuwAgAACQZmYuDx+EAAAAAABmZi4PH4QAAAAAAGZmLg8f
+         hAAAAAAAZmYuDx+EAAAAAABmZi4PH4QAAAAAAItEFQBEi2wXCEiDwgRED7bwD7bMwegQRQ+v9Q+2wEEPr8VEAfNBic5FD6/1QQHC
+         RQHxSDnWdclBweoOQcHpDkiLTCRQQcHiEEHB4QhFCdHB6w5BCdlBgckAAAD/SIPHHEWJDCRJg8QESTn/D4Uf////SYnJSIuEJIAA
+         AACLTCR4RYnCSIu8JLAAAABIAXwkWIPBAUwByDmMJKgAAAAPhb3+//9EidNMid5Mi4QkuAAAAEyLpCQAAQAATIuUJPgAAABIi6wk
+         CAEAAEyLnCTwAAAA6YT6//9mLg8fhAAAAAAAQbkAAAD/6XH///8PH0QAAEG5AAAA/+nl+///SIm8JHgBAABFMcAx0jHJQbkDAB8A
+         /9MxyUiJRCRoSInH/xUAAAAASImEJJAAAABIhf90EkiFwA+FrfL//0iF/w+F7wIAAEiLhCSQAAAASIXAD4TRAgAASInB/xUAAAAA
+         SIu8JHgBAADp4fv//0SLhCTYAAAARYXAD45l9///TGOMJMgAAABEiXQkeEUx7UG7/////8dEJFD/////TInITIlUJGBFic5OjTyN
+         AAAAAEj32EiJjCSoAAAAS408OkqNHDlIweACSImsJKAAAABFicpIiUQkWEiLbCRYTImkJIAAAABBvP////9IibQksAEAAESJxkWF
+         0g+OJAIAAEyNRD0ASI1MHQAxwOsqDx9AAGZmLg8fhAAAAAAAZmYuDx+EAAAAAABIjVABSTnRD4SgAQAASInQQYsUgDMUgYHi////
+         AHThQTnCdENBg/z/QY1K/0UPROVBOcZED0/wMdJEOdl/Dusbg+kBSIPqBEQ52XQPi0QX/DNEE/yp////AHTlQTnLRIlsJFBED0zZ
+         QYPFAUwB/0wB+0Q57g+FVf///0SJ40SJZCRYTItUJGBFifVEiXQkYEyLpCSAAAAASIusJKAAAABIi7QksAEAAIP7/w+EDvb//ztc
+         JFAPjwT2//+J2Elj1onZRInbSQ+vwUQp80yNDBCLRCRQScHhAk+NBAqNeAFMA4wkqAAAAEUx0kU53X9uMcDrP2aQZmYuDx+EAAAA
+         AABmZi4PH4QAAAAAAGZmLg8fhAAAAAAAZmYuDx+EAAAAAABBxwSAAAAAAEg52HQvSIPAAUGLFIBFizSBQTHWQYHm////AHTbgcoA
+         AAD/QYPCAUGJFIBBiRSBSDnYddGDwQFNAfhNAfk5+XWARIt0JHhFhdIPhEf1//+LfCRgRInYi1wkWCn4ib3IAwAAg8ABiZ1IBAAA
+         iYXIBAAAi0QkUCnYg8ABiYVIBQAA6b3z//+DwAHpav7//0iNjCRAAQAA/1QkcEiLhCRAAQAASIusJIABAABIK4b4BQAATIukJIgB
+         AABIAYbwBQAATIusJJABAABMi7wkoAEAAOk89P//McDpHP7//0iLvCR4AQAA6Rn5//9Ii0wkaP8VAAAAAOkB/f//|Kernel32:Cr
+         eateThread:51:4|User32:SetThreadDpiAwarenessContext:133:4|Kernel32:GetCurrentThread:139:4|Kernel32:S
+         etThreadPriority:153:4|Kernel32:CreateWaitableTimerExW:160:4|Gdi32:CreateCompatibleDC:200:4|Kernel32
+         :SetWaitableTimer:288:4|Kernel32:QueryPerformanceCounter:309:4|Kernel32:WaitForSingleObject:530:4|Us
+         er32:GetDC:715:4|Gdi32:SelectObject:768:4|Gdi32:BitBlt:829:4|Gdi32:SelectObject:869:4|User32:Release
+         DC:880:4|Gdi32:GdiFlush:886:4|User32:PostMessageW:1306:4|Kernel32:CancelWaitableTimer:1378:4|Kernel3
+         2:CloseHandle:1387:4|Gdi32:DeleteDC:1401:4|User32:PostMessageW:1632:4|User32:GetCursorInfo:1672:4|Us
+         er32:GetIconInfo:1731:4|Gdi32:DeleteObject:1791:4|Gdi32:DeleteObject:1820:4|User32:DrawIconEx:1946:4
+         |Kernel32:CloseHandle:2629:4|User32:PostMessageW:2674:4|Gdi32:CreateCompatibleDC:3614:4|Gdi32:Delete
+         DC:3671:4|Kernel32:CloseHandle:4407:4
+      )"
+      x86 := "
+      (
+         U4PsGItcJCDHg9AEAAABAAAAx0QkFAAAAADHRCQQAAAAAIlcJAzHRCQIYAAAAMdEJAQAAAAAxwQkAAAAAP8VAAAAAIPsGIXAdAaD
+         xBhbw5DHg9AEAAAAAAAAg8QYW8OQjUwkBIPk+P9x/FWJ5VdWU1GB7PQAAACLAYlFjItANIXAdAyJBCT/FQAAAACD7AT/FQAAAADH
+         RCQEAQAAAIkEJP8VAAAAAIsdAAAAAIPsCMdEJAwDAB8Ax0QkCAIAAADHRCQEAAAAAMcEJAAAAAD/04PsEImFeP///4XAD4SHDAAA
+         xwQkAAAAAP8VAAAAAIPsBImFaP///4XAD4QFCQAAx0W4/////8dFvP/////HRCQUAAAAAMdEJBAAAAAAx0QkDAAAAACLfYyLRxiJ
+         RCQIjUW4iUQkBIuFeP///4kEJP8VAAAAAIt3EItfFI1F2IPsGIm1fP///4mdVP///4kEJKEAAAAAiYVs/////9CLRdiLVdyD7ATH
+         h+gEAAAAAAAAiYfgBAAAiweJl+QEAADHh+wEAAAAAAAAiUWohcAPhZ0DAADHhSj///8AAAAAD6/zx4Us////AAAAAMeFNP///wAA
+         AACJtTj////HhTz///8AAAAAx4VM////AAAAAMeFMP///wAAAADrG4OBxAQAAAHHRagAAAAAi0WMixCF0g+FMAMAAMdEJAToAwAA
+         i4V4////iQQk/xUAAAAAg+wIiceFwHXTi3WMiwaFwA+FAwMAAI1F2IkEJIuFbP/////Qi0XYi1Xci3YEg+wEiYVw////iZV0////
+         hfYPhS0DAACLdYyLTaiLhugEAACLluwEAACFyXQoi41w////K47wBAAAi510////G570BAAAAcgR2omG6AQAAImW7AQAAItNjIu1
+         TP///400sYuePAEAAIm1YP///4XbD4Us////i3WMi41w////i510////K47gBAAAG57kBAAAKcEZ02YPbsFmD27LZg9iwWYP1kWw
+         322w3V2o8g8QRajyD1mG+AQAAPIPLMCJhVD///+LhWD///+LgLwAAACJhWT////HBCQAAAAA/xUAAAAAi5YQBQAAg+wEicOF0g+E
+         dgIAAIuGFAUAAIlEJASLhWj///+JBCT/FQAAAACD7AiJxsdEJCAgAMxAi1WMi0IMiUQkHItCCIlcJBSJRCQYi4IMBQAAiUQkEIuC
+         CAUAAMdEJAgAAAAAiUQkDMdEJAQAAAAAi4Vo////iQQk/xUAAAAAi1WMg+wki0IghcAPhekCAACJdCQEi4Vo////iQQk/xUAAAAA
+         g+wIiVwkBMcEJAAAAAD/FQAAAACD7Aj/FQAAAACNRdiJBCSLhWz/////0ItF2ItV3IPsBCuFcP///xuVdP///2YPbsBmD27Si3WM
+         Zg9iwmYP1kWw322w3V2o8g8QRajyD1mGAAUAAPIPLMiJyJkBjigFAAARliwFAAA5jjAFAAB9BomOMAUAAItFjIuAEAUAAIP4Ag+E
+         kQcAAIXAD4XVAwAAi0WMg4C8BAAAAYuFPP///4XAD4TaBQAAi0WMi0g4i0AciUWog/gBD4Q/CQAAi504////McCF2w+OEwEAAIu1
+         OP///4udZP///+sPjXQmAIPAATnGD4T2AAAAixSDMxSBgeL///8AdOeLhWT///+LvTj///+NFLiLGIPABIPBBIlZ/DnCdfGLhWD/
+         //+LvXz////HRagBAAAAibi8AwAAi71U////x4C8AgAAAAAAAMeAPAMAAAAAAACJuDwEAADpkwAAAItFqIXAD4XxBwAAi714////
+         iTwk/xUAAAAAg+wEiTwk/xUAAAAAi4Vo////g+wEiQQk/xUAAAAAi0WMg+wEx4DQBAAAAAAAAI1l8DHAWVteX12NYfzCBACLXaiF
+         2w+FYPz//4t9jMdFqAEAAACJh/AEAACJl/QEAADpRfz//4uFYP///4tAPOmC/f//x0WoAAAAAI1F2IkEJIuFbP/////Qi0XYi1Xc
+         g+wEK4Vw////G5V0////Zg9uwGYPbtqLfYxmD2LDZg/WRbDfbbDdXaDyDxBFoPIPWYcABQAA8g8syInImQGP2AQAABGX3AQAADmP
+         zAQAAH0GiY/MBAAAi02ohckPhWIBAACLhVD///+6001iEIu9UP///4t1jPfqifjB+B+DhsgEAAABwfoGidMpwzmdNP///w+Ehfv/
+         /4l8JAyLRiyJRaDB4AiJRCQIi0YoiUQkBItGMIkEJP8VAAAAAIPsEImdNP///+lT+///jUXEx0XEFAAAAIkEJP8VAAAAAIPsBIXA
+         D4T5/P//9kXIAQ+E7/z//4tFzDuFMP///3RcjVXYiQQkiVQkBP8VAAAAAIPsCIXAD4TJ/P//i0XciYUs////i0XgiYUo////i0Xk
+         hcB0DIkEJP8VAAAAAIPsBItF6IXAdAyJBCT/FQAAAACD7ASLRcyJhTD////HRCQgAwAAAMdEJBwAAAAAx0QkGAAAAADHRCQUAAAA
+         AMdEJBAAAAAAi4Uw////iUQkDItVjItF1CuFKP///ytCDIlEJAiLRdArhSz///8rQgiJRCQEi4Vo////iQQk/xUAAAAAg+wk6Rz8
+         //+LvWD///+LtVD///+4AQAAAIudPP///4uVTP///4m3vAEAAImfPAIAAIt9jIeElzwBAACDh8AEAAABjUoBibVQ////iciZ938k
+         ifCJlUz///+6001iEPfqifDB+B/B+gYpwomVNP///4l0JAyLRyyJRajB4AgJyIlEJAiLRyiJRCQEi0cwiQQk/xUAAAAAjUMBg+wQ
+         x0WoAAAAAImFPP///+my+f//i3WMi5YcBQAAi4YkBQAAiVWAi5YMBQAAiZVI////hdJ+XIuWIAUAAMdFhAAAAACJhST///+LjXz/
+         //+JlUD///+LlhgFAACLtggFAACJVZgx0om1RP///zH2hckPj/wBAACLhUT///+DxgEBRYQByjm1SP///3Xii4Uk////i7VU////
+         hfYPjp/7//+JwWvGHI0UAYuFfP///4XAfxGDwRwBxznKD4SA+///hcB+74u1fP///4mVSP///4nIjRy1AAAAAIldmI12AIsIi51k
+         ////ibVc////ib1Y////D6/OjRQxiVWIifopyo0Uk4nDiVWEjbQmAAAAAItDBIXAD46lAgAAjVMIi3WAiV2UvwAgAACNBILHRaAA
+         IAAAiUWcjTSOx0WoACAAAIlNkC6NdCYALo20JgAAAACLBosKg8IEA3WYD7bYD6/ZAV2oD7bcwegQD7bAD6/ZAV2gD6/BAcc5VZx1
+         1ItFoItVqMHvDsHnEItdlItNkMHoDsHqDsHgCAn4CdANAAAA/4t1hIkEjoPBATlNiA+FXv///4u1XP///4u9WP///41DHAH3OYVI
+         ////D4UR////6W36//+LhXj///+JBCT/FQAAAACD7ASLfYzHh9AEAAAAAAAAx0QkDP////+LRyyJRajB4AgM/4lEJAiLRyiJRCQE
+         i0cwiQQk/xUAAAAAuAEAAACD7BCNZfBZW15fXY1h/MIEAIu9OP///4X/D46G+v//i32Mi4Vk////i1c4i704////jQy4ZpAujbQm
+         AAAAAIsYg8AEg8IEiVr8Och18elT+v//ib0g////jbYAAAAAi32Ai41A////ibVc////jQSXA5V8////jTyXiZVY////icOJfYhm
+         kC6NtCYAAAAAi0EEhcAPjvUAAACLdZiLfYSJXZQDOcdFoAAgAACNFL4B+It9mMdFqAAgAACJTZCNcQiNBIe/ACAAAIlFnOshkC6N
+         tCYAAAAALo20JgAAAAAujbQmAAAAAC6NtCYAAAAAiwKLDoPCBIPGBA+22A+v2QFdqA+23MHoEA+2wA+v2QFdoA+vwQHHOVWcddSL
+         RaCLVajB7w7B5xCLXZSLTZDB6A7B6g7B4AgJ+AnQDQAAAP+JA4PBHIPDBDldiA+FP////4u1XP///4u9RP///4uVWP///wF9hIPG
+         ATm1SP///w+F6/7//4uFJP///4u9IP///+nu/P//ZpAujbQmAAAAALgAAAD/66mQLo20JgAAAAC4AAAA/+nW/f//i4VU////hcAP
+         jmn4//+LtXz///+F9g+OAwQAAIt9jMHmAol1lIuHCAUAAIu/GAUAAI0chQAAAADB4AOJ/olFnIuFZP///4ldmIlFqDHAi32YiUWg
+         MckB9422AAAAAC6NtCYAAAAAixTOi0TOBInTwegIgeL/AP8AwesIJf8A/wCB4/8A/wCNhAMCAAIAixzPwesIgeP/AP8AAdiLXM8E
+         wesIgeP/AP8AAdiLXM4EweAGgeP/AP8AJQD/AACNlBoCAAIAixzPgeP/AP8AAdOLVM8EgeL/AP8AAdOLVajB6wKB4/8A/wAJ2A0A
+         AAD/iQSKg8EBOY18////D4Vn////i0Wgi1WUA3WcAVWog8ABOYVU////D4U0////i0WMg4C8BAAAAYuFPP///4XAD4Vd9///6UD9
+         //+NRdiJBCSLhWz/////0It9jItF2ItV3IPsBCuH8AQAABuX9AQAAAGH6AQAABGX7AQAAOnY9///x0QkDAMAHwDHRCQIAAAAAMdE
+         JAQAAAAAxwQkAAAAAP/Tg+wQiceJhXj////HBCQAAAAA/xUAAAAAg+wEiYVo////hf90EIXAD4VJ8///hf8PhXgCAACLhWj///+F
+         wA+ESvz//4kEJP8VAAAAAIPsBOk5/P//i7VU////hfYPjtb3//+LhXz///+JTYSJzrr/////i51k////x0WI/////zHJiUWcjTyF
+         AAAAAMdFmP////+JXaCJfZSJx4X/D47ZAQAAiVWQi12gMcDrFo12AC6NtCYAAAAAg8ABOccPhKIBAACLFIMzFIaB4v///wB05znH
+         D4SMAQAAiV2gi1WQi12Yg/v/D0TZiV2Yi12cOcMPTsOJRZyNR/850H42iX2Qi12g6xqNdgAujbQmAAAAAC6NtCYAAAAAg+gBOdB0
+         Dos8gzM8hoHn////AHTriV2gi32QOcKJTYgPTNCLRZSDwQEBRaABxjmNVP///w+FSf///4tFmItNhIP4/w+E2Pb//zlFiA+Mz/b/
+         /w+vhXz///+LtWT///+JVYSLfYiNHAIDRZyDxwGNDIGLRZyNdJ4Ei12YiX2AMf8p0InaicuNBIX8////iYVk////i02EOU2cf2KL
+         hWT///+JVaCJ2YldkAHw6yONdgAujbQmAAAAAC6NtCYAAAAAxwAAAAAAg8AEg8EEOcZ0J4sQixkx04Hj////AHTigcoAAAD/g8AE
+         g8cBg8EEiVD8iVH8OcZ12YtVoItdkItFlIPCAQHGAcM7VYB1h4tVhIX/D4QK9v//i71g////i0Wci3WYKcKJh7wCAACLRYiDwgGJ
+         tzwDAAAp8ImXvAMAAIPAAYmHPAQAAOnb9f//g8EBOY1U////dBmLRZQBwwHG6S3+//8PhLn+//8xwOlW/v//i1WQ6cH+//+LRYyD
+         gLwEAAABi4U8////hcAPhVj0///pwfT//4uFeP///4kEJP8VAAAAAFDpc/3//5CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
+         kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ|VA:4:42|Kernel32:CreateThread:63:4|User32:SetThreadDpiAwarenessCont
+         ext:136:4|Kernel32:GetCurrentThread:145:4|Kernel32:SetThreadPriority:162:4|Kernel32:CreateWaitableTi
+         merExW:168:4|Gdi32:CreateCompatibleDC:234:4|Kernel32:SetWaitableTimer:321:4|Kernel32:QueryPerformanc
+         eCounter:353:4|Kernel32:WaitForSingleObject:536:4|User32:GetDC:806:4|Gdi32:SelectObject:850:4|Gdi32:
+         BitBlt:935:4|Gdi32:SelectObject:971:4|User32:ReleaseDC:991:4|Gdi32:GdiFlush:1000:4|Kernel32:CancelWa
+         itableTimer:1355:4|Kernel32:CloseHandle:1367:4|Gdi32:DeleteDC:1385:4|User32:PostMessageW:1683:4|User
+         32:GetCursorInfo:1716:4|User32:GetIconInfo:1764:4|Gdi32:DeleteObject:1809:4|Gdi32:DeleteObject:1828:
+         4|User32:DrawIconEx:1940:4|User32:PostMessageW:2090:4|Kernel32:CloseHandle:2575:4|User32:PostMessage
+         W:2633:4|Gdi32:CreateCompatibleDC:3485:4|Gdi32:DeleteDC:3537:4|Kernel32:CloseHandle:4161:4
+      )"
+      Return this._cap := MCode.Load("RecCapture", x64, x86)
    }
 
    ;----------------------------------------------------------------------
@@ -653,11 +892,13 @@ Class Recorder extends DrawnBar {
          {Live: [Recorder, "Format"], Values: Recorder.Formats
          , Help: "GIF plays inline almost anywhere (chat, mail, docs), 256 colors, best for short clips. MP4 (H.264) keeps all colors and stays small for long or large recordings. The tray menu has both."})
       ed.AddRow(c, "Frames per second", "Recorder", "Frames Per Second", 10, "int",
-         {Min: 1, Max: 20, Live: [Recorder, "Fps"], Help: "Captures per second; 10 is smooth for screen work, more makes larger files"})
+         {Min: 1, Max: 30, Live: [Recorder, "Fps"], Help: "Captures per second (up to 30); 10 is smooth for screen work, more makes larger files"})
       ed.AddRow(c, "Show the mouse pointer", "Recorder", "Show Cursor", 1, "check",
          {Live: [Recorder, "ShowCursor"], Help: "Draw the pointer into the recording"})
       ed.AddRow(c, "Longest recording (seconds)", "Recorder", "Max Seconds", 60, "int",
          {Min: 5, Max: 600, Live: [Recorder, "MaxSeconds"], Help: "A recording stops and is saved by itself after this long"})
+      ed.AddRow(c, "Record at 100% size", "Recorder", "Record At 100%", 1, "check",
+         {Live: [Recorder, "At100"], Help: "On a scaled monitor (125%, 150%, 200%...) the video is made at 100% size: half width and height at 200%. It looks as it did on screen to most viewers, files are smaller and recording uses less CPU. Off: every screen pixel"})
       ed.AddRow(c, "Dither colors (GIF)", "Recorder", "Dither", 0, "check",
          {Live: [Recorder, "Dither"], Help: "GIF only. Smoother photos and gradients, but larger files; off keeps text and flat colors crisp"})
    }

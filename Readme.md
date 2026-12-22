@@ -60,7 +60,8 @@ mark up the snip.
 - Scrolling capture: scroll a long page down or up and it is grabbed as you go and each time it stops (or grab by hand), with an
   overlap meter showing how far is safe and a map of the picture so far, to scale; the pieces are joined into one tall snip (up to 16384 pixels).
 - Record a region (tray menu: Record Region to GIF / to MP4): drag an area and it is recorded to an animated GIF or
-  an MP4 video, with pause, the mouse pointer drawn in, and Open, Folder and Copy when it is saved.
+  an MP4 video, with pause, the mouse pointer drawn in, and Open, Folder and Copy when it is saved. It stays smooth
+  while you snip and draw on snips (record yourself marking up), and is made at 100% size on scaled (4K) monitors.
 - Capture straight to the clipboard, or OCR the selected area to text or a table (HTML and tab-separated text; tilted photos and scans are straightened first).
 - Open pictures from the clipboard, a file dialog, or Explorer's right-click menu as snips
   (png, jpg, bmp, gif, tif, ico, webp and avif).

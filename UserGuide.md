@@ -235,6 +235,9 @@ While it records:
 - The mouse pointer is drawn into the recording (it can be turned off).
 - A recording stops and is saved by itself after the longest time set (60 seconds by default).
 - A new frame is only written when something in the area changes, so a still screen adds almost nothing to the file.
+- You can record yourself working in SnipShape: snipping (the selection rectangle you drag shows in the recording,
+  but not in the snip) and drawing shapes on a snip. Frames are captured on their own schedule, so the recording
+  stays smooth while you drag shapes.
 
 The file is saved in the snip folder, named like snips with the size and `.gif` or `.mp4`, for example
 `✂️ 2026-12-20 11˸31˸22 (400x300).mp4`. The bar then offers:
@@ -247,7 +250,9 @@ The file is saved in the snip folder, named like snips with the size and `.gif` 
 | Close  | Close the bar (Esc); it closes by itself after 30 seconds |
 
 The Recording page of the [Settings window](#️-settings-window) has the format of the Record hotkey, frames per
-second (10 by default; more is smoother but makes larger files), whether the pointer is shown, the longest
+second (10 by default, up to 30; more is smoother but makes larger files), **Record at 100% size** (on by default: on a
+scaled monitor such as a 4K laptop at 200%, the video is made at half width and height, so it looks as it did on screen,
+the file is smaller and recording uses much less CPU; off records every screen pixel), whether the pointer is shown, the longest
 recording, and dithering for GIF (smoother photos and gradients, larger files; off keeps text crisp). The two
 hotkeys are on the Hotkeys page.
 

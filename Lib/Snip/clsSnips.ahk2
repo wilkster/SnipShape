@@ -728,6 +728,19 @@ Class Snips {
       Sleep(-1)
       this.guiSSR.Hide()
    }
+   Static SelectInCaptures := false   ; the selection overlay shows in screen captures (recording)
+   /**
+    * Let the selection overlay show in screen captures, or keep it out (the default). A
+    * screen recording turns it on so the region drag of a snip shows in the video; a snip
+    * then hides the overlay before it grabs the screen (see SelectScreenRegion).
+    * @param {Integer} show - true: captured, false: excluded from captures
+    */
+   Static ShowSelectInCaptures(show) {
+      If (show = this.SelectInCaptures)
+         Return
+      SetWindowExcludeFromCapture(this.guiSSR.hWnd, NOT show)
+      this.SelectInCaptures := show
+   }
    Static WindowCounter := 0  ; for windows names
 
    /**
@@ -972,6 +985,13 @@ Class Snips {
          ;----------------------------------------------------------------------
          Area := { X: X, Y: Y, W: W, H: H, X2: X + W, Y2: Y + H }
          If (W > 15 and H > 15) {
+            ; The overlay is in screen captures (a recording runs): hide it and let the
+            ; screen show that before the grab, or its border is in the snip
+            If (this.SelectInCaptures) {
+               this.guiSSR.Hide()
+               Loop 2
+                  GDI.vSync()
+            }
             Switch this.SnipMode {
                Case 0, 1:
                   ; Snip Last Area repeats this capture the same way (snip or clip only)
