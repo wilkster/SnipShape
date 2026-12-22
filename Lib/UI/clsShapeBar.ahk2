@@ -1461,8 +1461,7 @@ Class ShapeBar extends DrawnBar {
       GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
       brush := GDIp.BrushCreateSolid(this.Colors.Value)
       ; the line box is centred: a capital sits above its middle, so move it down a little
-      GDIp.CreateRectF(&rc, cx - em, cy - em + em * 0.08, 2 * em, 2 * em)
-      GDIpText.DrawString(G, text, font, fmt, brush, &rc)
+      GDIpText.DrawIn(G, text, font, fmt, brush, cx - em, cy - em + em * 0.08, 2 * em, 2 * em)
       GDIp.DeleteBrush(brush)
       GDIpText.DeleteStringFormat(fmt)
       GDIpText.DeleteFont(font)
@@ -1982,11 +1981,10 @@ Class ShapeBar extends DrawnBar {
       half := item.W / 2
       If (idx = this._hover AND this._hoverSeg)
          GDIp.FillRoundedRectangle(G, bHover, item.X + (this._hoverSeg > 0 ? half : 0), item.Y, half, item.H, this._Px(4))
-      GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
-      GDIpText.DrawString(G, "Next", fTitle, fmtC, bTitle, &rc)
+      GDIpText.DrawIn(G, "Next", fTitle, fmtC, bTitle, item.X, item.Y + this._Px(2), item.W, this._Px(17))
       chev := this._Px(12)
-      GDIp.CreateRectF(&rc, item.X + chev, item.Y + this._Px(17), item.W - 2 * chev, this._Px(19))
-      GDIpText.DrawString(G, this._SpinText(), fList, fmtC, bValue, &rc)
+      GDIpText.DrawIn(G, this._SpinText(), fList, fmtC, bValue
+         , item.X + chev, item.Y + this._Px(17), item.W - 2 * chev, this._Px(19))
       ; chevrons: < at the left edge, > at the right
       pen := GDIp.CreatePen(C.Title, Max(1, this.Scale * 1.3))
       cy  := item.Y + this._Px(27), w := this._Px(3.5)
@@ -2379,11 +2377,11 @@ Class ShapeBar extends DrawnBar {
                   If (this.Single)
                      Continue
                   alone := (this.Shape = 0)
-                  GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(alone ? 4 : 23), item.W, this._Px(17))
-                  GDIpText.DrawString(G, String(this.Count), alone ? fList : fValue, fmtC, bValue, &rc)
+                  GDIpText.DrawIn(G, String(this.Count), alone ? fList : fValue, fmtC, bValue
+                     , item.X, item.Y + this._Px(alone ? 4 : 23), item.W, this._Px(17))
                   If (alone) {
-                     GDIp.CreateRectF(&rc, item.X - this._Px(4), item.Y + this._Px(20), item.W + this._Px(8), this._Px(17))
-                     GDIpText.DrawString(G, this.Count = 1 ? "shape" : "shapes", fTitle, fmtC, bTitle, &rc)
+                     GDIpText.DrawIn(G, this.Count = 1 ? "shape" : "shapes", fTitle, fmtC, bTitle
+                        , item.X - this._Px(4), item.Y + this._Px(20), item.W + this._Px(8), this._Px(17))
                   }
                }
                Continue
@@ -2391,27 +2389,26 @@ Class ShapeBar extends DrawnBar {
                this._DrawButton(Surf, item)
                Continue
             Case "Color":
-               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
-               GDIpText.DrawString(G, "Color", fTitle, fmtC, bTitle, &rc)
+               GDIpText.DrawIn(G, "Color", fTitle, fmtC, bTitle, item.X, item.Y + this._Px(2), item.W, this._Px(17))
                this._DrawColors(G, item, C.Edge)
                If (item.Opa ?? 0)
                   this._DrawOpacityBar(G, item, bTrack, bAccent)
                Continue
             Case "AltColor":
-               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
-               GDIpText.DrawString(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle, &rc)
+               GDIpText.DrawIn(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle
+                  , item.X, item.Y + this._Px(2), item.W, this._Px(17))
                this._DrawColors(G, item, C.Edge, this._AltColorsShown(item.Def))
                If (item.Opa ?? 0)
                   this._DrawOpacityBar(G, item, bTrack, bAccent)
                Continue
             Case "Segments":
-               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
-               GDIpText.DrawString(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle, &rc)
+               GDIpText.DrawIn(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle
+                  , item.X, item.Y + this._Px(2), item.W, this._Px(17))
                this._DrawSegments(G, item, idx, C, bHover)
                Continue
             Case "Check":
-               GDIp.CreateRectF(&rc, item.X, item.Y + this._Px(2), item.W, this._Px(17))
-               GDIpText.DrawString(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle, &rc)
+               GDIpText.DrawIn(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle
+                  , item.X, item.Y + this._Px(2), item.W, this._Px(17))
                this._DrawCheck(G, item, C, bAccent)
                Continue
             Case "Spin":
@@ -2422,11 +2419,10 @@ Class ShapeBar extends DrawnBar {
          value := this._Get(d, &mixed)
          text  := mixed ? "Mixed" : this.ValueText(d, value)
          ; Title on the left (short of the value), value on the right
-         GDIp.CreateRectF(&rc, item.X + ins, item.Y + this._Px(2), item.W - 2 * ins - (item.Kind = "Slider" ? this._Px(30) : 0), this._Px(17))
-         GDIpText.DrawString(G, this.ShortTitles.Get(d.Key, d.Title), fTitle, fmtL, bTitle, &rc)
+         GDIpText.DrawIn(G, this.ShortTitles.Get(d.Key, d.Title), fTitle, fmtL, bTitle
+            , item.X + ins, item.Y + this._Px(2), item.W - 2 * ins - (item.Kind = "Slider" ? this._Px(30) : 0), this._Px(17))
          If (item.Kind = "Slider") {
-            GDIp.CreateRectF(&rc, item.X + ins, item.Y + this._Px(2), item.W - 2 * ins, this._Px(17))
-            GDIpText.DrawString(G, text, fValue, fmtR, bValue, &rc)
+            GDIpText.DrawIn(G, text, fValue, fmtR, bValue, item.X + ins, item.Y + this._Px(2), item.W - 2 * ins, this._Px(17))
             T  := this._Track(item)
             kx := this._KnobX(item, value)
             th := Max(2, this._Px(3))
@@ -2448,15 +2444,15 @@ Class ShapeBar extends DrawnBar {
                   this._PopPicture(G, d, value, item.X + ins, item.X + ins + stub, item.Y + this._Px(27), this._Px(d.Unit = "px" ? 8 : 12))   ; widths: a line; the rest: a picture
             }
             tx := item.X + ins + (mixed ? 0 : stub + this._Px(4))
-            GDIp.CreateRectF(&rc, tx, item.Y + this._Px(17), item.X + item.W - ins - chev - this._Px(2) - tx, this._Px(19))
-            GDIpText.DrawString(G, text, fValue, mixed ? fmtL : fmtR, bValue, &rc)
+            GDIpText.DrawIn(G, text, fValue, mixed ? fmtL : fmtR, bValue
+               , tx, item.Y + this._Px(17), item.X + item.W - ins - chev - this._Px(2) - tx, this._Px(19))
             this._DrawChevron(G, item, C, ins, chev)
          } Else If (item.Kind = "Pick") {
             ; the current value's picture (or Mixed), then the chevron
             chev := this._Px(8)
             If (mixed) {
-               GDIp.CreateRectF(&rc, item.X + ins, item.Y + this._Px(17), item.W - 2 * ins - chev, this._Px(19))
-               GDIpText.DrawString(G, text, fList, fmtL, bValue, &rc)
+               GDIpText.DrawIn(G, text, fList, fmtL, bValue
+                  , item.X + ins, item.Y + this._Px(17), item.W - 2 * ins - chev, this._Px(19))
             } Else {
                R := { X: item.X + ins, Y: item.Y + this._Px(18), W: item.W - 2 * ins - chev - this._Px(2), H: this._Px(18) }
                StylePics.Draw(G, d, value, R, C.Value, this.Scale, 0, this._PicExtra(d))
@@ -2464,8 +2460,8 @@ Class ShapeBar extends DrawnBar {
             this._DrawChevron(G, item, C, ins, chev)
          } Else {
             chev := this._Px(8)
-            GDIp.CreateRectF(&rc, item.X + ins, item.Y + this._Px(17), item.W - 2 * ins - chev, this._Px(19))
-            GDIpText.DrawString(G, text, fList, fmtL, bValue, &rc)
+            GDIpText.DrawIn(G, text, fList, fmtL, bValue
+               , item.X + ins, item.Y + this._Px(17), item.W - 2 * ins - chev, this._Px(19))
             this._DrawChevron(G, item, C, ins, chev)
          }
       }
@@ -2564,8 +2560,8 @@ Class ShapeBar extends DrawnBar {
       If (item.HasOwnProp("Glyph")) {
          ; The ... button: the glyph in the text color (follows the light/dark theme)
          brush  := GDIp.BrushCreateSolid(this.Colors.Value)
-         GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
-         GDIpText.DrawString(Surf.G, item.Glyph, this._Font(this._Px(20), 1), this._Format(1, 1), brush, &rc)
+         GDIpText.DrawIn(Surf.G, item.Glyph, this._Font(this._Px(20), 1), this._Format(1, 1), brush
+            , item.X, item.Y, item.W, item.H)
          GDIp.DeleteBrush(brush)
          Return
       }
