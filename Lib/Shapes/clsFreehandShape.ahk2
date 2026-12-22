@@ -732,7 +732,10 @@ Class FreeHandShape extends commonShape {
             oPath.AddPathBSpline(pBuf, pBuf.Size // 8)
          else
             oPath.AddPathCurve(pBuf, pBuf.Size // 8)
-         oPath.WidenPath(this.pPrime)
+         ; Curves: rounded joins and a fine outline, or GDI+ now and then leaves out a stretch
+         ; of it (see LineShape.Startup). Straight segments keep their sharp corners.
+         GDIp.SetPenLineJoin(this.pPrime, UseLines ? 0 : 2)
+         oPath.WidenPath(this.pPrime, , 0.25)
          oPath.DrawPath(this.pOutline)
          If (this.shapeOpacity < 255) {
             oPath.SolidFillPath(this.blankBrush)
@@ -1002,7 +1005,8 @@ Class FreeHandShape extends commonShape {
                oPath.AddPathBSpline(this.pBuf, this.Added)
             else
                oPath.AddPathCurve(this.pBuf, this.Added)
-            oPath.WidenPath(this.Pen)
+            GDIp.SetPenLineJoin(this.Pen, UseLines ? 0 : 2)   ; as FreeHandShape.OutlinePoints
+            oPath.WidenPath(this.Pen, , 0.25)
             oPath.DrawPath(this.pOutline)
             If (this.shapeOpacity < 255) {
                oPath.SolidFillPath(this.blankBrush)
