@@ -624,6 +624,7 @@ Class Shapes {
          shapeStart.X := pressPoint.X, shapeStart.Y := pressPoint.Y
       Else
          MouseGetWindowPos(SnipObj.hWnd, &shapeStart.X, &shapeStart.Y)
+      press := shapeStart.Clone()   ; shapeStart can snap to another shape below
       SnipObj.GetPos(&winX, &winY, &winW, &winH)
       DPIFactor      := WinDPI(SnipObj.hWnd)/96
       snapGrid       := DPIFactor * 10
@@ -743,7 +744,7 @@ Class Shapes {
       ; The last frame's draw, to draw it again if the canvas has to grow at the end
       lastDraw := 0
       ; Freehand: box around every point so far
-      fhBox := { L: shapeStart.X, T: shapeStart.Y, R: shapeStart.X, B: shapeStart.Y }
+      fhBox := { L: press.X, T: press.Y, R: press.X, B: press.Y }
       ; Initialize loop variables
       mouseOld := shapeStart.Clone()
       ; Number of segments added (freehand)
@@ -774,6 +775,9 @@ Class Shapes {
          ; The pen cursor follows this stroke (its color and thickness can change below)
          If (newShape AND ShapeObj.Source = "FreeHand")
             Cursor.PenShape := ShapeObj, Cursor.RefreshPen()
+         ; The stroke starts where the button was pressed; the mouse is already past it
+         If (newShape AND ShapeObj.Source = "FreeHand")
+            ShapeObj.StartAt(press.X, press.Y)
          If (ResizeMode) {
             focusBorder.ShowFocus(ShapeObj.hWnd, True)
             ; Both owned by the snip: the canvas under the ring and its handles
