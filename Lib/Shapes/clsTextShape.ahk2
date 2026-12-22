@@ -342,8 +342,7 @@ Class TextShape extends CommonShape {
       ; AntiAliasGridFit for Text; turned text plain anti-aliased (grid fitting is for
       ; upright glyphs and spaces turned ones unevenly)
       GDIpText.SetTextRenderingHint(G, box ? 4 : L.Rendering)
-      GDIpText.SetStringFormatAlign(L.hFormat, this._Alignment = "Left" ? 0 : (this._Alignment = "Center" ? 1 : 2))
-      GDIpText.GdipSetStringFormatLineAlign(L.hFormat, 1) ; Vertical alignment is center
+      L.fontSet.Align(this._Alignment = "Left" ? 0 : (this._Alignment = "Center" ? 1 : 2), 1) ; Vertical alignment is center
       GDIp.GraphicsClear(G, 0)
       ; Draw in body coordinates (turned: about the body's centre)
       If (box)
@@ -354,10 +353,6 @@ Class TextShape extends CommonShape {
       If (L.tail)
          this._DrawTipGrab(G, L)
       this._DrawRotateGrab(G, L.bodyW / 2, -this.RotateGap)   ; above the body's top middle
-      ; Clean up the font objects
-      GDIpText.DeleteStringFormat(L.hFormat)
-      GDIpText.DeleteFont(L.hFont)
-      GDIpText.DeleteFontFamily(L.hFamily)
       Return { Surf: mySurf, X: win.X, Y: win.Y, win: win, bodyW: L.bodyW, bodyH: L.bodyH, box: box }
    }
 
@@ -655,18 +650,17 @@ Class TextShape extends CommonShape {
       fontSize  := TextShape.TagFontSize * Factor
       rgb       := Shapes.DefaultColor(Shapes.SHAPE_TAG) & 0xFFFFFF
       DPIFactor := WinDPI(hWnd) / 96
-      If NOT (hFamily := GDIpText.FontFamilyCreate(TextShape.TagFontName))
+      fontSet   := GDIpText.FontSet(TextShape.TagFontName, fontSize, TextShape.StyleCode(TextShape.TagFontStyle), 0x00004004)
+      If NOT fontSet.hFamily
          Return 0
-      hFont   := GDIpText.FontCreate(hFamily, fontSize, TextShape.StyleCode(TextShape.TagFontStyle))
-      hFormat := GDIpText.StringFormatCreate(0x00004004)
-      GDIpText.SetStringFormatTrimming(hFormat, 0)
+      GDIpText.SetStringFormatTrimming(fontSet.hFormat, 0)
       ; Measure as _Layout does: a Graphics on the window's DC (its DPI turns points into
       ; pixels), the format's default alignment
       isdc := GDI.GetDC(hWnd)
       Gm   := GDIp.GraphicsFromHDC(isdc)
       GDIpText.SetTextRenderingHint(Gm, 3)
       GDIp.CreateRectF(&RCWin, 0, 0, 4096, 4096)
-      RC  := GDIpText.MeasureString(Gm, label, hFont, hFormat, RCWin, &Lines)
+      RC  := GDIpText.MeasureString(Gm, label, fontSet.hFont, fontSet.hFormat, RCWin, &Lines)
       dpi := GDIp.GetDpiY(Gm)
       GDIp.DeleteGraphics(Gm)
       GDI.ReleaseDC(isdc, hWnd)
@@ -683,19 +677,15 @@ Class TextShape extends CommonShape {
          GDIp.SetSmoothingMode(G, 4)
          GDIp.SetCompositingQuality(G, 5)
          GDIpText.SetTextRenderingHint(G, 3)
-         GDIpText.SetStringFormatAlign(hFormat, 1)
-         GDIpText.GdipSetStringFormatLineAlign(hFormat, 1)
+         fontSet.Align(1, 1)
          fillBrush := GDIp.BrushCreateSolid((TextShape.TCOpacity << 24) | rgb)
          TextShape.PaintTagCircle(G, fillBrush, RC.X1 + pad, RC.Y1 + pad, side, side, bw
             , TextShape.TagBorderARGB(TextShape.TagBDColor, TextShape.TagBDOpacity, rgb))
          GDIp.DeleteBrush(fillBrush)
          GDIp.CreateRectF(&RCText, RC.X1 + pad, RC.Y1 + pad, side, side)
-         TextShape.PaintTagLabel(G, label, hFont, hFormat, rgb, &RCText)
+         TextShape.PaintTagLabel(G, label, fontSet.hFont, fontSet.hFormat, rgb, &RCText)
          GDIp.DeleteGraphics(G)
       }
-      GDIpText.DeleteStringFormat(hFormat)
-      GDIpText.DeleteFont(hFont)
-      GDIpText.DeleteFontFamily(hFamily)
       Return pB
    }
 
@@ -883,7 +873,7 @@ Class TextShape extends CommonShape {
 
    /**
     * Create the font objects, measure the text and compute the body geometry.
-    * Caller must delete L.hFormat, L.hFont and L.hFamily.
+    * The font objects (L.fontSet) are freed when the layout goes out of scope.
     * @returns {Object|Integer} Layout object, or 0 if the font is invalid or there is no text
     */
    _Layout() {
@@ -899,29 +889,26 @@ Class TextShape extends CommonShape {
       DPI := WinDPI(this.hWnd)
       this.DPIFactor := DPI / 96
 
-      isdc   := GDI.GetDC(this.GUI.hWnd) ; 0 or hwnd, doesn't seem to matter
-      G      := GDIp.GraphicsFromHDC(isdc)
-      GDIpText.SetTextRenderingHint(G, Rendering := 3) ; 5 causes color issues on small text
       ;-------------------------------------------------------------------
       ; Create the necessary Font Info
       ;-------------------------------------------------------------------
-      hFamily := GDIpText.FontFamilyCreate(this._fontName) ; , IFC
-      If ( NOT hFamily) {
-         GDIp.DeleteGraphics(G), GDI.ReleaseDC(isdc, this.GUI.hWnd)
-         MsgBox("Invalid Font " this._fontName)
-         Return 0
-      } else If ( NOT IsNumber(this._fontSize)) {
-         GDIp.DeleteGraphics(G), GDI.ReleaseDC(isdc, this.GUI.hWnd)
-         GDIpText.DeleteFontFamily(hFamily)
+      If ( NOT IsNumber(this._fontSize)) {
          MsgBox("Invalid Font Size " this._fontSize)
          Return 0
       }
       StyleCode := TextShape.StyleCode(this._fontStyle)
-      hFont     := GDIpText.FontCreate(hFamily, this._fontSize, StyleCode)
       ; NOTE - unicode doesn't display as a font fallback, only works with Segoe emoji
       ; GDI DrawText will, but have opacity issues with it currently
-      hFormat   := GDIpText.StringFormatCreate(FormatStyle := 0x00004004) ; 0x0000400 0x80000400
-      GDIpText.SetStringFormatTrimming(hFormat, 0)
+      fontSet   := GDIpText.FontSet(this._fontName, this._fontSize, StyleCode, 0x00004004) ; 0x0000400 0x80000400
+      If ( NOT fontSet.hFamily) {
+         MsgBox("Invalid Font " this._fontName)
+         Return 0
+      }
+      GDIpText.SetStringFormatTrimming(fontSet.hFormat, 0)
+
+      isdc   := GDI.GetDC(this.GUI.hWnd) ; 0 or hwnd, doesn't seem to matter
+      G      := GDIp.GraphicsFromHDC(isdc)
+      GDIpText.SetTextRenderingHint(G, Rendering := 3) ; 5 causes color issues on small text
       ;-------------------------------------------------------------------
       ; Measure required window size to bound the text, used to create
       ; DIB Section in the next step, overall bound will be the GUI size
@@ -930,17 +917,13 @@ Class TextShape extends CommonShape {
       ; NOTE - Maximum width of text rectangle will be Snip width.
       GDIp.CreateRectF(&RCWin, 0, 0, Width, Height)
       ; Don't specify alignment, use top/left
-      RCTextF := GDIpText.MeasureString(G, this._Text, hFont, hFormat, RCWin, &Lines)
+      RCTextF := GDIpText.MeasureString(G, this._Text, fontSet.hFont, fontSet.hFormat, RCWin, &Lines)
       emWorld := this._fontSize * GDIp.GetDpiY(G) / 72   ; the font's em in G's pixels (points -> px)
       GDIp.DeleteGraphics(G)
       GDI.ReleaseDC(isdc, this.GUI.hWnd)
 
       If (Lines == 0) {
          qTrayTip("No text to draw")
-         ; Unwind
-         GDIpText.DeleteStringFormat(hFormat)
-         GDIpText.DeleteFont(hFont)
-         GDIpText.DeleteFontFamily(hFamily)
          Return 0
       }
       ;----------------------------------------------------------------------
@@ -1019,7 +1002,7 @@ Class TextShape extends CommonShape {
             If (this.FillOutline = "None")
                pad.l := pad.r := pad.t := pad.b := 0
             Else {
-               box := this._FitBox(hFamily, StyleCode, emWorld, hFormat, txt, Lines)
+               box := this._FitBox(fontSet.hFamily, StyleCode, emWorld, fontSet.hFormat, txt, Lines)
                If (this.FillOutline = "Ellipse") {
                   ; Smallest ellipse around the box: scaled by Sqrt(2) so its corners
                   ; touch the ellipse, centred on it, plus the gap
@@ -1054,7 +1037,7 @@ Class TextShape extends CommonShape {
       ; Always add an extra line for the editor
       this.EditHeight := (txt.H + txt.LH) / this.DPIFactor * 1.05
       Return {
-         hFamily: hFamily, hFont: hFont, hFormat: hFormat, StyleCode: StyleCode, Rendering: Rendering,
+         fontSet: fontSet, StyleCode: StyleCode, Rendering: Rendering,
          RCTextF: RCTextF, txt: txt, pad: pad, ahLen: ahLen, Inset: Inset, gap: gap,
          outlineThickness: outlineThickness, outlineOpacity: outlineOpacity, tagBorder: tagBW,
          ; Body size: the text rectangle plus the shape's own padding
@@ -1125,8 +1108,8 @@ Class TextShape extends CommonShape {
    _DrawBody(G, L, mySurf, win) {
       RCTextF          := L.RCTextF
       txt              := L.txt
-      hFormat          := L.hFormat
-      hFont            := L.hFont
+      hFormat          := L.fontSet.hFormat
+      hFont            := L.fontSet.hFont
       outlineThickness := L.outlineThickness
       outlineOpacity   := L.outlineOpacity
       bodyW            := L.bodyW
@@ -1287,7 +1270,7 @@ Class TextShape extends CommonShape {
             GDIp.SetPenLineJoin(outlinePen, 2) ; Rounded, avoid spikes
             ; Write the outline text first
             Path := GDIp.CreatePath(0)
-            res  := GDIpText.AddPathString(Path, this._Text, -1, L.hFamily, L.StyleCode, emVal, &RCTextF, hFormat)
+            res  := GDIpText.AddPathString(Path, this._Text, -1, L.fontSet.hFamily, L.StyleCode, emVal, &RCTextF, hFormat)
             res  := GDIp.DrawPath(G, outlinePen, Path)    ; outside
             ; We now have the outside shape in the G graphics
             ; If we want to blur it then shrink/expand the outline part
@@ -1831,6 +1814,50 @@ Class TextShape extends CommonShape {
  * Wraps GDI+ string drawing, measuring, font, and format DllCall operations.
  */
 Class GDIpText {
+
+   /**
+    * A font family, a font and a string format made together and freed together, when the
+    * last reference goes (end of the function, an early return, an error). An unknown font
+    * name leaves hFamily and hFont 0: check hFamily.
+    */
+   Class FontSet {
+      hFamily := 0
+      hFont   := 0
+      hFormat := 0
+      /**
+       * @param {String} name - font family name
+       * @param {Number} size - in units
+       * @param {Integer} [style=0] - see FontCreate (0 = normal, 1 = bold, 2 = italic...)
+       * @param {Integer} [flags=0] - StringFormatFlags, see StringFormatCreate
+       * @param {Integer} [units=3] - see FontCreate (3 = points, 2 = pixels)
+       */
+      __New(name, size, style := 0, flags := 0, units := 3) {
+         If NOT (this.hFamily := GDIpText.FontFamilyCreate(name))
+            Return
+         this.hFont   := GDIpText.FontCreate(this.hFamily, size, style, units)
+         this.hFormat := GDIpText.StringFormatCreate(flags)
+      }
+      /**
+       * Align the text in the rectangle it is drawn in
+       * @param {Integer} horizontal - 0 near (left), 1 center, 2 far (right)
+       * @param {Integer} [vertical=0] - the same: 0 top, 1 center, 2 bottom
+       */
+      Align(horizontal, vertical := 0) {
+         GDIpText.SetStringFormatAlign(this.hFormat, horizontal)
+         GDIpText.GdipSetStringFormatLineAlign(this.hFormat, vertical)
+      }
+      /**
+       * Free the format and the font, then the family
+       */
+      __Delete() {
+         If (this.hFormat)
+            GDIpText.DeleteStringFormat(this.hFormat)
+         If (this.hFont)
+            GDIpText.DeleteFont(this.hFont)
+         If (this.hFamily)
+            GDIpText.DeleteFontFamily(this.hFamily)
+      }
+   }
 
    ;#####################################################################################
 
@@ -2473,11 +2500,10 @@ Class shortText {
     */
    __New(G) {
       GDIpText.SetTextRenderingHint(G, Rendering := 3)
-      this.hFamily   := GDIpText.FontFamilyCreate("Segoe UI")
-      this.hFont     := GDIpText.FontCreate(this.hFamily, 12)
-      this.hFormat   := GDIpText.StringFormatCreate(FormatStyle := 0x80004000) ; 0x0000400 0x80000400
-      this.textBrush := GDIp.BrushCreateSolid(0xFFF0F0F0)
-      this.fillBrush := GDIp.BrushCreateSolid(0x80000000)
+      ; These free themselves with this object
+      this.fontSet   := GDIpText.FontSet("Segoe UI", 12, 0, 0x80004000) ; 0x0000400 0x80000400
+      this.textBrush := GDIp.SolidBrush(0xFFF0F0F0)
+      this.fillBrush := GDIp.SolidBrush(0x80000000)
       this.G         := G
    }
    /**
@@ -2492,25 +2518,14 @@ Class shortText {
       cMode := GDIp.GetCompositingMode(this.G)
       GDIp.SetCompositingMode(this.G, 0)              ; Blend with existing
       GDIp.CreateRectF(&RCWin, 0, 0, 500, 100)
-      RCText    := GDIpText.MeasureString(this.G, text, this.hFont, this.hFormat, RCWin)
+      RCText    := GDIpText.MeasureString(this.G, text, this.fontSet.hFont, this.fontSet.hFormat, RCWin)
       W         := RCText.W
       H         := RCText.H
       ; desired screen coordinate with needed text w/h offset by height (bottom alignment)
       RCText.Init(X, Y - H, W, H)
       GDIp.FillRectangle(this.G, this.fillBrush, X, Y - H, W, H)
-      GDIpText.DrawString(this.G, text , this.hFont, this.hFormat, this.textBrush, &RCText)
+      GDIpText.DrawString(this.G, text, this.fontSet.hFont, this.fontSet.hFormat, this.textBrush, &RCText)
       GDIp.SetCompositingMode(this.G, cMode)              ; Replace existing
       Return {X: X, Y: Y - H, W: W, H: H}
    }
-   /**
-    * Release all GDI+ resources created by this instance
-    */
-   __Delete() {
-      GDIp.DeleteBrush(this.textBrush)
-      GDIp.DeleteBrush(this.fillBrush)
-      GDIpText.DeleteStringFormat(this.hFormat)
-      GDIpText.DeleteFont(this.hFont)
-      GDIpText.DeleteFontFamily(this.hFamily)
-   }
-
 }
