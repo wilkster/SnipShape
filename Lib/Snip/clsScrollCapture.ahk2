@@ -46,8 +46,8 @@
 #include ..\Core\libMisc.ahk2
 #include ..\Graphics\clsGDIp.ahk2
 #include ..\Graphics\clsBitmap.ahk2
-#include ..\UI\clsDrawnBar.ahk2
-Class ScrollCapture extends DrawnBar {
+#include ..\UI\clsRegionBar.ahk2
+Class ScrollCapture extends RegionBar {
    ; Tallest picture made (px). The snip window is one layered window the size of its
    ; picture, and Windows/DWM limits it to about 16K; see Reference.md "Scrolling capture".
    Static MaxHeight := 16384
@@ -78,7 +78,6 @@ Class ScrollCapture extends DrawnBar {
    Static MapWidth   := 120
 
    Static Active    := false
-   Static Region    := 0       ; screen area grabbed {X, Y, W, H}
    Static _prev     := 0       ; last accepted frame (hBitmap)
    Static _strips   := []      ; [{hBmp, H}] in order
    Static _total    := 0       ; rows in _strips
@@ -95,7 +94,6 @@ Class ScrollCapture extends DrawnBar {
    Static _grabs    := 0       ; frames accepted (the first one too)
    Static _msg      := ""      ; what the last grab did
    Static _scratch  := 0       ; ScrollMatch scratch Buffer
-   Static _ring     := 0       ; ring Gui
    Static _source   := ""      ; window under the region at Begin (history file name)
    Static _busy     := false
    Static _auto     := false   ; Auto grab on for this capture
@@ -510,9 +508,7 @@ Class ScrollCapture extends DrawnBar {
       this._pending := false
       this._FreeStrips()
       this._scratch := 0
-      If (this._ring)
-         this._ring.Destroy()
-      this._ring := 0
+      this._DestroyRing()
       If (this._map)
          this._map.Destroy()
       this._map := 0, this._mapBox := 0, this._mapKey := ""
@@ -743,18 +739,6 @@ Class ScrollCapture extends DrawnBar {
    ; Ring around the region
    ;----------------------------------------------------------------------
    /**
-    * Make and show the ring window just outside the region
-    */
-   Static _ShowRing() {
-      t := Max(2, Round(3 * this.Scale))
-      R := this.Region
-      ; Layered, click-through (WS_EX_TRANSPARENT), no focus; the inside is clear
-      this._ring := Gui("-Caption +E0x80000 +E0x20 +E0x08000000 +ToolWindow +AlwaysOnTop -DPIScale")
-      SetWindowExcludeFromCapture(this._ring.hWnd)
-      this._ring.Show(Format("NA x{} y{} w{} h{}", R.X - t, R.Y - t, R.W + 2 * t, R.H + 2 * t))
-      this._DrawRing()
-   }
-   /**
     * Region rows of the overlap ticks: a quarter (OverlapTick) of the band in from its top
     * (scrolling down) and/or from its bottom (scrolling up)
     * @returns {Array}
@@ -784,27 +768,7 @@ Class ScrollCapture extends DrawnBar {
       If (key = this._ticks)
          Return
       this._ticks := key
-      t := Max(2, Round(3 * this.Scale))
-      R := this.Region
-      rw := R.W + 2 * t, rh := R.H + 2 * t
-      Surf := DIBSurface(rw, rh, this._ring.hWnd)
-      Surf.GraphicsClear(0)
-      brush := GDIp.BrushCreateSolid(color)
-      GDIp.FillRectangle(Surf.G, brush, 0, 0, rw, t)
-      GDIp.FillRectangle(Surf.G, brush, 0, rh - t, rw, t)
-      GDIp.FillRectangle(Surf.G, brush, 0, t, t, rh - 2 * t)
-      GDIp.FillRectangle(Surf.G, brush, rw - t, t, t, rh - 2 * t)
-      ; Overlap ticks pointing in from both sides (inside the region, but the window is left
-      ; out of captures by WDA_EXCLUDEFROMCAPTURE)
-      tickL := 5 * t
-      For y In rows {
-         tickY := t + y - t // 2
-         GDIp.FillRectangle(Surf.G, brush, t, tickY, tickL, t)
-         GDIp.FillRectangle(Surf.G, brush, rw - t - tickL, tickY, tickL, t)
-      }
-      GDIp.DeleteBrush(brush)
-      Surf.UpdateLayer(R.X - t, R.Y - t)
-      Surf := ""
+      this._PaintRing(color, rows)
    }
    /**
     * The mouse is inside the region (right-click there grabs)
@@ -983,101 +947,55 @@ Class ScrollCapture extends DrawnBar {
    ; Control bar
    ;----------------------------------------------------------------------
    /**
-    * Bar buttons (Items) and size (BarW, BarH); the text starts at _textX
+    * Bar buttons and size
     */
    Static _Layout() {
-      pad := this._Px(6), bh := this._Px(26)
-      this.Items := []
-      x := pad
-      For btn In [["Grab", 56, "Grab a frame (right-click or Space in the area)"],
-                  ["Auto", 56, "Grab by itself when the view stops moving (on/off)"],
-                  ["Redo", 56, "Start over from the view now (scroll to where it should start first)"],
-                  ["Done", 56, "Make the snip (Enter)"], ["Cancel", 60, "Stop without a snip (Esc)"]] {
-         w := this._Px(btn[2])
-         this.Items.Push({ Kind: btn[1], X: x, Y: pad, W: w, H: bh, Tip: btn[3] })
-         x += w + this._Px(4)
-      }
-      this._textX := x + this._Px(4)
-      this.BarW := this._textX + this._Px(390)
-      this.BarH := bh + 2 * pad
+      this._LayoutButtons([["Grab", 56, "Grab a frame (right-click or Space in the area)"],
+         ["Auto", 56, "Grab by itself when the view stops moving (on/off)"],
+         ["Redo", 56, "Start over from the view now (scroll to where it should start first)"],
+         ["Done", 56, "Make the snip (Enter)"], ["Cancel", 60, "Stop without a snip (Esc)"]], 4, 390)
    }
    /**
-    * Show the bar below the region, else above it, else inside its bottom edge; on the
-    * region's monitor
+    * Auto shows whether it is on; Done is the main button
+    * @param {Object} item - from Items
+    * @returns {Object} see RegionBar._ButtonLook
     */
-   Static _Place() {
-      R := this.Region, t := Max(2, Round(3 * this.Scale)), gap := this._Px(6)
-      wa := MonAreaOfRect(R)   ; work area
-      Y := R.Y + R.H + t + gap
-      If (Y + this.BarH > wa.Y2)
-         Y := R.Y - t - gap - this.BarH
-      If (Y < wa.Y)
-         Y := R.Y + R.H - this.BarH - gap
-      X := Max(wa.X, Min(R.X - t, wa.X2 - this.BarW))
-      this._Render(X, Y, true)
+   Static _ButtonLook(item) {
+      autoOn := item.Kind = "Auto" AND this._auto, main := item.Kind = "Done"
+      Return { Label: autoOn ? "Auto ✓" : item.Kind, Bold: main OR autoOn, Accent: main, On: autoOn }
    }
    /**
-    * Draw the bar (DrawnBar calls it): buttons, height so far, overlap meter, last message
-    * @returns {DIBSurface} the drawn surface (DrawnBar puts it on the window)
+    * Status: height so far, overlap meter, last message
+    * @param {Object} D - see RegionBar._DrawStatus
     */
-   Static Draw() {
-      C    := this.Colors
-      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
-      G    := Surf.G
-      Surf.GraphicsClear(0)
-      GDIpText.SetTextRenderingHint(G, 3)
-      this._DrawBack(G, this._Px(6))
-      brushes := GDIp.Brushes()
-      bHover := brushes.Add(C.Hover), bTitle := brushes.Add(C.Title), bValue := brushes.Add(C.Value)
-      bAccent := brushes.Add(C.Accent), bBtn := brushes.Add((C.Track & 0xFFFFFF) | 0x50000000)
-      font   := this._Font(this._Px(12))
-      fontB  := this._Font(this._Px(12), 1)   ; bold
-      fmtC   := this._Format(1, 1)            ; centered
-      fmtL   := this._Format(0, 1, 3)         ; left, ellipsis
-      bAutoOn := brushes.Add((C.Accent & 0xFFFFFF) | 0x60000000)
-      For idx, item In this.Items {
-         back := idx = this._hover ? bHover : (item.Kind = "Auto" AND this._auto) ? bAutoOn : bBtn
-         GDIp.FillRoundedRectangle(G, back, item.X, item.Y, item.W, item.H, this._Px(4))
-         GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
-         label := item.Kind = "Auto" ? (this._auto ? "Auto ✓" : "Auto") : item.Kind
-         bold := item.Kind = "Done" OR (item.Kind = "Auto" AND this._auto)
-         GDIpText.DrawString(G, label, bold ? fontB : font, fmtC, item.Kind = "Done" ? bAccent : bValue, &rc)
-      }
+   Static _DrawStatus(D) {
+      G := D.G
       ; Height so far (the frame alone before the first match), then the last grab's news
       text := Min(this._Height(), this.MaxHeight) " px"
       tw := this._Px(64)
       GDIp.CreateRectF(&rc, this._textX, 0, tw, this.BarH)
-      GDIpText.DrawString(G, text, fontB, fmtL, bValue, &rc)
+      GDIpText.DrawString(G, text, D.Bold, D.Left, D.Value, &rc)
       ; Overlap meter: a colored pill while the view is away from the last grab, else
       ; "Ready" on the bar's background (nothing moved: scroll on)
       mx := this._textX + tw, mw := this._Px(86)
       pad := this._Px(6)
       GDIp.CreateRectF(&rc, mx, pad, mw, this.BarH - 2 * pad)
       If IsObject(this._meter) {
-         bMeter := brushes.Add(this._meter.Color)
+         bMeter := D.Brushes.Add(this._meter.Color)
          GDIp.FillRoundedRectangle(G, bMeter, mx, pad, mw, this.BarH - 2 * pad, this._Px(4))
-         GDIpText.DrawString(G, this._meter.Text, fontB, fmtC, brushes.Add(0xFFFFFFFF), &rc)
+         GDIpText.DrawString(G, this._meter.Text, D.Bold, D.Center, D.Brushes.Add(0xFFFFFFFF), &rc)
       } Else
-         GDIpText.DrawString(G, "Ready", fontB, fmtC, bValue, &rc)
+         GDIpText.DrawString(G, "Ready", D.Bold, D.Center, D.Value, &rc)
       mx += mw + this._Px(8)
       GDIp.CreateRectF(&rc, mx, 0, this.BarW - mx - this._Px(6), this.BarH)
-      GDIpText.DrawString(G, this._msg, font, fmtL, bTitle, &rc)
-      GDIp.Flush(G)
-      Return Surf
+      GDIpText.DrawString(G, this._msg, D.Font, D.Left, D.Title, &rc)
    }
    /**
-    * Left button (Snips.WM_LBUTTONDOWN): a button on release over it, else drag the bar
+    * A button was clicked
+    * @param {String} kind
     */
-   Static Click() {
-      idx := this._MouseItem(&x, &y)
-      If NOT idx {
-         this._DragBar()
-         Return
-      }
-      KeyWait("LButton")
-      If (this._MouseItem(&x, &y) != idx)
-         Return
-      Switch this.Items[idx].Kind {
+   Static _Press(kind) {
+      Switch kind {
          Case "Grab":   this.Grab()
          Case "Auto":   this.ToggleAuto()
          Case "Redo":   this.Redo()

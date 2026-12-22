@@ -43,7 +43,7 @@
 #include ..\..\Graphics\clsBitmap.ahk2
 #include ..\..\Graphics\clsMCode.ahk2
 #include ..\..\Graphics\clsClipboard.ahk2
-#include ..\..\UI\clsDrawnBar.ahk2
+#include ..\..\UI\clsRegionBar.ahk2
 #include clsWICGif.ahk2
 #include clsMFMp4.ahk2
 
@@ -102,7 +102,7 @@ Struct RecShared {
    bltMaxUs    : Int32
 }
 
-Class Recorder extends DrawnBar {
+Class Recorder extends RegionBar {
    ; [Recorder] settings (the Recording page in Settings)
    Static Fps        := Integer(IniReadValue("Recorder", "Frames Per Second", 10))
    Static ShowCursor := Integer(IniReadValue("Recorder", "Show Cursor", 1))
@@ -117,7 +117,6 @@ Class Recorder extends DrawnBar {
 
    Static State     := ""      ; "" = idle, "Rec" = recording (paused too), "Done" = saved
    Static Paused    := false
-   Static Region    := 0       ; screen area recorded {X, Y, W, H}
    Static FileName  := ""      ; the file being written / just saved
    Static _mode     := 0       ; SnipMode for SelectScreenRegion (AddOns.AddRegionMode)
    Static _enc      := 0       ; encoder: WICGif or MFMp4
@@ -137,7 +136,6 @@ Class Recorder extends DrawnBar {
    Static _pauseQ   := 0       ; QueryPerformanceCounter when paused
    Static _writtenCs := 0      ; 1/100 s of frames written so far
    Static _lastSec  := -1      ; second shown on the bar
-   Static _ring     := 0
    Static _doneTimer := 0
    Static _seconds  := 0       ; length of the saved recording
    Static _cap      := 0       ; RecStart routine (-1 = failed to load)
@@ -435,9 +433,7 @@ Class Recorder extends DrawnBar {
             GDI.DeleteObject(this._sh.chbm)
       }
       this._sh := 0, this._prev := 0, this._pend := 0, this._scaleBufs := 0
-      If (this._ring)
-         this._ring.Destroy()
-      this._ring := 0
+      this._DestroyRing()
       DllCall("ole32\CoFreeUnusedLibrariesEx", UInt32, 0, UInt32, 0)
       DllCall("psapi\EmptyWorkingSet", IntPtr, -1)
    }
@@ -729,124 +725,59 @@ Class Recorder extends DrawnBar {
    ; Ring and bar
    ;----------------------------------------------------------------------
    /**
-    * Make and show the ring window just outside the region
-    */
-   Static _ShowRing() {
-      t := Max(2, Round(3 * this.Scale))
-      R := this.Region
-      ; Layered, click-through (WS_EX_TRANSPARENT), no focus; the inside is clear
-      this._ring := Gui("-Caption +E0x80000 +E0x20 +E0x08000000 +ToolWindow +AlwaysOnTop -DPIScale")
-      SetWindowExcludeFromCapture(this._ring.hWnd)
-      this._ring.Show(Format("NA x{} y{} w{} h{}", R.X - t, R.Y - t, R.W + 2 * t, R.H + 2 * t))
-      this._DrawRing()
-   }
-   /**
     * Draw the ring: red while recording, amber while paused
     */
    Static _DrawRing() {
-      If NOT this._ring
-         Return
-      t := Max(2, Round(3 * this.Scale))
-      R := this.Region
-      rw := R.W + 2 * t, rh := R.H + 2 * t
-      Surf := DIBSurface(rw, rh, this._ring.hWnd)
-      Surf.GraphicsClear(0)
-      brush := GDIp.BrushCreateSolid(this.Paused ? this.RingColors.Paused : this.RingColors.Rec)
-      GDIp.FillRectangle(Surf.G, brush, 0, 0, rw, t)
-      GDIp.FillRectangle(Surf.G, brush, 0, rh - t, rw, t)
-      GDIp.FillRectangle(Surf.G, brush, 0, t, t, rh - 2 * t)
-      GDIp.FillRectangle(Surf.G, brush, rw - t, t, t, rh - 2 * t)
-      GDIp.DeleteBrush(brush)
-      Surf.UpdateLayer(R.X - t, R.Y - t)
-      Surf := ""
+      If (this._ring)
+         this._PaintRing(this.Paused ? this.RingColors.Paused : this.RingColors.Rec)
    }
    /**
-    * Bar buttons (Items) and size (BarW, BarH) for the state; the text starts at _textX
+    * Bar buttons and size for the state
     */
    Static _Layout() {
-      pad := this._Px(6), bh := this._Px(26)
-      this.Items := []
-      x := pad
       btns := this.State = "Done"
          ? [["Open", 56, "Open the recording"], ["Folder", 60, "Show it in its folder"],
             ["Copy", 56, "Copy the file, to paste it into a chat, mail or folder"], ["Close", 56, "Close this bar (Esc)"]]
          : [["Pause", 68, HotKeys.Label("Pause or resume ({RecordPause}); paused time isn't recorded")],["Stop", 56, "Stop and save the recording (Esc)"],
             ["Cancel", 60, "Stop without saving"]]
-      For btn In btns {
-         w := this._Px(btn[2])
-         this.Items.Push({ Kind: btn[1], X: x, Y: pad, W: w, H: bh, Tip: btn[3] })
-         x += w + this._Px(4)
-      }
-      this._textX := x + this._Px(6)
-      this.BarW := this._textX + this._Px(this.State = "Done" ? 300 : 230)
-      this.BarH := bh + 2 * pad
+      this._LayoutButtons(btns, 6, this.State = "Done" ? 300 : 230)
    }
    /**
-    * Show the bar below the region, else above it, else inside its bottom edge; on the
-    * region's monitor
+    * Pause reads Resume while paused; Stop and Open are the main buttons
+    * @param {Object} item - from Items
+    * @returns {Object} see RegionBar._ButtonLook
     */
-   Static _Place() {
-      R := this.Region, t := Max(2, Round(3 * this.Scale)), gap := this._Px(6)
-      wa := MonAreaOfRect(R)   ; work area
-      Y := R.Y + R.H + t + gap
-      If (Y + this.BarH > wa.Y2)
-         Y := R.Y - t - gap - this.BarH
-      If (Y < wa.Y)
-         Y := R.Y + R.H - this.BarH - gap
-      X := Max(wa.X, Min(R.X - t, wa.X2 - this.BarW))
-      If (this.hWnd AND IsWindowVisible(this.hWnd))
-         this.gui.Move(X, Y, this.BarW, this.BarH)
-      this._Render(X, Y, true)
+   Static _ButtonLook(item) {
+      main := item.Kind = "Stop" OR item.Kind = "Open"
+      Return { Label: item.Kind = "Pause" AND this.Paused ? "Resume" : item.Kind, Bold: main, Accent: main, On: false }
    }
    /**
-    * Draw the bar (DrawnBar calls it): buttons, then the time, size and frames, or the
-    * saved file
-    * @returns {DIBSurface} the drawn surface
+    * Status: the time, size and frames, or the saved file
+    * @param {Object} D - see RegionBar._DrawStatus
     */
-   Static Draw() {
-      C    := this.Colors
-      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
-      G    := Surf.G
-      Surf.GraphicsClear(0)
-      GDIpText.SetTextRenderingHint(G, 3)
-      this._DrawBack(G, this._Px(6))
-      brushes := GDIp.Brushes()
-      bHover := brushes.Add(C.Hover), bTitle := brushes.Add(C.Title), bValue := brushes.Add(C.Value)
-      bAccent := brushes.Add(C.Accent), bBtn := brushes.Add((C.Track & 0xFFFFFF) | 0x50000000)
-      font  := this._Font(this._Px(12))
-      fontB := this._Font(this._Px(12), 1)
-      fmtC  := this._Format(1, 1)
-      fmtL  := this._Format(0, 1, 3)
-      For idx, item In this.Items {
-         GDIp.FillRoundedRectangle(G, idx = this._hover ? bHover : bBtn, item.X, item.Y, item.W, item.H, this._Px(4))
-         GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
-         label := item.Kind = "Pause" AND this.Paused ? "Resume" : item.Kind
-         main := item.Kind = "Stop" OR item.Kind = "Open"
-         GDIpText.DrawString(G, label, main ? fontB : font, fmtC, main ? bAccent : bValue, &rc)
-      }
+   Static _DrawStatus(D) {
+      G := D.G
       x := this._textX
       If (this.State = "Done") {
          SplitPath(this.FileName, &name)
          size := ""
          Try size := this._SizeText(FileGetSize(this.FileName))
          GDIp.CreateRectF(&rc, x, 0, this.BarW - x - this._Px(6), this.BarH)
-         GDIpText.DrawString(G, Format("Saved {:.1f} s, {}: {}", this._seconds, size, name), font, fmtL, bTitle, &rc)
+         GDIpText.DrawString(G, Format("Saved {:.1f} s, {}: {}", this._seconds, size, name), D.Font, D.Left, D.Title, &rc)
       } Else {
          ; Red dot (amber while paused), time, size so far, frames written
-         d := this._Px(10)
-         dot := brushes.Add(this.Paused ? this.RingColors.Paused : this.RingColors.Rec)
-         GDIp.FillEllipse(G, dot, x, (this.BarH - d) // 2, d, d)
-         x += d + this._Px(6)
+         dotW := this._Px(10)
+         dot := D.Brushes.Add(this.Paused ? this.RingColors.Paused : this.RingColors.Rec)
+         GDIp.FillEllipse(G, dot, x, (this.BarH - dotW) // 2, dotW, dotW)
+         x += dotW + this._Px(6)
          secs := Max(0, this._Now()) // 1000
          size := ""
          Try size := this._SizeText(FileGetSize(this.FileName))
          text := Format("{}:{:02}  {}  {} frames{}", secs // 60, Mod(secs, 60), size
             , this._enc ? this._enc.Frames : 0, this.Paused ? "  (paused)" : "")
          GDIp.CreateRectF(&rc, x, 0, this.BarW - x - this._Px(6), this.BarH)
-         GDIpText.DrawString(G, text, fontB, fmtL, bValue, &rc)
+         GDIpText.DrawString(G, text, D.Bold, D.Left, D.Value, &rc)
       }
-      GDIp.Flush(G)
-      Return Surf
    }
    /**
     * A file size for the bar: "850 KB", "1.2 MB"
@@ -855,18 +786,11 @@ Class Recorder extends DrawnBar {
     */
    Static _SizeText(bytes) => bytes < 1048576 ? Round(bytes / 1024) " KB" : Format("{:.1f} MB", bytes / 1048576)
    /**
-    * Left button (Snips.WM_LBUTTONDOWN): a button on release over it, else drag the bar
+    * A button was clicked
+    * @param {String} kind
     */
-   Static Click() {
-      idx := this._MouseItem(&x, &y)
-      If NOT idx {
-         this._DragBar()
-         Return
-      }
-      KeyWait("LButton")
-      If (this._MouseItem(&x, &y) != idx)
-         Return
-      Switch this.Items[idx].Kind {
+   Static _Press(kind) {
+      Switch kind {
          Case "Pause":  this.Pause()
          Case "Stop":   this.Stop()
          Case "Cancel": this.Cancel()

@@ -1,0 +1,190 @@
+#Requires AutoHotkey v2.1-
+/************************************************************************
+ * @description RegionBar: a DrawnBar that works on a region of the live screen (scrolling
+ * capture, recorder): a colored ring just outside the region and a bar of buttons next to
+ * it, with status text to their right.
+ *
+ * A subclass (static) sets Region and Scale, then _ShowRing, _InitBar, _Layout, _Place, and
+ * _DestroyRing, _DestroyBar at the end. It gives:
+ *   - _DrawRing(): calls _PaintRing with the color (and tick rows)
+ *   - _Layout(): calls _LayoutButtons with its buttons
+ *   - _ButtonLook(item): label and state of a button, when it isn't just its Kind
+ *   - _DrawStatus(D): what is right of the buttons, from _textX on
+ *   - _Press(kind): a button was clicked
+ * @file clsRegionBar.ahk2
+ * @author Tom Wilkason
+ * @date 2026-12-22
+ ***********************************************************************/
+#include ..\Core\libMisc.ahk2
+#include ..\Graphics\clsGDIp.ahk2
+#include ..\Graphics\clsBitmap.ahk2
+#include clsDrawnBar.ahk2
+Class RegionBar extends DrawnBar {
+   Static Region := 0       ; screen area {X, Y, W, H}
+   Static _ring  := 0       ; ring Gui
+   Static _textX := 0       ; where the status text starts (_LayoutButtons)
+
+   ;----------------------------------------------------------------------
+   ; Ring
+   ;----------------------------------------------------------------------
+   /**
+    * Thickness of the ring in pixels
+    * @type {Integer}
+    */
+   Static _RingWidth => Max(2, Round(3 * this.Scale))
+   /**
+    * Make and show the ring window just outside the region
+    */
+   Static _ShowRing() {
+      t := this._RingWidth
+      R := this.Region
+      ; Layered, click-through (WS_EX_TRANSPARENT), no focus; the inside is clear
+      this._ring := Gui("-Caption +E0x80000 +E0x20 +E0x08000000 +ToolWindow +AlwaysOnTop -DPIScale")
+      SetWindowExcludeFromCapture(this._ring.hWnd)
+      this._ring.Show(Format("NA x{} y{} w{} h{}", R.X - t, R.Y - t, R.W + 2 * t, R.H + 2 * t))
+      this._DrawRing()
+   }
+   /**
+    * Draw the ring for the current state with _PaintRing (subclass)
+    */
+   Static _DrawRing() {
+   }
+   /**
+    * Paint the ring window
+    * @param {Integer} color - ARGB
+    * @param {Array} [rows] - region rows to mark with a tick on both sides, pointing in
+    *   (inside the region, but the window is left out of captures by WDA_EXCLUDEFROMCAPTURE)
+    */
+   Static _PaintRing(color, rows := []) {
+      t := this._RingWidth
+      R := this.Region
+      rw := R.W + 2 * t, rh := R.H + 2 * t
+      Surf := DIBSurface(rw, rh, this._ring.hWnd)
+      Surf.GraphicsClear(0)
+      brush := GDIp.BrushCreateSolid(color)
+      GDIp.FillRectangle(Surf.G, brush, 0, 0, rw, t)
+      GDIp.FillRectangle(Surf.G, brush, 0, rh - t, rw, t)
+      GDIp.FillRectangle(Surf.G, brush, 0, t, t, rh - 2 * t)
+      GDIp.FillRectangle(Surf.G, brush, rw - t, t, t, rh - 2 * t)
+      tickL := 5 * t
+      For y In rows {
+         tickY := t + y - t // 2
+         GDIp.FillRectangle(Surf.G, brush, t, tickY, tickL, t)
+         GDIp.FillRectangle(Surf.G, brush, rw - t - tickL, tickY, tickL, t)
+      }
+      GDIp.DeleteBrush(brush)
+      Surf.UpdateLayer(R.X - t, R.Y - t)
+      Surf := ""
+   }
+   /**
+    * Destroy the ring window, if there is one
+    */
+   Static _DestroyRing() {
+      If (this._ring)
+         this._ring.Destroy()
+      this._ring := 0
+   }
+
+   ;----------------------------------------------------------------------
+   ; Bar
+   ;----------------------------------------------------------------------
+   /**
+    * Lay the buttons out (Items) and size the bar (BarW, BarH); the text starts at _textX
+    * @param {Array} btns - [Kind, width, tip] for each button, widths at 100%
+    * @param {Integer} textGap - space between the last button's gap and the text, at 100%
+    * @param {Integer} textW - room for the text, at 100%
+    */
+   Static _LayoutButtons(btns, textGap, textW) {
+      pad := this._Px(6), bh := this._Px(26)
+      this.Items := []
+      x := pad
+      For btn In btns {
+         w := this._Px(btn[2])
+         this.Items.Push({ Kind: btn[1], X: x, Y: pad, W: w, H: bh, Tip: btn[3] })
+         x += w + this._Px(4)
+      }
+      this._textX := x + this._Px(textGap)
+      this.BarW := this._textX + this._Px(textW)
+      this.BarH := bh + 2 * pad
+   }
+   /**
+    * Show the bar below the region, else above it, else inside its bottom edge; on the
+    * region's monitor
+    */
+   Static _Place() {
+      R := this.Region, t := this._RingWidth, gap := this._Px(6)
+      wa := MonAreaOfRect(R)   ; work area
+      Y := R.Y + R.H + t + gap
+      If (Y + this.BarH > wa.Y2)
+         Y := R.Y - t - gap - this.BarH
+      If (Y < wa.Y)
+         Y := R.Y + R.H - this.BarH - gap
+      X := Max(wa.X, Min(R.X - t, wa.X2 - this.BarW))
+      ; Shown already with another layout (recorder: saved): the new size
+      If (this.hWnd AND IsWindowVisible(this.hWnd))
+         this.gui.Move(X, Y, this.BarW, this.BarH)
+      this._Render(X, Y, true)
+   }
+   /**
+    * How a button is drawn (subclass, when it isn't just its Kind)
+    * @param {Object} item - from Items
+    * @returns {Object} {Label, Bold, Accent: text in the accent color, On: switched on}
+    */
+   Static _ButtonLook(item) => { Label: item.Kind, Bold: false, Accent: false, On: false }
+   /**
+    * Draw the status right of the buttons (subclass)
+    * @param {Object} D - from Draw: {G, Brushes, Title, Value: brushes, Font, Bold: fonts,
+    *   Center, Left: formats (left has an ellipsis)}
+    */
+   Static _DrawStatus(D) {
+   }
+   /**
+    * Draw the bar (DrawnBar calls it): background, buttons, then the subclass's status
+    * @returns {DIBSurface} the drawn surface (DrawnBar puts it on the window)
+    */
+   Static Draw() {
+      C    := this.Colors
+      Surf := DIBSurface(this.BarW, this.BarH, this.hWnd)
+      G    := Surf.G
+      Surf.GraphicsClear(0)
+      GDIpText.SetTextRenderingHint(G, 3)
+      this._DrawBack(G, this._Px(6))
+      brushes := GDIp.Brushes()
+      bHover := brushes.Add(C.Hover), bAccent := brushes.Add(C.Accent)
+      bBtn   := brushes.Add((C.Track & 0xFFFFFF) | 0x50000000)
+      bOn    := brushes.Add((C.Accent & 0xFFFFFF) | 0x60000000)
+      D := { G: G, Brushes: brushes, Title: brushes.Add(C.Title), Value: brushes.Add(C.Value)
+           , Font: this._Font(this._Px(12)), Bold: this._Font(this._Px(12), 1)
+           , Center: this._Format(1, 1), Left: this._Format(0, 1, 3) }
+      For idx, item In this.Items {
+         look := this._ButtonLook(item)
+         back := idx = this._hover ? bHover : look.On ? bOn : bBtn
+         GDIp.FillRoundedRectangle(G, back, item.X, item.Y, item.W, item.H, this._Px(4))
+         GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
+         GDIpText.DrawString(G, look.Label, look.Bold ? D.Bold : D.Font, D.Center, look.Accent ? bAccent : D.Value, &rc)
+      }
+      this._DrawStatus(D)
+      GDIp.Flush(G)
+      Return Surf
+   }
+   /**
+    * A button was clicked (subclass)
+    * @param {String} kind - its Kind
+    */
+   Static _Press(kind) {
+   }
+   /**
+    * Left button (Snips.WM_LBUTTONDOWN): a button on release over it, else drag the bar
+    */
+   Static Click() {
+      idx := this._MouseItem(&x, &y)
+      If NOT idx {
+         this._DragBar()
+         Return
+      }
+      KeyWait("LButton")
+      If (this._MouseItem(&x, &y) = idx)
+         this._Press(this.Items[idx].Kind)
+   }
+}
+dlog("Include File Loaded")
