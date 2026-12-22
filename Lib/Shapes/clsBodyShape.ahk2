@@ -245,40 +245,14 @@ Class BodyShape extends commonShape {
    }
 
    /**
-    * Draw the body shape onto a new surface for export, with its current padding and
-    * without touching its window or saved state (see commonShape.RenderSurface)
-    * @returns {Object|Integer} {Surf, X, Y} or 0
+    * Draw the body shape at C (snip coordinates), or its turned box
+    * @param {Ptr} G - Graphics handle
+    * @param {Object} C - shapeCoord
     */
-   RenderSurface() {
-      C := this.shapeCoord
-      If NOT (C.W > 0 OR C.H > 0)
-         Return 0
-      If (NOT this.Started) {
-         Started := true
-         this.Startup()
-      }
-      r := this._DrawSurface(C, this.sPad)
-      If (IsSet(Started))
-         this.CleanUp()
-      Return r
-   }
-
-   /**
-    * Draw the shape onto a new surface sized by coordinates C plus padding P.
-    * Shared by Refresh (screen) and RenderSurface (export).
-    * @returns {Object} {Surf, X, Y}: surface and its snip position
-    */
-   _DrawSurface(C, P) {
-      ; Location of shape on surface (with padding)
-      shapeX := (C.X - P.L), shapeY := (C.Y - P.T)
-      ; Create DIB with padding
-      Surf := DIBSurface(P.L + P.R + C.W, P.T + P.B + C.H, this.Hwnd)
-      ; Draw shape (translate by snip position)
-      Surf.Translate(-shapeX, -shapeY)
+   _DrawFace(G, C) {
       If (this.Angle)
-         this.DrawBox(Surf.G, this.Box)
+         this.DrawBox(G, this.Box)
       Else
-         this.Draw(Surf.G, C.X1, C.Y1, C.W, C.H)
-      Return { Surf: Surf, X: shapeX, Y: shapeY }
+         this.Draw(G, C.X1, C.Y1, C.W, C.H)
    }
 }

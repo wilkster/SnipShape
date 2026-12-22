@@ -237,6 +237,29 @@ Class LineShape extends commonShape {
    }
 
    /**
+    * Outline of an arrow's filled path (pOutline must exist). Not opaque: the outline's
+    * inner half and the head's inside lines would show through the translucent fill, so
+    * it is drawn only outside the fill.
+    * @param {Ptr} G - Graphics handle
+    * @param {GDIp.Path} oPath - outer edge of the fill
+    */
+   _DrawOutline(G, oPath) {
+      If (this.shapeOpacity >= 255) {
+         oPath.DrawPath(this.pOutline)
+         Return
+      }
+      GDIp.SetClipPath(G, oPath.pPath, 4)       ; exclude the fill
+      ; Add back a band 1px each side of the fill's edge, so the outline reaches under the
+      ; fill's antialiased edge (the clip edge is not antialiased: background showed through)
+      pSeam := GDIp.ClonePath(oPath.pPath)
+      pPen := GDIp.CreatePen(0xFF000000, 2)
+      GDIp.WidenPath(pSeam, pPen)
+      GDIp.SetClipPath(G, pSeam, 2)             ; 2 = CombineModeUnion
+      GDIp.DeletePen(pPen), GDIp.DeletePath(pSeam)
+      oPath.DrawPath(this.pOutline)
+      GDIp.ResetClip(G)
+   }
+   /**
     * Draw a new line shape at X/Y & W/H
     * @param {Ptr} G - Graphics Handle
     * @param {Number} X1 - X Location of start
@@ -280,21 +303,7 @@ Class LineShape extends commonShape {
                ; outer edge only, or the outline (and the seam band below) follows their
                ; inside edges too, which show through a translucent line
                oPath.PathOutline(0.25)
-               ; Not opaque: the outline's inner half and the head's inside lines would show
-               ; through the translucent line, so draw the outline only outside the fill
-               If (this.shapeOpacity < 255) {
-                  GDIp.SetClipPath(G, oPath.pPath, 4)       ; exclude the fill
-                  ; Add back a band 1px each side of the fill's edge, so the outline reaches under the
-                  ; fill's antialiased edge (the clip edge is not antialiased: background showed through)
-                  pSeam := GDIp.ClonePath(oPath.pPath)
-                  pPen := GDIp.CreatePen(0xFF000000, 2)
-                  GDIp.WidenPath(pSeam, pPen)
-                  GDIp.SetClipPath(G, pSeam, 2)             ; 2 = CombineModeUnion
-                  GDIp.DeletePen(pPen), GDIp.DeletePath(pSeam)
-                  oPath.DrawPath(this.pOutline)
-                  GDIp.ResetClip(G)
-               } Else
-                  oPath.DrawPath(this.pOutline)
+               this._DrawOutline(G, oPath)
                oPath := ""
             }
             If (bend)
@@ -334,21 +343,8 @@ Class LineShape extends commonShape {
                Ang := myAngle(Y2 - Y1, X2 - X1)
                oPath.TranslateRotatePath(Ang, X1, Y1)
             }
-            If (this.pOutline) {
-               If (this.shapeOpacity < 255) {
-                  GDIp.SetClipPath(G, oPath.pPath, 4)       ; exclude the fill
-                  ; Add back a band 1px each side of the fill's edge, so the outline reaches under the
-                  ; fill's antialiased edge (the clip edge is not antialiased: background showed through)
-                  pSeam := GDIp.ClonePath(oPath.pPath)
-                  pPen := GDIp.CreatePen(0xFF000000, 2)
-                  GDIp.WidenPath(pSeam, pPen)
-                  GDIp.SetClipPath(G, pSeam, 2)             ; 2 = CombineModeUnion
-                  GDIp.DeletePen(pPen), GDIp.DeletePath(pSeam)
-                  oPath.DrawPath(this.pOutline)
-                  GDIp.ResetClip(G)
-               } else
-                  oPath.DrawPath(this.pOutline) ; Outline
-            }            
+            If (this.pOutline)
+               this._DrawOutline(G, oPath)
 
             oPath.FillPath(this.fBrush) ; colored fill
             oPath := ""
@@ -572,38 +568,12 @@ Class LineShape extends commonShape {
    }
 
    /**
-    * Draw the line shape onto a new surface for export, with its current padding and
-    * without touching its window or saved state (see commonShape.RenderSurface)
-    * @returns {Object|Integer} {Surf, X, Y} or 0
+    * Draw the line shape at C (snip coordinates)
+    * @param {Ptr} G - Graphics handle
+    * @param {Object} C - shapeCoord
     */
-   RenderSurface() {
-      C := this.shapeCoord
-      If NOT (C.W > 0 OR C.H > 0)
-         Return 0
-      If (NOT this.Started) {
-         started := true
-         this.Startup()
-      }
-      r := this._DrawSurface(C, this.sPad)
-      If (IsSet(started))
-         this.CleanUp()
-      Return r
-   }
-
-   /**
-    * Draw the shape onto a new surface sized by coordinates C plus padding P.
-    * Shared by Refresh (screen) and RenderSurface (export).
-    * @returns {Object} {Surf, X, Y}: surface and its snip position
-    */
-   _DrawSurface(C, P) {
-      ; Location of shape on surface (with padding)
-      shapeX := (C.X - P.L), shapeY := (C.Y - P.T)
-      ; Create DIB with padding
-      Surf := DIBSurface(P.L + P.R + C.W, P.T + P.B + C.H, this.Hwnd)
-      ; Draw shape (translate by snip position)
-      Surf.Translate(-shapeX, -shapeY)
-      this.Draw(Surf.G, C.X1, C.Y1, C.X2, C.Y2)
-      Return { Surf: Surf, X: shapeX, Y: shapeY }
+   _DrawFace(G, C) {
+      this.Draw(G, C.X1, C.Y1, C.X2, C.Y2)
    }
    /**
     * Start (or end) a connector's direction choice for a draw or redraw. The first

@@ -860,12 +860,45 @@ Class commonShape extends Gui.Pic {
    /**
     * Draw the shape, as it currently appears on screen, onto a new surface without
     * touching its window or its saved state (padding, coordinates).
-    * Override in each shape class; the default has nothing to render.
+    * This is the common code for shapes drawn with pens and brushes (lines, bodies,
+    * freehand): at the current padding, with the pens made for the draw unless they are
+    * there already. It needs _DrawSurface or _DrawFace; other shapes override it.
     * @returns {Object|Integer} {Surf: DIBSurface, X, Y} with X/Y the surface's
     *          position in snip window coordinates, or 0 if there is nothing to draw
     */
    RenderSurface() {
-      Return 0
+      C := this.shapeCoord
+      If NOT (C.W > 0 OR C.H > 0)
+         Return 0
+      If (wasIdle := NOT this.Started)
+         this.Startup()
+      r := this._DrawSurface(C, this.sPad)
+      If (wasIdle)
+         this.CleanUp()
+      Return r
+   }
+   /**
+    * Draw the shape onto a new surface sized by coordinates C plus padding P. Shared by
+    * the screen (Refresh) and the export (RenderSurface). The drawing itself is _DrawFace;
+    * freehand and obscure shapes override all of it.
+    * @param {Object} C - shapeCoord
+    * @param {Object} P - padding {L, T, R, B}
+    * @returns {Object} {Surf, X, Y}: surface and its snip position
+    */
+   _DrawSurface(C, P) {
+      ; Location of the shape on the surface (with padding)
+      shapeX := (C.X - P.L), shapeY := (C.Y - P.T)
+      Surf := DIBSurface(P.L + P.R + C.W, P.T + P.B + C.H, this.Hwnd)
+      Surf.Translate(-shapeX, -shapeY)   ; draw in snip coordinates
+      this._DrawFace(Surf.G, C)
+      Return { Surf: Surf, X: shapeX, Y: shapeY }
+   }
+   /**
+    * Draw the shape at C (snip coordinates), called by _DrawSurface. Lines and bodies override.
+    * @param {Ptr} G - Graphics handle
+    * @param {Object} C - shapeCoord
+    */
+   _DrawFace(G, C) {
    }
 
    ;----------------------------------------------------------------------
