@@ -206,13 +206,99 @@ Class commonShape extends Gui.Pic {
     * Can be undone.
     */
    PushToBottom() {
-      this._ZChange(() => SetWindowBottom(this.hWnd))
+      this._ZChange(() => SetWindowBelow(this.hWnd, this.LayerSlot(false)))
    }
    /**
     * Push this shape down one position in the Z-order (Alt-Click). Can be undone.
+    * A shape doesn't go under a shape of the other layer (Shapes.RedactBelow).
     */
    PushDown() {
-      this._ZChange(() => PushShapeDownOne(this))
+      If (this.CanPushDown())
+         this._ZChange(() => PushShapeDownOne(this))
+   }
+   /**
+    * True for a redaction shape (Redact category: whiteout, smudge, redact, pixelate, blur)
+    * while the setting Shapes.RedactBelow keeps those under all other shapes
+    * @returns {Integer}
+    */
+   IsRedactLayer => Shapes.RedactBelow AND Shapes.RedactShapes.Has(this.Shape)
+   /**
+    * Whether the shape can go down in the Z-order: a visible shape of its own layer is
+    * just under it (Send to Back, Send Backwards)
+    * @returns {Integer}
+    */
+   CanPushDown() {
+      list := this.Gui.VisibleShapes, below := 0
+      For i, ShapeObj in list
+         If (ShapeObj = this) {
+            below := list.Has(i + 1) ? list[i + 1] : 0
+            Break
+         }
+      Return below AND below.IsRedactLayer = this.IsRedactLayer
+   }
+   /**
+    * Where the shape goes in the Z-order so redaction shapes stay under the others
+    * (Shapes.RedactBelow): the top or the bottom of its own layer. With the setting off,
+    * the very top or bottom.
+    * @param {Integer} toTop - true: the top of its layer, false: the bottom
+    * @returns {Integer} the window to put it under, for SetWindowPos: 0 = the very top
+    *    (HWND_TOP), 1 = the very bottom (HWND_BOTTOM)
+    */
+   LayerSlot(toTop) {
+      If (NOT Shapes.RedactBelow)
+         Return toTop ? 0 : 1
+      lowNormal := highRedact := 0
+      For ShapeObj in this._AllShapes() {   ; top of the Z-order first
+         If (ShapeObj = this)
+            Continue
+         If (ShapeObj.IsRedactLayer)
+            highRedact := highRedact || ShapeObj.hWnd
+         Else
+            lowNormal := ShapeObj.hWnd
+      }
+      If (this.IsRedactLayer)
+         Return toTop ? lowNormal : 1   ; just under the lowest other shape
+      If (toTop OR NOT highRedact)
+         Return toTop ? 0 : 1
+      ; Just above the highest redaction shape (already there: stay)
+      above := WindowAbove(highRedact)
+      Return above = this.hWnd ? WindowAbove(this.hWnd) : above
+   }
+   /**
+    * Every shape window on the snip, hidden ones too (a shape being drawn or loaded is
+    * placed before it shows), top of the Z-order first
+    * @returns {Array} commonShape objects
+    */
+   _AllShapes() {
+      list := []
+      hWnd := DllCall("GetWindow", "Ptr", this.Gui.hWnd, "UInt", 5, "Ptr")   ; GW_CHILD
+      While (hWnd) {
+         If ((ShapeObj := GuiCtrlFromHwnd(hWnd) ?? 0) is commonShape)
+            list.Push(ShapeObj)
+         hWnd := DllCall("GetWindow", "Ptr", hWnd, "UInt", 2, "Ptr")   ; GW_HWNDNEXT
+      }
+      Return list
+   }
+   /**
+    * Move the shape back into its own layer if it is on the wrong side of a shape of the
+    * other one (Shapes.RedactBelow), to the nearest place: the top of the redaction
+    * shapes, or the bottom of the others. Used after an undo puts it back.
+    */
+   KeepLayer() {
+      If (NOT Shapes.RedactBelow)
+         Return
+      mine := this.IsRedactLayer, seen := false
+      For ShapeObj in this._AllShapes() {   ; top of the Z-order first
+         If (ShapeObj = this) {
+            seen := true
+            Continue
+         }
+         ; Redaction: another shape under it. Other: a redaction shape over it.
+         If (mine ? (seen AND NOT ShapeObj.IsRedactLayer) : (NOT seen AND ShapeObj.IsRedactLayer)) {
+            SetWindowBelow(this.hWnd, this.LayerSlot(mine))
+            Return
+         }
+      }
    }
    /**
     * Bring this shape to the top of the Z-order (a click on it). Can be undone; nothing is
@@ -240,7 +326,8 @@ Class commonShape extends Gui.Pic {
    ZOrderInfo() => { ZAbove: WindowAbove(this.hWnd) }
    /**
     * Put the shape back in a saved Z-order place (UnDo, SHAPE_ZORDER): just under the window
-    * it was under, or on top if that window is gone or isn't on this snip any more
+    * it was under, or on top if that window is gone or isn't on this snip any more, then
+    * back into its own layer if that place is now on the wrong side (KeepLayer)
     * @param {Object} info - ZOrderInfo() result
     */
    SetZOrder(info) {
@@ -248,6 +335,7 @@ Class commonShape extends Gui.Pic {
       If (above AND NOT (IsWindow(above) AND GetParentOnly(above) = this.Gui.hWnd))
          above := 0
       SetWindowBelow(this.hWnd, above)
+      this.KeepLayer()
    }
    
    /**

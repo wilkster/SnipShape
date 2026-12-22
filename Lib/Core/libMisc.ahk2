@@ -447,14 +447,16 @@ PushShapeDownOne(shapeObj) {
    }
 }
 /**
- * Move a shape window to the top of the Z-order among its siblings
+ * Move a shape window to the top of the Z-order among its siblings: the top of its own
+ * layer when redaction shapes are kept under the others (commonShape.LayerSlot)
  * @param {commonShape} shapeObj Shape object to bring to top
- * @returns {Integer} Non-zero if successful, empty if already on top
+ * @returns {Integer} Non-zero if successful, 0 if already there
  */
 ShapeOnTop(shapeObj) {
-   If (GetTopWindow(shapeObj.hWnd)) {
+   after := shapeObj.HasMethod("LayerSlot") ? shapeObj.LayerSlot(true) : 0
+   If (WindowAbove(shapeObj.hWnd) != after) {
       res := DllCall("User32\SetWindowPos"
-         , "Ptr", shapeObj.hWnd, "Ptr", 0
+         , "Ptr", shapeObj.hWnd, "Ptr", after
          , "Int", 0, "Int", 0, "Int", 0, "Int", 0
          , "UInt", 0x0013 ; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
       )
