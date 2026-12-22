@@ -96,12 +96,12 @@ Class FreeHandShape extends commonShape {
       ; solid or highlighter
       GDIp.SetPenColor(this.pPrime, this.shapeOpacity << 24 | this.Color)
       ; rounded ends like real pen, center aligned and rounded joints
-      GDIp.SetPenAlignment(this.pPrime, 0)
+      GDIp.SetPenAlignment(this.pPrime, GDIp.ALIGN_CENTER)
       ; Class to draw the curves
       Switch this.Shape {
          Case Shapes.SHAPE_WHITEOUT, Shapes.SHAPE_HILITER, Shapes.SHAPE_SMUDGE:
-            GDIp.SetPenLineCaps(this.pPrime, 0x2, 0x2) ; unanchored line endings
-            GDIp.SetPenLineJoin(this.pPrime, 2)  ;1=bevel, 2=rounded
+            GDIp.SetPenLineCaps(this.pPrime, GDIp.CAP_ROUND, GDIp.CAP_ROUND) ; unanchored line endings
+            GDIp.SetPenLineJoin(this.pPrime, GDIp.JOIN_ROUND)
             this.OkToClose := false
             
             ; Real time draw the underlying highlighted bitmap
@@ -121,8 +121,8 @@ Class FreeHandShape extends commonShape {
             this.pOutline := this.OutlinePen(3) ; Grey thickness/color of the outer border, 0 = none
             this.OkToClose := false
          Case Shapes.SHAPE_PEN, Shapes.SHAPE_WIDEPEN:
-            GDIp.SetPenLineCaps(this.pPrime, 0x2, 0x2) ; rounded
-            GDIp.SetPenLineJoin(this.pPrime, 2)  ;1=bevel, 2=rounded
+            GDIp.SetPenLineCaps(this.pPrime, GDIp.CAP_ROUND, GDIp.CAP_ROUND) ; rounded
+            GDIp.SetPenLineJoin(this.pPrime, GDIp.JOIN_ROUND)
             ; Dashed or dotted (last: the caps above reset the dash cap)
             this.SetLineType(this.pPrime)
             this.OkToClose := true
@@ -744,7 +744,7 @@ Class FreeHandShape extends commonShape {
             oPath.AddPathCurve(pBuf, pBuf.Size // 8)
          ; Curves: rounded joins and a fine outline, or GDI+ now and then leaves out a stretch
          ; of it (see LineShape.Startup). Straight segments keep their sharp corners.
-         GDIp.SetPenLineJoin(this.pPrime, UseLines ? 0 : 2)
+         GDIp.SetPenLineJoin(this.pPrime, UseLines ? GDIp.JOIN_MITER : GDIp.JOIN_ROUND)
          oPath.WidenPath(this.pPrime, , 0.25)
          oPath.DrawPath(this.pOutline)
          If (this.shapeOpacity < 255) {
@@ -1024,7 +1024,7 @@ Class FreeHandShape extends commonShape {
                oPath.AddPathBSpline(this.pBuf, this.Added)
             else
                oPath.AddPathCurve(this.pBuf, this.Added)
-            GDIp.SetPenLineJoin(this.Pen, UseLines ? 0 : 2)   ; as FreeHandShape.OutlinePoints
+            GDIp.SetPenLineJoin(this.Pen, UseLines ? GDIp.JOIN_MITER : GDIp.JOIN_ROUND)   ; as FreeHandShape.OutlinePoints
             oPath.WidenPath(this.Pen, , 0.25)
             oPath.DrawPath(this.pOutline)
             If (this.shapeOpacity < 255) {

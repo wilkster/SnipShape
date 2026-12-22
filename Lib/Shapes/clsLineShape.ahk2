@@ -147,24 +147,24 @@ Class LineShape extends commonShape {
                ; Tapered window fill color
                this.fBrush := this.myBrushes.Add(this.shapeOpacity << 24 | this.Color)
                ; no cap since converging to a point
-               GDIp.SetPenStartCap(this.pPrime, 0)
+               GDIp.SetPenStartCap(this.pPrime, GDIp.CAP_FLAT)
                ; Outline pen
                this.pOutline := this.OutlinePen(6) ; Grey thickness/color of the outer border, 0 = none
 
             } Else {
                GDIp.CustomArrowCap(this.pPrime, 5, 4, 1, 1)
                ; Rounded Start
-               GDIp.SetPenStartCap(this.pPrime, 2)
+               GDIp.SetPenStartCap(this.pPrime, GDIp.CAP_ROUND)
             }
-            GDIp.SetPenAlignment(this.pPrime, 0)
-            GDIp.SetPenLineJoin(this.pPrime, 2)   ; no spikes at corner points
+            GDIp.SetPenAlignment(this.pPrime, GDIp.ALIGN_CENTER)
+            GDIp.SetPenLineJoin(this.pPrime, GDIp.JOIN_ROUND)   ; no spikes at corner points
 
          Case Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
             ; Outline arrow is a little more complex to draw
             this.pOutline := this.OutlinePen(3) ; Grey thickness/color of the outer border, 0 = none
             ; Rounded joins, for the outline of a curve: with others the widened path has tiny
             ; backward steps, and GDI+ now and then leaves out a stretch of outline at one
-            GDIp.SetPenLineJoin(this.pPrime, 2)
+            GDIp.SetPenLineJoin(this.pPrime, GDIp.JOIN_ROUND)
             ; Ends (commonShape.SetArrowCaps): a filled or open head, "Flat" (the start's
             ; default), rounded... The retired double arrow has heads at both.
             ; The outline is the widened pen path, so it follows the caps.
@@ -173,23 +173,23 @@ Class LineShape extends commonShape {
             ; GDIp.CustomArrowCap(this.pOutline, 5, 4, 1, 1, this.shape = Shapes.SHAPE_ODARROW) ; This isn't necessary since we are drawing along a path
 
          Case Shapes.SHAPE_BRACKET:
-            GDIp.SetPenLineJoin(this.pPrime, 2)  ;1=bevel, 2=rounded
-            GDIp.SetPenAlignment(this.pPrime, 0) ; center
+            GDIp.SetPenLineJoin(this.pPrime, GDIp.JOIN_ROUND)
+            GDIp.SetPenAlignment(this.pPrime, GDIp.ALIGN_CENTER) ; center
             ; Bracket: triangle ends; brace: flat ends, cut square across the stroke (as
             ; a typeset brace)
-            cap := (this.BracketForm ?? "Bracket") = "Brace" ? 0 : 3
+            cap := (this.BracketForm ?? "Bracket") = "Brace" ? GDIp.CAP_FLAT : GDIp.CAP_TRIANGLE
             GDIp.SetPenLineCaps(this.pPrime, cap, cap)
 
          Case Shapes.SHAPE_LINE:
-            GDIp.SetPenAlignment(this.pPrime, 0) ; doesn't matter
-            GDIp.SetPenLineCaps(this.pPrime, 2, 2) ; rounded, joins better when snapped
-            GDIp.SetPenLineJoin(this.pPrime, 2)    ; no spikes at corner points
+            GDIp.SetPenAlignment(this.pPrime, GDIp.ALIGN_CENTER) ; doesn't matter
+            GDIp.SetPenLineCaps(this.pPrime, GDIp.CAP_ROUND, GDIp.CAP_ROUND) ; rounded, joins better when snapped
+            GDIp.SetPenLineJoin(this.pPrime, GDIp.JOIN_ROUND)    ; no spikes at corner points
          Case Shapes.SHAPE_CONNECT:
-            GDIp.SetPenLineJoin(this.pPrime, 2)  ;1=bevel, 2=rounded
-            GDIp.SetPenAlignment(this.pPrime, 0) ; doesn't matter
+            GDIp.SetPenLineJoin(this.pPrime, GDIp.JOIN_ROUND)
+            GDIp.SetPenAlignment(this.pPrime, GDIp.ALIGN_CENTER) ; doesn't matter
             ; Ends: circles (round anchors), or an arrow head the same as the arrow's.
             ; A custom cap replaces the round anchor at its end.
-            GDIp.SetPenLineCaps(this.pPrime, 0x12, 0x12)
+            GDIp.SetPenLineCaps(this.pPrime, GDIp.CAP_ROUND_ANCHOR, GDIp.CAP_ROUND_ANCHOR)
             atStart := (this.ConnectStart ?? "Circle") = "Arrow"
             atEnd   := (this.ConnectEnd ?? "Circle") = "Arrow"
             If (atStart OR atEnd)

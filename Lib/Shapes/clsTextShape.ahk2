@@ -467,7 +467,7 @@ Class TextShape extends CommonShape {
       GDIp.DeletePen(grabPen)
       pen := GDIp.CreatePen(this._fontColor, this._ArrowWidth())
       GDIp.CustomArrowCap(pen, 5, 4, 1, 1)
-      GDIp.SetPenStartCap(pen, 2) ; rounded start
+      GDIp.SetPenStartCap(pen, GDIp.CAP_ROUND) ; rounded start
       GDIp.DrawLine(G, pen, s[1], s[2], t[1], t[2])
       GDIp.DeletePen(pen)
    }
@@ -1171,8 +1171,8 @@ Class TextShape extends CommonShape {
             GDIp.DeleteBrush(fillBrush)
             ; Draw the shape outline
             outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
-            GDIp.SetPenLineJoin(outlinePen, 2) ; gives a rounded curve to the inset only
-            GDIp.SetPenAlignment(outlinePen, 1)
+            GDIp.SetPenLineJoin(outlinePen, GDIp.JOIN_ROUND) ; gives a rounded curve to the inset only
+            GDIp.SetPenAlignment(outlinePen, GDIp.ALIGN_INSET)
             ; Filled with the border color, or Border Width 0: no border (a GDI+ pen of
             ; width 0 would still draw 1 px)
             If (NOT this.FillBorder AND outlineThickness > 0)
@@ -1197,16 +1197,16 @@ Class TextShape extends CommonShape {
                ; inside the body, so the border's outer edge lands where it does
                ; without a callout (same geometry DrawRectangle inset / DrawRoundedRectangle use)
                outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
-               GDIp.SetPenAlignment(outlinePen, 0)
+               GDIp.SetPenAlignment(outlinePen, GDIp.ALIGN_CENTER)
                pw := outlineThickness / 2
                If (this.FillOutline = "Rectangle") {
                   bodyPath := GDIp.Path(G)
                   bodyPath.AddPathRectangle(pw, pw, bodyW - pw * 2, bodyH - pw * 2)
-                  GDIp.SetPenLineJoin(outlinePen, 2)  ; rounded: softens the tail tip (and corners by pw)
+                  GDIp.SetPenLineJoin(outlinePen, GDIp.JOIN_ROUND)  ; rounded: softens the tail tip (and corners by pw)
                } Else If (this.FillOutline = "Ellipse") {
                   bodyPath := GDIp.Path(G)
                   bodyPath.AddPathEllipse(pw, pw, bodyW - pw * 2, bodyH - pw * 2)
-                  GDIp.SetPenLineJoin(outlinePen, 2)  ; rounded tail tip
+                  GDIp.SetPenLineJoin(outlinePen, GDIp.JOIN_ROUND)  ; rounded tail tip
                } Else { ; Rounded Rectangle, radius clamped as in GDIp.DrawRoundedRectangle
                   r := radius
                   If (bodyW <= bodyH && (r + pw > bodyW / 2))
@@ -1216,7 +1216,7 @@ Class TextShape extends CommonShape {
                   Else If (r < pw / 2)
                      r := pw / 2
                   bodyPath := this._RoundRectPath(G, pw, pw, bodyW - pw * 2, bodyH - pw * 2, r)
-                  GDIp.SetPenLineJoin(outlinePen, 2)  ; rounded, matches the corners
+                  GDIp.SetPenLineJoin(outlinePen, GDIp.JOIN_ROUND)  ; rounded, matches the corners
                }
                ; BD Fill or Border Width 0: no border
                this._FillUnion(G, L, bodyPath, fillBrush, (this.FillBorder OR outlineThickness <= 0) ? 0 : outlinePen)
@@ -1231,7 +1231,7 @@ Class TextShape extends CommonShape {
             Switch this.FillOutline {
                Case "Rectangle":
                   outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
-                  GDIp.SetPenAlignment(outlinePen, 1)
+                  GDIp.SetPenAlignment(outlinePen, GDIp.ALIGN_INSET)
                   GDIp.FillRectangle(G, fillBrush, 0, 0, bodyW, bodyH)
                   if (! this.FillBorder AND outlineThickness > 0)   ; (width 0: no border, not 1 px)
                      GDIp.DrawRectangle(G, outlinePen, 0, 0, bodyW, bodyH)
@@ -1239,7 +1239,7 @@ Class TextShape extends CommonShape {
                Case "Rounded Rectangle":
                   of := radius/8
                   outlinePen := GDIp.CreatePen(outlineOpacity | this._BorderRGB, outlineThickness)
-                  GDIp.SetPenAlignment(outlinePen, 0)
+                  GDIp.SetPenAlignment(outlinePen, GDIp.ALIGN_CENTER)
                   GDIp.FillRoundedRectangle(G, fillBrush, of, of, bodyW - of * 2, bodyH - of * 2, radius)
                   if (! this.FillBorder AND outlineThickness > 0)
                      GDIp.DrawRoundedRectangle(G, outlinePen, 0, 0, bodyW, bodyH, radius)
@@ -1267,7 +1267,7 @@ Class TextShape extends CommonShape {
             ; IDEA - should this be an option for B&W vs complementary outline?
             ; outlinePen := GDIp.CreatePen(Caption.OLOpacity << 24 | 0xFFFFFF & BlackOrWhite(this._fontColor), olThickness)
             outlinePen := GDIp.CreatePen(this.OLOpacity << 24 | 0xFFFFFF & Complementary(this._fontColor, 0.75), olThickness)
-            GDIp.SetPenLineJoin(outlinePen, 2) ; Rounded, avoid spikes
+            GDIp.SetPenLineJoin(outlinePen, GDIp.JOIN_ROUND) ; Rounded, avoid spikes
             ; Write the outline text first
             Path := GDIp.CreatePath(0)
             res  := GDIpText.AddPathString(Path, this._Text, -1, L.fontSet.hFamily, L.StyleCode, emVal, &RCTextF, hFormat)
@@ -1313,7 +1313,7 @@ Class TextShape extends CommonShape {
                ; (as on fill text callouts), not a needle.
                If (bw > 0) {
                   bdPen := GDIp.CreatePen(this._TagBorderARGB, bw + 0.5)
-                  GDIp.SetPenLineJoin(bdPen, 2)    ; rounded
+                  GDIp.SetPenLineJoin(bdPen, GDIp.JOIN_ROUND)    ; rounded
                   ring := GDIp.Path(G)
                   ring.AddPathArray(this._TagOutline(G, L, (bw - 0.5) / 2), 1)
                   ring.DrawPath(bdPen)
