@@ -479,7 +479,7 @@ Class ColorWheel extends DrawnBar {
       GDIpText.SetTextRenderingHint(G, 3)
       this._DrawBack(G, this._Px(6))
       cur  := this.Color
-      edge := GDIp.CreatePen(C.Edge, 1)
+      edge := GDIp.Pen(C.Edge, 1)
 
       ; Wheel at full brightness: hue colors around a polygon a little outside the circle
       ; (so the circle is covered), white in the centre
@@ -493,11 +493,8 @@ Class ColorWheel extends DrawnBar {
       GDIp.FillEllipse(G, brush, this.CX - R, this.CY - R, R * 2, R * 2)
       GDIp.DeleteBrush(brush)
       ; Brightness: black over it with alpha 1 - V (HSV value scales every channel)
-      If (this.V < 1) {
-         brush := GDIp.BrushCreateSolid(Round((1 - this.V) * 255) << 24)
-         GDIp.FillEllipse(G, brush, this.CX - R, this.CY - R, R * 2, R * 2)
-         GDIp.DeleteBrush(brush)
-      }
+      If (this.V < 1)
+         GDIp.FillEllipse(G, GDIp.SolidBrush(Round((1 - this.V) * 255) << 24), this.CX - R, this.CY - R, R * 2, R * 2)
       GDIp.DrawEllipse(G, edge, this.CX - R, this.CY - R, R * 2, R * 2)
       this._WheelPoint(this.H, this.S, &mx, &my)
       this._DrawMarker(G, mx - this._Px(7), my - this._Px(7), this._Px(14), this._Px(14), true)
@@ -513,76 +510,59 @@ Class ColorWheel extends DrawnBar {
 
       ; Swatch: original | new
       sw := this.Swatch, half := sw.W / 2
-      brush := GDIp.BrushCreateSolid(0xFF000000 | this.Old)
-      GDIp.FillRectangle(G, brush, sw.X, sw.Y, half, sw.H)
-      GDIp.SetBrushColor(brush, 0xFF000000 | cur)
-      GDIp.FillRectangle(G, brush, sw.X + half, sw.Y, half, sw.H)
-      GDIp.DeleteBrush(brush)
+      GDIp.FillRectangle(G, GDIp.SolidBrush(0xFF000000 | this.Old), sw.X, sw.Y, half, sw.H)
+      GDIp.FillRectangle(G, GDIp.SolidBrush(0xFF000000 | cur), sw.X + half, sw.Y, half, sw.H)
       GDIp.DrawRectangle(G, edge, sw.X, sw.Y, sw.W, sw.H)
-      If (this._hover AND this.Items[this._hover].Kind = "Old") {
-         pen := GDIp.CreatePen(C.Value, this._Px(2))
-         GDIp.DrawRectangle(G, pen, sw.X + 1, sw.Y + 1, half - 2, sw.H - 2)
-         GDIp.DeletePen(pen)
-      }
+      If (this._hover AND this.Items[this._hover].Kind = "Old")
+         GDIp.DrawRectangle(G, GDIp.Pen(C.Value, this._Px(2)), sw.X + 1, sw.Y + 1, half - 2, sw.H - 2)
       ; Recent colors (an empty place: a faint square), ringed under the mouse
       hot := (this._hover AND this.Items[this._hover].Kind = "Recent") ? this.Items[this._hover].Idx : 0
       list := RecentColors.List
-      brush := GDIp.BrushCreateSolid(C.Track)
+      brush := GDIp.SolidBrush(C.Track)
       For i, sq in this.Recent {
          GDIp.SetBrushColor(brush, list.Has(i) ? 0xFF000000 | list[i] : C.Track)
          GDIp.FillRectangle(G, brush, sq.X, sq.Y, sq.W, sq.H)
          GDIp.DrawRectangle(G, edge, sq.X, sq.Y, sq.W, sq.H)
       }
-      GDIp.DeleteBrush(brush)
       If (hot) {
          sq := this.Recent[hot]
-         pen := GDIp.CreatePen(C.Value, this._Px(2))
-         GDIp.DrawRectangle(G, pen, sq.X + 1, sq.Y + 1, sq.W - 2, sq.H - 2)
-         GDIp.DeletePen(pen)
+         GDIp.DrawRectangle(G, GDIp.Pen(C.Value, this._Px(2)), sq.X + 1, sq.Y + 1, sq.W - 2, sq.H - 2)
       }
-      GDIp.DeletePen(edge)
 
       ; Hex value and the buttons
       fHex   := this._Font(this._Px(13), 1)   ; bold
       fBtn   := this._Font(this._Px(12))
       fmtC   := this._Format(1, 1)            ; centered
-      brushes := GDIp.Brushes()
-      bValue  := brushes.Add(C.Value)
+      bValue := GDIp.SolidBrush(C.Value)
       ; The hex box looks like an input field: an edge always, a fill when hovered, the
       ; accent color and a cursor while typing
       hb := this.HexBox, ins := this._Px(6)
       hexHot := (this._hover AND this.Items[this._hover].Kind = "Hex")
       If (hexHot AND NOT this._editing)
-         GDIp.FillRoundedRectangle(G, brushes.Add(C.Hover), hb.X + ins, hb.Y, hb.W - 2 * ins, hb.H, this._Px(4))
-      pen := GDIp.CreatePen(this._editing ? C.Accent : C.Edge, this._editing ? this._Px(2) : 1)
+         GDIp.FillRoundedRectangle(G, GDIp.SolidBrush(C.Hover), hb.X + ins, hb.Y, hb.W - 2 * ins, hb.H, this._Px(4))
+      pen := GDIp.Pen(this._editing ? C.Accent : C.Edge, this._editing ? this._Px(2) : 1)
       GDIp.DrawRoundedRectangle(G, pen, hb.X + ins, hb.Y, hb.W - 2 * ins, hb.H, this._Px(4))
-      GDIp.DeletePen(pen)
-      GDIp.CreateRectF(&rc, hb.X, hb.Y, hb.W, hb.H)
-      GDIpText.DrawString(G, this._editing ? "#" this._edit "|" : Format("#{:06X}", cur), fHex, fmtC, bValue, &rc)
+      GDIpText.DrawIn(G, this._editing ? "#" this._edit "|" : Format("#{:06X}", cur), fHex, fmtC, bValue
+         , hb.X, hb.Y, hb.W, hb.H)
       For idx, item in this.Items {
          If (item.Kind != "OK" AND item.Kind != "Cancel" AND item.Kind != "Theme")
             Continue
          hot := (idx = this._hover OR idx = this._pressed)
          If (item.Kind = "OK")
-            fill := brushes.Add(this._pressed = idx ? C.Edge : C.Accent), tb := brushes.Add(0xFFFFFFFF)
+            fill := GDIp.SolidBrush(this._pressed = idx ? C.Edge : C.Accent), tb := GDIp.SolidBrush(0xFFFFFFFF)
          Else
-            fill := brushes.Add(hot ? C.Hover : C.Track), tb := bValue
+            fill := GDIp.SolidBrush(hot ? C.Hover : C.Track), tb := bValue
          GDIp.FillRoundedRectangle(G, fill, item.X, item.Y, item.W, item.H, this._Px(4))
-         If (hot AND item.Kind = "OK") {
-            pen := GDIp.CreatePen(C.Value, 1)
-            GDIp.DrawRoundedRectangle(G, pen, item.X, item.Y, item.W, item.H, this._Px(4))
-            GDIp.DeletePen(pen)
-         }
-         GDIp.CreateRectF(&rc, item.X, item.Y, item.W, item.H)
-         GDIpText.DrawString(G, item.Text, fBtn, fmtC, tb, &rc)
+         If (hot AND item.Kind = "OK")
+            GDIp.DrawRoundedRectangle(G, GDIp.Pen(C.Value, 1), item.X, item.Y, item.W, item.H, this._Px(4))
+         GDIpText.DrawIn(G, item.Text, fBtn, fmtC, tb, item.X, item.Y, item.W, item.H)
       }
-      brushes := ""
       Return Surf
    }
    ; A marker that shows on any color: white ring inside a dark one
    Static _DrawMarker(G, x, y, w, h, round) {
-      dark  := GDIp.CreatePen(0xC0000000, this._Px(4))
-      white := GDIp.CreatePen(0xFFFFFFFF, this._Px(2))
+      dark  := GDIp.Pen(0xC0000000, this._Px(4))
+      white := GDIp.Pen(0xFFFFFFFF, this._Px(2))
       If (round) {
          GDIp.DrawEllipse(G, dark, x, y, w, h)
          GDIp.DrawEllipse(G, white, x, y, w, h)
@@ -590,6 +570,5 @@ Class ColorWheel extends DrawnBar {
          GDIp.DrawRoundedRectangle(G, dark, x, y, w, h, this._Px(2))
          GDIp.DrawRoundedRectangle(G, white, x, y, w, h, this._Px(2))
       }
-      GDIp.DeletePen(dark), GDIp.DeletePen(white)
    }
 }

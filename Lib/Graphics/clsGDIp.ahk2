@@ -1138,6 +1138,12 @@ Class GDIp {
       }
 
       Handle  =>   this.pPath
+      /**
+       * The GDI+ handle. DllCall reads it for a "Ptr" parameter, so the object itself can
+       * be passed to the GDIp wrappers
+       * @returns {Ptr}
+       */
+      Ptr => this.pPath
    }
    ;----------------------------------------------------------------------
    ; Matrix Class to translate/rotate a path
@@ -1180,7 +1186,18 @@ Class GDIp {
       TransformPath(pPath)         => Gdip.TransformPath(pPath, this.pMatrix) ; Perform the transform
       TransformPoints(pPts, count) => GDIp.TranformPoints(this.pMatrix, pPts, count)
       Handle                       => this.pMatrix
+      /**
+       * The GDI+ handle. DllCall reads it for a "Ptr" parameter, so the object itself can
+       * be passed to the GDIp wrappers
+       * @returns {Ptr}
+       */
+      Ptr => this.pMatrix
    }
+   /**
+    * A pen that deletes itself when the last reference to it goes (end of the function, an
+    * early return, an error). Pass the object where a pen handle is wanted:
+    * GDIp.DrawLine(G, GDIp.Pen(color, 2), x1, y1, x2, y2)
+    */
    Class Pen {
       /*
       GDIp.CustomArrowCap(pPrime, 5, 4, 1, 1)
@@ -1203,6 +1220,12 @@ Class GDIp {
       __Delete() {
          GDIp.DeletePen(this.pPen)
       }
+      /**
+       * The GDI+ handle. DllCall reads it for a "Ptr" parameter, so the object itself can
+       * be passed to the GDIp wrappers
+       * @returns {Ptr}
+       */
+      Ptr => this.pPen
    }
    /**
     * Create a texture brush
@@ -1222,14 +1245,21 @@ Class GDIp {
        * @param pBitmap Source bitmap to use as the texture
        * @param WrapMode Tiling wrap mode (default: 4 = WrapModeClamp)
        */
-      __New(pBitmap, WrapMode := 4) => this.handle := GDIp.BrushCreateTexture(pBitmap)
+      __New(pBitmap, WrapMode := 4) => this.handle := GDIp.BrushCreateTexture(pBitmap, WrapMode)
       /**
        * Delete the underlying brush and free its resources
        */
       __Delete() => GDIp.DeleteBrush(this.handle)
+      /**
+       * The GDI+ handle. DllCall reads it for a "Ptr" parameter, so the object itself can
+       * be passed to the GDIp wrappers
+       * @returns {Ptr}
+       */
+      Ptr => this.handle
    }
    /**
-    * Create a solid brush
+    * Create a solid brush, deleted when the last reference to it goes. Pass the object where
+    * a brush handle is wanted: GDIp.FillRectangle(G, GDIp.SolidBrush(color), x, y, w, h)
     * @Param ARGB color
     */ 
    Class SolidBrush {
@@ -1242,6 +1272,12 @@ Class GDIp {
        * Delete the underlying brush and free its resources
        */
       __Delete() => GDIp.DeleteBrush(this.handle)
+      /**
+       * The GDI+ handle. DllCall reads it for a "Ptr" parameter, so the object itself can
+       * be passed to the GDIp wrappers
+       * @returns {Ptr}
+       */
+      Ptr => this.handle
    }
 
    /**
