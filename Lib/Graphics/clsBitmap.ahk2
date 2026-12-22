@@ -124,26 +124,49 @@ Class BitMap {
     * @returns {Integer} hBitmap handle to the new cropped bitmap
     */
    Static CropHBITMAP(hBitmap, X, Y, nW, nH, keepBitmap := 0) {
-      hdcSrc   := GDI.CreateCompatibleDC(0)
-      obmSrc   := BitMap._SelectSource(hdcSrc, hBitmap, &hCopy)
-      hdcClone := GDI.CreateCompatibleDC(0)
-      hClone   := GDI.CreateDIBSection(nW, nH, hdcClone)
-      obmClone := GDI.SelectObject(hdcClone, hClone)
-
-      GDI.BitBlt(hdcClone, 0, 0, nW, nH, hdcSrc, X, Y)
-      ; clean up, user has to handle the target bitmap
-      GDI.SelectObject(hdcSrc, obmSrc)
-      GDI.SelectObject(hdcClone, obmClone)
-
-      GDI.DeleteDC(hdcSrc)
-      GDI.DeleteDC(hdcClone)
-      If (hCopy)
-         GDI.DeleteObject(hCopy)
+      Return BitMap._CopyToNew(hBitmap, nW, nH, keepBitmap
+         , (hdcDst, hdcSrc) => GDI.BitBlt(hdcDst, 0, 0, nW, nH, hdcSrc, X, Y))
+   }
+   /**
+    * New 32bpp picture made from parts of another one (Crop, Slice, Extend, Expand)
+    * @param {Integer} hBitmap - the source, deleted unless keepBitmap
+    * @param {Integer} nW - width of the new picture
+    * @param {Integer} nH - height of the new picture
+    * @param {Integer} keepBitmap - 0 to delete the source when done
+    * @param {Func} paint - fn(hdcDst, hdcSrc): copies from the source into the new picture
+    * @returns {Integer} new hBitmap (the caller deletes it)
+    */
+   Static _CopyToNew(hBitmap, nW, nH, keepBitmap, paint) {
+      hNew := GDI.CreateDIBSection(nW, nH)
+      BitMap._WithDCs(hNew, hBitmap, paint)
       If NOT keepBitmap
          GDI.DeleteObject(hBitmap)
-      ; User needs to delete object
-
-      Return hClone
+      Return hNew
+   }
+   /**
+    * Select two bitmaps into memory DCs, run a function that copies between them, and
+    * clean the DCs up again (also when it throws)
+    * @param {Integer} hDst - bitmap to draw into
+    * @param {Integer} hSrc - bitmap to read (_SelectSource)
+    * @param {Func} paint - fn(hdcDst, hdcSrc)
+    * @returns {Any} what paint returned, or 0 if hDst can't be selected (it is in another DC)
+    */
+   Static _WithDCs(hDst, hSrc, paint) {
+      hdcSrc := GDI.CreateCompatibleDC(0)
+      hdcDst := GDI.CreateCompatibleDC(0)
+      obmSrc := BitMap._SelectSource(hdcSrc, hSrc, &hCopy)
+      obmDst := GDI.SelectObject(hdcDst, hDst)
+      Try
+         Return obmDst ? (paint(hdcDst, hdcSrc) ?? 0) : 0
+      Finally {
+         GDI.SelectObject(hdcSrc, obmSrc)
+         If (obmDst)
+            GDI.SelectObject(hdcDst, obmDst)
+         GDI.DeleteDC(hdcSrc)
+         GDI.DeleteDC(hdcDst)
+         If (hCopy)
+            GDI.DeleteObject(hCopy)
+      }
    }
    /**
     * Select a bitmap into a memory DC to read it (BitBlt source). BitBlt only reads, so
@@ -176,35 +199,20 @@ Class BitMap {
     */
    Static SliceHBITMAP(hBitmap, nX, nY, nW, nH, keepBitmap := 0) {
       GDI.GetHBitmapDimensions(hBitmap, &ogW:=0, &ogH:=0)
+      Return BitMap._CopyToNew(hBitmap, ogW - (ogW = nW ? 0 : nW), ogH - (ogH = nH ? 0 : nH), keepBitmap, Paint)
+
       ; Determine slice based on orientation
-      hdcSrc   := GDI.CreateCompatibleDC(0)
-      hdcClone := GDI.CreateCompatibleDC(0)
-
-      obmSrc   := BitMap._SelectSource(hdcSrc, hBitmap, &hCopy)
-      hClone   := GDI.CreateDIBSection(ogW - (ogW = nW ? 0 : nW), ogH - (ogH = nH ? 0 : nH), hdcClone)
-      obmClone := GDI.SelectObject(hdcClone, hClone)
-      ; DestDC, Dest X, Dest Y, Dest Width, Dest Height, srcDC, Source X, Source Y
-      If (ogH = nH) {
-         ; Remove inner vertical section
-         GDI.BitBlt(hdcClone, 0, 0, nX, ogH, hdcSrc) ;left
-         GDI.BitBlt(hdcClone, nX, 0, ogW - nW - nX, ogH, hdcSrc, nX + nW, 0) ;right
-      } Else {
-         ; Remove inner horizontal section
-         GDI.BitBlt(hdcClone, 0, 0, ogW, nY, hdcSrc) ; top
-         GDI.BitBlt(hdcClone, 0, nY, ogW, ogH - nH - nY, hdcSrc, 0, nY + nH) ; bottom
+      Paint(hdcDst, hdcSrc) {
+         If (ogH = nH) {
+            ; Remove inner vertical section
+            GDI.BitBlt(hdcDst, 0, 0, nX, ogH, hdcSrc) ;left
+            GDI.BitBlt(hdcDst, nX, 0, ogW - nW - nX, ogH, hdcSrc, nX + nW, 0) ;right
+         } Else {
+            ; Remove inner horizontal section
+            GDI.BitBlt(hdcDst, 0, 0, ogW, nY, hdcSrc) ; top
+            GDI.BitBlt(hdcDst, 0, nY, ogW, ogH - nH - nY, hdcSrc, 0, nY + nH) ; bottom
+         }
       }
-      ; clean up, user has to handle the target bitmap
-      GDI.SelectObject(hdcSrc, obmSrc)
-      GDI.SelectObject(hdcClone, obmClone)
-
-      GDI.DeleteDC(hdcSrc)
-      GDI.DeleteDC(hdcClone)
-      If (hCopy)
-         GDI.DeleteObject(hCopy)
-      If NOT keepBitmap
-         GDI.DeleteObject(hBitmap)
-
-      Return hClone
    }
 
    /**
@@ -220,35 +228,17 @@ Class BitMap {
     */
    Static ExtendBITMAP(hBitmap, bgColor, l, t, r, b, keepBitmap := 0) {
       GDI.GetHBitmapDimensions(hBitmap, &ogW:=0, &ogH:=0)
+      Return BitMap._CopyToNew(hBitmap, ogW + l + r, ogH + t + b, keepBitmap, Paint)
 
-      ; Create the larger DIB
-      hdcSrc   := GDI.CreateCompatibleDC(0)
-      hdcClone := GDI.CreateCompatibleDC(0)
-      obmSrc   := BitMap._SelectSource(hdcSrc, hBitmap, &hCopy)
-      hClone   := GDI.CreateDIBSection(ogW + l + r, ogH + t + b, hdcClone)
-      obmClone := GDI.SelectObject(hdcClone, hClone)
-
-      ; Background color only around the picture (GDI+: opaque alpha, GDI fills leave 0)
-      G := GDIp.GraphicsFromHDC(hdcClone)
-      GDIp.SetClipRect(G, l, t, ogW, ogH, 4)   ; 4 = exclude the picture's area
-      GDIp.GraphicsClear(G, (0xFF000000 | bgColor))
-      GDIp.DeleteGraphics(G)
-
-      ; The original picture in its place
-      GDI.BitBlt(hdcClone, l, t, ogW, ogH, hdcSrc)
-
-      ; clean up, user has to handle the target bitmap
-      GDI.SelectObject(hdcSrc, obmSrc)
-      GDI.SelectObject(hdcClone, obmClone)
-
-      GDI.DeleteDC(hdcSrc)
-      GDI.DeleteDC(hdcClone)
-      If (hCopy)
-         GDI.DeleteObject(hCopy)
-      If NOT keepBitmap
-         GDI.DeleteObject(hBitmap)
-
-      Return hClone
+      Paint(hdcDst, hdcSrc) {
+         ; Background color only around the picture (GDI+: opaque alpha, GDI fills leave 0)
+         G := GDIp.GraphicsFromHDC(hdcDst)
+         GDIp.SetClipRect(G, l, t, ogW, ogH, 4)   ; 4 = exclude the picture's area
+         GDIp.GraphicsClear(G, (0xFF000000 | bgColor))
+         GDIp.DeleteGraphics(G)
+         ; The original picture in its place
+         GDI.BitBlt(hdcDst, l, t, ogW, ogH, hdcSrc)
+      }
    }
 
    /**
@@ -262,19 +252,7 @@ Class BitMap {
     */
    Static BlitInto(hDst, hSrc, X, Y) {
       GDI.GetHBitmapDimensions(hSrc, &sW := 0, &sH := 0)
-      hdcSrc := GDI.CreateCompatibleDC(0)
-      hdcDst := GDI.CreateCompatibleDC(0)
-      obmSrc := BitMap._SelectSource(hdcSrc, hSrc, &hCopy)
-      obmDst := GDI.SelectObject(hdcDst, hDst)
-      ok := obmDst ? GDI.BitBlt(hdcDst, X, Y, sW, sH, hdcSrc) : 0
-      GDI.SelectObject(hdcSrc, obmSrc)
-      If (obmDst)
-         GDI.SelectObject(hdcDst, obmDst)
-      GDI.DeleteDC(hdcSrc)
-      GDI.DeleteDC(hdcDst)
-      If (hCopy)
-         GDI.DeleteObject(hCopy)
-      Return ok
+      Return BitMap._WithDCs(hDst, hSrc, (hdcDst, hdcSrc) => GDI.BitBlt(hdcDst, X, Y, sW, sH, hdcSrc))
    }
 
    /**
@@ -292,46 +270,28 @@ Class BitMap {
     */
    Static ExpandBITMAP(hBitmap, bgColor, l, t, r, b, keepBitmap := 0) {
       GDI.GetHBitmapDimensions(hBitmap, &ogW:=0, &ogH:=0)
-
-      ; Create the larger DIB
       w := abs(r-l), h := abs(b-t)
       vertical := (t = 0 AND b = 0)
-      hdcSrc   := GDI.CreateCompatibleDC(0)
-      hdcClone := GDI.CreateCompatibleDC(0)
-      obmSrc   := BitMap._SelectSource(hdcSrc, hBitmap, &hCopy)
-      hClone   := GDI.CreateDIBSection(ogW + w, ogH + h, hdcClone)
-      obmClone := GDI.SelectObject(hdcClone, hClone)
+      Return BitMap._CopyToNew(hBitmap, ogW + w, ogH + h, keepBitmap, Paint)
 
-      ; Background color only in the gap (GDI+: opaque alpha, GDI fills leave 0)
-      G := GDIp.GraphicsFromHDC(hdcClone)
-      If (vertical)
-         GDIp.SetClipRect(G, l, 0, w, ogH)
-      Else
-         GDIp.SetClipRect(G, 0, t, ogW, h)
-      GDIp.GraphicsClear(G, (0xFF000000 | bgColor))
-      GDIp.DeleteGraphics(G)
-      ; Two step copy leaving a gap: what is after the insert point moves past it
-      If (vertical) {
-         GDI.BitBlt(hdcClone, 0, 0, l, ogH, hdcSrc) ; left hand piece
-         GDI.BitBlt(hdcClone, r, 0, ogW - l, ogH, hdcSrc, l, 0) ; right hand piece
-      } Else {
-         GDI.BitBlt(hdcClone, 0, 0, ogW, t, hdcSrc) ; top piece
-         GDI.BitBlt(hdcClone, 0, b, ogW, ogH - t, hdcSrc, 0, t) ; bottom piece
+      Paint(hdcDst, hdcSrc) {
+         ; Background color only in the gap (GDI+: opaque alpha, GDI fills leave 0)
+         G := GDIp.GraphicsFromHDC(hdcDst)
+         If (vertical)
+            GDIp.SetClipRect(G, l, 0, w, ogH)
+         Else
+            GDIp.SetClipRect(G, 0, t, ogW, h)
+         GDIp.GraphicsClear(G, (0xFF000000 | bgColor))
+         GDIp.DeleteGraphics(G)
+         ; Two step copy leaving a gap: what is after the insert point moves past it
+         If (vertical) {
+            GDI.BitBlt(hdcDst, 0, 0, l, ogH, hdcSrc) ; left hand piece
+            GDI.BitBlt(hdcDst, r, 0, ogW - l, ogH, hdcSrc, l, 0) ; right hand piece
+         } Else {
+            GDI.BitBlt(hdcDst, 0, 0, ogW, t, hdcSrc) ; top piece
+            GDI.BitBlt(hdcDst, 0, b, ogW, ogH - t, hdcSrc, 0, t) ; bottom piece
+         }
       }
-
-      ; clean up, user has to handle the target bitmap
-      GDI.SelectObject(hdcSrc, obmSrc)
-      GDI.SelectObject(hdcClone, obmClone)
-
-      GDI.DeleteDC(hdcSrc)
-      GDI.DeleteDC(hdcClone)
-      If (hCopy)
-         GDI.DeleteObject(hCopy)
-
-      If NOT keepBitmap
-         GDI.DeleteObject(hBitmap)
-
-      Return hClone
    }
 
    /**
