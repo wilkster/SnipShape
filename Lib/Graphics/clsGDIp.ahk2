@@ -900,6 +900,21 @@ int DrawText(
 Class GDIp {
    Static ActiveTokens := 0
    Static SystemToken := 0
+   ; Graphics settings
+   Static SMOOTH_FAST        := 1   ; SetSmoothingMode: no anti-aliasing
+   Static SMOOTH_HIGH        := 2   ; same as SMOOTH_ANTIALIAS
+   Static SMOOTH_NONE        := 3   ; (a new Graphics)
+   Static SMOOTH_ANTIALIAS   := 4   ; (a new DIBSurface)
+   Static INTERP_LOW         := 1   ; SetInterpolationMode, SetImageScaling
+   Static INTERP_HIGH        := 2
+   Static INTERP_BILINEAR    := 3   ; (a new Graphics)
+   Static INTERP_BICUBIC     := 4
+   Static INTERP_NEAREST     := 5
+   Static INTERP_HQ_BILINEAR := 6
+   Static INTERP_HQ_BICUBIC  := 7   ; best for scaling down (a new DIBSurface)
+   Static OFFSET_HALF        := 2   ; SetPixelOffsetMode: pixel i covers i..i+1, no half pixel shift
+   Static COMPOSE_BLEND      := 0   ; SetCompositingMode: (a new Graphics)
+   Static COMPOSE_COPY       := 1   ; overwrite what is there, alpha too
    ; Pen settings
    Static JOIN_MITER       := 0      ; SetPenLineJoin: sharp corner
    Static JOIN_BEVEL       := 1
@@ -1967,6 +1982,20 @@ Class GDIp {
     * @returns {Integer} GDI+ status code
     */
    Static SetPixelOffsetMode(pGraphics, OffsetMode := 2) => DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", pGraphics, "int", OffsetMode) ; Half pixel offset.
+   /**
+    * Set a Graphics up to draw a picture at another size or angle: the interpolation, and
+    * the half pixel offset that keeps the picture from shifting
+    * @param {Ptr} pGraphics - Graphics
+    * @param {Integer} [mode=INTERP_HQ_BICUBIC] - interpolation, INTERP_...
+    * @param {Integer} [overwrite=false] - true: replace what is there (alpha too) instead
+    *   of blending over it
+    */
+   Static SetImageScaling(pGraphics, mode := GDIp.INTERP_HQ_BICUBIC, overwrite := false) {
+      this.SetInterpolationMode(pGraphics, mode)
+      this.SetPixelOffsetMode(pGraphics, this.OFFSET_HALF)
+      If (overwrite)
+         this.SetCompositingMode(pGraphics, this.COMPOSE_COPY)
+   }
 
    ;
    ;        https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emfplus/08ea5d19-dbd9-4056-9db3-424d8f47c3c1
@@ -2009,16 +2038,17 @@ Class GDIp {
    ;
    ; The CompositingQuality enumeration specifies whether gamma correction is
    ; applied when colors are blended with background colors. Gamma correction would be for sRGB color spaces
-   ; CompositingQualityInvalid        = 0
-   ; CompositingQualityDefault        = 1 - Specifies that gamma correction is not applied.
-   ; CompositingQualityHighSpeed      = 2 - Specifies that gamma correction is not applied.
-   ; CompositingQualityHighQuality    = 3 - Specifies that gamma correction is applied.
-   ; CompositingQualityGammaCorrected = 4 - Specifies that gamma correction is applied. (default)
-   ; CompositingQualityAssumeLinear   = 5 - Specifies that gamma correction is not applied. (faster but not as high quality)
+   ; Values from gdiplusenums.h (the EMF+ file format numbers them one higher)
+   ; CompositingQualityInvalid        = -1
+   ; CompositingQualityDefault        = 0 - Specifies that gamma correction is not applied. (a new Graphics)
+   ; CompositingQualityHighSpeed      = 1 - Specifies that gamma correction is not applied.
+   ; CompositingQualityHighQuality    = 2 - Specifies that gamma correction is applied.
+   ; CompositingQualityGammaCorrected = 3 - Specifies that gamma correction is applied.
+   ; CompositingQualityAssumeLinear   = 4 - Specifies that gamma correction is not applied. (this method's default)
    /**
     * Set the compositing quality (gamma correction) for a Graphics object
     * @param pGraphics Handle to the Graphics object
-    * @param CompositionQuality Quality value 0-5 (default: 4 = GammaCorrected)
+    * @param CompositionQuality Quality value 0-4 (default: 4 = AssumeLinear)
     * @returns {Integer} GDI+ status code
     */
    Static SetCompositingQuality(pGraphics, CompositionQuality:=4) => DllCall("gdiplus\GdipSetCompositingQuality", "Ptr", pGraphics, "int", CompositionQuality)

@@ -332,16 +332,9 @@ Class TextShape extends CommonShape {
       win := this._WindowBox(L, bX, bY)
       mySurf := DIBSurface(win.W, win.H, this.hWnd)
       G := mySurf.G
-      ;--------------------------------------------------------------
-      ; Quality Settings Here
-      ;--------------------------------------------------------------
-      GDIp.SetSmoothingMode(G, 4)                ; Anti Aliased 4x4 (most difference for shapes)
-      GDIp.SetInterpolationMode(G, 7)            ; High Quality Bicubic
-      GDIp.SetCompositingQuality(G, 5)           ; Linear, not sRGB
-      GDIp.SetCompositingMode(G, 0)              ; Alpha blend, Source over
       ; AntiAliasGridFit for Text; turned text plain anti-aliased (grid fitting is for
       ; upright glyphs and spaces turned ones unevenly)
-      GDIpText.SetTextRenderingHint(G, box ? 4 : L.Rendering)
+      GDIpText.SetTextRenderingHint(G, box ? GDIpText.HINT_ANTIALIAS : L.Rendering)
       L.fontSet.Align(this._Alignment = "Left" ? 0 : (this._Alignment = "Center" ? 1 : 2), 1) ; Vertical alignment is center
       GDIp.GraphicsClear(G, 0)
       ; Draw in body coordinates (turned: about the body's centre)
@@ -658,7 +651,7 @@ Class TextShape extends CommonShape {
       ; pixels), the format's default alignment
       isdc := GDI.GetDC(hWnd)
       Gm   := GDIp.GraphicsFromHDC(isdc)
-      GDIpText.SetTextRenderingHint(Gm, 3)
+      GDIpText.SetTextRenderingHint(Gm, GDIpText.HINT_GRID_FIT)
       GDIp.CreateRectF(&RCWin, 0, 0, 4096, 4096)
       RC  := GDIpText.MeasureString(Gm, label, fontSet.hFont, fontSet.hFormat, RCWin, &Lines)
       dpi := GDIp.GetDpiY(Gm)
@@ -674,9 +667,8 @@ Class TextShape extends CommonShape {
          pB   := GDIp.CreateBitmap(W, W)
          GDIp.BitmapSetResolution(pB, dpi)   ; before the Graphics: points at the window's DPI
          G := GDIp.GraphicsFromImage(pB)
-         GDIp.SetSmoothingMode(G, 4)
-         GDIp.SetCompositingQuality(G, 5)
-         GDIpText.SetTextRenderingHint(G, 3)
+         GDIp.SetSmoothingMode(G, GDIp.SMOOTH_ANTIALIAS)
+         GDIpText.SetTextRenderingHint(G, GDIpText.HINT_GRID_FIT)
          fontSet.Align(1, 1)
          fillBrush := GDIp.BrushCreateSolid((TextShape.TCOpacity << 24) | rgb)
          TextShape.PaintTagCircle(G, fillBrush, RC.X1 + pad, RC.Y1 + pad, side, side, bw
@@ -908,7 +900,7 @@ Class TextShape extends CommonShape {
 
       isdc   := GDI.GetDC(this.GUI.hWnd) ; 0 or hwnd, doesn't seem to matter
       G      := GDIp.GraphicsFromHDC(isdc)
-      GDIpText.SetTextRenderingHint(G, Rendering := 3) ; 5 causes color issues on small text
+      GDIpText.SetTextRenderingHint(G, Rendering := GDIpText.HINT_GRID_FIT) ; 5 causes color issues on small text
       ;-------------------------------------------------------------------
       ; Measure required window size to bound the text, used to create
       ; DIB Section in the next step, overall bound will be the GUI size
@@ -1814,6 +1806,8 @@ Class TextShape extends CommonShape {
  * Wraps GDI+ string drawing, measuring, font, and format DllCall operations.
  */
 Class GDIpText {
+   Static HINT_GRID_FIT  := 3   ; SetTextRenderingHint: anti-aliased, fitted to the pixel grid
+   Static HINT_ANTIALIAS := 4   ; anti-aliased only (turned text)
 
    /**
     * A font family, a font and a string format made together and freed together, when the
@@ -2499,7 +2493,7 @@ Class shortText {
     * @param {Integer} G - Pointer to the GDI+ Graphics object to render into
     */
    __New(G) {
-      GDIpText.SetTextRenderingHint(G, Rendering := 3)
+      GDIpText.SetTextRenderingHint(G, Rendering := GDIpText.HINT_GRID_FIT)
       ; These free themselves with this object
       this.fontSet   := GDIpText.FontSet("Segoe UI", 12, 0, 0x80004000) ; 0x0000400 0x80000400
       this.textBrush := GDIp.SolidBrush(0xFFF0F0F0)
@@ -2516,7 +2510,7 @@ Class shortText {
    DrawText(X, Y, text) {
       ; Need blending composting mode
       cMode := GDIp.GetCompositingMode(this.G)
-      GDIp.SetCompositingMode(this.G, 0)              ; Blend with existing
+      GDIp.SetCompositingMode(this.G, GDIp.COMPOSE_BLEND)              ; Blend with existing
       GDIp.CreateRectF(&RCWin, 0, 0, 500, 100)
       RCText    := GDIpText.MeasureString(this.G, text, this.fontSet.hFont, this.fontSet.hFormat, RCWin)
       W         := RCText.W

@@ -73,8 +73,7 @@ Class BitMap {
       If NOT (pNew := GDIp.CreateBitmap(newW, newH, 0xE200B))   ; PARGB, starts transparent
          Return 0
       G := GDIp.GraphicsFromImage(pNew)
-      GDIp.SetInterpolationMode(G, 7)   ; high quality bicubic
-      GDIp.SetPixelOffsetMode(G, 2)     ; half pixel: no shift of the picture
+      GDIp.SetImageScaling(G)
       ; Turn about the new canvas centre, picture drawn centred on it
       GDIp.TranslateWorldTransform(G, newW / 2, newH / 2)
       GDIp.RotateWorldTransform(G, angle)
@@ -315,8 +314,8 @@ Class BitMap {
       ; The ring, drawn with GDI+ straight into the DIB's pixels
       pOut := GDIp.WrapARGBBitmapFromHBITMAP(hOut, true, 0xE200B)
       G    := GDIp.GraphicsFromImage(pOut)
-      GDIp.SetSmoothingMode(G, 4)
-      GDIp.SetPixelOffsetMode(G, 2)   ; pixel edges on whole numbers: straight sides stay crisp
+      GDIp.SetSmoothingMode(G, GDIp.SMOOTH_ANTIALIAS)
+      GDIp.SetPixelOffsetMode(G, GDIp.OFFSET_HALF)   ; pixel edges on whole numbers: straight sides stay crisp
       outer := []
       For r in radii
          outer.Push(r > 0 ? r + b : 0)
@@ -384,8 +383,7 @@ Class BitMap {
       G    := GDIp.GraphicsFromImage(pOut)
       If (bgRGB != "")
          GDIp.GraphicsClear(G, 0xFF000000 | (bgRGB & 0xFFFFFF))
-      GDIp.SetInterpolationMode(G, 5)   ; nearest neighbor: a 1:1 copy, nothing resampled
-      GDIp.SetPixelOffsetMode(G, 2)
+      GDIp.SetImageScaling(G, GDIp.INTERP_NEAREST)   ; a 1:1 copy, nothing resampled
       GDIp.DrawImage(G, pShadow, 0, 0, cW, cH, 0, 0, cW, cH)
       GDIp.DeleteGraphics(G)
       GDIp.DisposeImage(pOut)
@@ -1053,9 +1051,7 @@ Class BitMap {
 
       ; Set settings in graphics context.
       ; https://photosauce.net/blog/post/image-scaling-with-gdi-part-3-drawimage-and-the-settings-that-affect-it
-      GDIp.SetPixelOffsetMode(pGraphics,2) ; High Quallity.
-      GDIp.SetCompositingMode(pGraphics,1) ; Overwrite/SourceCopy, skip blending.
-      GDIp.SetInterpolationMode(pGraphics, 7)
+      GDIp.SetImageScaling(pGraphics, , true)   ; overwrite, skip blending
 
       ; Draw Image.
       ImageAttr := GDIp.CreateImageAttributes()
@@ -1125,9 +1121,7 @@ Class BitMap {
       pTinyBitmap := GDIp.CreateBitmap(dWidth, dHeight, PixelFormat)
       gTiny       := GDIp.GraphicsFromImage(pTinyBitmap)
       ; Added these per web site recommendations
-      GDIp.SetPixelOffsetMode(gTiny, 2)    ; Half pixel offset.
-      GDIp.SetCompositingMode(gTiny, 1)   ; Overwrite/SourceCopy.
-      GDIp.SetInterpolationMode(gTiny, 6) ; InterpolationModeHighQualityLinear (was bicubic but had artifacts in blur)
+      GDIp.SetImageScaling(gTiny, GDIp.INTERP_HQ_BILINEAR, true) ; (was bicubic but had artifacts in blur)
       ; Make larger image into smaller image
       GDIp.DrawImage(gTiny, TpInputBitmap, 0, 0, dWidth, dHeight, 0, 0, sWidth, sHeight, , , attrib)
       GDIp.DeleteGraphics(gTiny)
@@ -1135,9 +1129,7 @@ Class BitMap {
       ; Resulting larger bitmap (same as input)
       pResultBitmap := GDIp.CreateBitmap(sWidth, sHeight, PixelFormat)
       gFull := GDIp.GraphicsFromImage(pResultBitmap)
-      GDIp.SetPixelOffsetMode(gFull, 2)
-      GDIp.SetCompositingMode(gFull, 1)
-      GDIp.SetInterpolationMode(gFull, 6)
+      GDIp.SetImageScaling(gFull, GDIp.INTERP_HQ_BILINEAR, true)
       ; Map smaller image back into larger image, will be blured
       GDIp.DrawImage(gFull, pTinyBitmap, 0, 0, sWidth, sHeight, 0, 0, dWidth, dHeight, , , attrib)
       GDIp.DeleteGraphics(gFull)
@@ -1543,9 +1535,7 @@ Class BitMap {
       }
       pGraphics := GDIp.GraphicsFromImage(destPBitmap)
       GDI.GetHBitmapDimensions(hBitmap, &srcW, &srcH)
-      GDIp.SetCompositingMode(pGraphics,1) ; Overwrite/SourceCopy, skip blending.
-      GDIp.SetInterpolationMode(pGraphics, Quality)
-      GDIp.SetPixelOffsetMode(pGraphics,2) ; High Quallity.
+      GDIp.SetImageScaling(pGraphics, Quality, true)   ; overwrite, skip blending
       ImageAttr := GDIp.CreateImageAttributes()
       GDIp.SetImageAttributesWrapMode(ImageAttr, 3) ; WrapModeTileFlipXY
 
@@ -2109,6 +2099,7 @@ Class DIBSurface {
       ; Select the bitmap into the device context
       this.iobm := GDI.SelectObject(this.ihdc, this.ihbm)
       ; Get a pointer to the graphics of the bitmap, for use with drawing functions
+      ; It starts anti-aliased, high quality bicubic and blending: callers need not set those
       this.iG := GDIp.GraphicsFromHDC(this.ihdc)
       ; GraphicsFromHDC(hDC, hDevice , InterpolationMode := "", SmoothingMode := "", PageUnit := "", CompositingQuality := "") {
       ; Set the smoothing mode to antialias = 4 to make shapes appear smoother (only used for vector drawing and filling)
