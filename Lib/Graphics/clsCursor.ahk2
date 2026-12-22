@@ -44,8 +44,9 @@ Class Cursor {
    Static SetCur           := GetModHandle("SetCursor", "User32")
    Static MoveResizeCursor := 0
    Static PenShape         := 0    ; pen stroke being drawn (Shapes.Draw): the cursor follows it
-   Static _penCur          := 0    ; the live pen cursor (HCURSOR), one at a time
-   Static _penKey          := ""   ; what _penCur shows: diameter, color, opacity
+   Static _penCur          := 0    ; the live cursor (HCURSOR) of a pen or the tag tool, one at a time
+   Static _penKey          := ""   ; what _penCur shows (pen: diameter, color, opacity; tag: label, look)
+   Static _tagNext         := 0    ; {Sig, Tick, Label}: the next tag label of a snip (TagCursorLabel)
    Static ResizeBox        := 9 * A_ScreenDPI / 96
    ; The index ties to the potential resize points 9/10 are for lines leaning backwards
    ; Index = corner number from FocusPoints(); 9 = text callout tip
@@ -150,7 +151,8 @@ Class Cursor {
          Tooltip ; turn off if we moved over the snip
          ; ctrl := GuiCtrlFromHwnd(wParam)
          ; (Change) returning 0 (default cursor) if we are not over a shape
-         Return this.SetCursor(this.MoveResizeCursor, Snips.GetGuiObj(hWnd).DrawMode, (wParam = hWnd ? 0 : wParam))
+         SnipObj := Snips.GetGuiObj(hWnd)
+         Return this.SetCursor(this.MoveResizeCursor, SnipObj.DrawMode, (wParam = hWnd ? 0 : wParam), SnipObj)
       } Else If (hWnd = ShapeGroup.hWnd AND ShapeGroup.Active) {
          ; Over a shape group box: it moves as one
          focusBorder.HideFocus()
@@ -188,9 +190,11 @@ Class Cursor {
     * @param {Integer|String} resizeCursor - Active resize or move cursor; takes highest priority when non-zero.
     * @param {Integer} drawModeCursor - Current draw mode cursor index; 0 indicates pointer/select mode.
     * @param {Ptr} shapehWnd - Handle to the shape control under the cursor; 0 if not over a shape.
+    * @param {GuiSnip} [SnipObj=0] - Snip under the mouse (the tag cursor shows its next tag;
+    *   0 = the active snip)
     * @returns {Integer} 1 if the cursor was changed by this call, 0 if no action was taken.
     */
-   Static SetCursor(resizeCursor, drawModeCursor := 0, shapehWnd := 0) {
+   Static SetCursor(resizeCursor, drawModeCursor := 0, shapehWnd := 0, SnipObj := 0) {
       ; These need to be tested in a priority order
       if (resizeCursor) {
          ; resizeCursor/move/Select mode takes precedence
@@ -210,7 +214,7 @@ Class Cursor {
          ; Ctrl-drag drags the snip out (not a draw), so show the pointer while Ctrl is down
          ; NOTE - after we let go of a shape (but still over it), this will also be called with shapehWnd=0
          toolCursor := GetKeyState("Ctrl", "P") ? 0 : drawModeCursor
-         If NOT this._ShowPen(toolCursor)
+         If NOT this._ShowPen(toolCursor, SnipObj)
             DllCall(this.SetCur, "Ptr", this.Cursors[toolCursor])  ;, debug("Draw Mode " drawMode)
          focusBorder.HideFocus()
          Return 1
@@ -249,18 +253,32 @@ Class Cursor {
       Return { D: diam, Color: (fixedClr < 0 ? clr : fixedClr) & 0xFFFFFF, Opacity: Integer(opac) }
    }
    /**
-    * Show the live cursor of a pen tool, made again only when its look has changed
+    * Show the live cursor of a pen tool or the tag tool, made again only when its look has
+    * changed. The tag cursor is the next tag itself (TagCursor).
     * @param {Integer|String} mode - shape number of the drawing tool, or a cursor name
+    * @param {GuiSnip} [SnipObj=0] - snip under the mouse, for the tag tool (0 = the active snip)
     * @returns {Integer} 1 if shown, 0 if the tool has no live cursor (use its .cur file)
     */
-   Static _ShowPen(mode) {
+   Static _ShowPen(mode, SnipObj := 0) {
+      If (mode = Shapes.SHAPE_TAG)
+         Return this._ShowTag(SnipObj)
       If NOT (info := this.PenInfo(mode))
          Return 0
       diam := Constrain(1, 512, Round(info.D, 1))
       key  := diam "-" info.Color "-" info.Opacity
-      old  := 0
+      Return this._ShowLive(key, () => this._MakePenCursor(diam, info.Color, info.Opacity))
+   }
+   /**
+    * Show the live cursor for a key, made with make only when the key has changed. The
+    * one it replaces is destroyed once it is no longer the cursor.
+    * @param {String} key - what the cursor shows
+    * @param {Func} make - returns a new HCURSOR (0 on failure)
+    * @returns {Integer} 1 if shown, 0 if it couldn't be made
+    */
+   Static _ShowLive(key, make) {
+      old := 0
       If (key != this._penKey OR NOT this._penCur) {
-         If NOT (newCur := this._MakePenCursor(diam, info.Color, info.Opacity))
+         If NOT (newCur := make())
             Return 0
          old := this._penCur
          this._penCur := newCur, this._penKey := key
@@ -271,19 +289,76 @@ Class Cursor {
       Return 1
    }
    /**
-    * The color or thickness changed without a mouse move: update the pen cursor, if that is
-    * the one showing
+    * Show the tag tool's cursor: the next tag of the snip (its label, the default tag color,
+    * font and border, at the size it will be drawn; Alt draws at 2x)
+    * @param {GuiSnip} [SnipObj=0] - snip under the mouse (0 = the active snip)
+    * @returns {Integer} 1 if shown, 0 if not (use Tag.cur)
+    */
+   Static _ShowTag(SnipObj := 0) {
+      If NOT (SnipObj OR (SnipObj := Snips.GetGuiObj()))
+         Return 0
+      label  := this.TagCursorLabel(SnipObj)
+      factor := GetKeyState("Alt", "P") ? 2 : 1
+      T      := TextShape
+      key    := "Tag-" label "-" factor "-" WinDPI(SnipObj.hWnd) "-" Shapes.DefaultColor(Shapes.SHAPE_TAG) "-" T.TagFontName
+         . "-" T.TagFontStyle "-" T.TagFontSize "-" T.TCOpacity "-" T.TagBDWidth "-" T.TagBDColor "-" T.TagBDOpacity
+      hWnd := SnipObj.hWnd
+      Return this._ShowLive(key, () => this._MakeTagCursor(label, hWnd, factor))
+   }
+   /**
+    * The label the next tag drawn on a snip gets (Shapes.NextTagNumber, in the scheme of
+    * its tags). This runs on every mouse move, so it is kept and worked out again only
+    * when the snip changed (its undo history, counter or shapes) or after half a second.
+    * @param {GuiSnip} SnipObj
+    * @returns {String} the label
+    */
+   Static TagCursorLabel(SnipObj) {
+      sig := SnipObj.hWnd "-" SnipObj.Counter "-" SnipObj.CounterSet
+      If (SnipObj.HasOwnProp("UnDo") AND IsObject(U := SnipObj.UnDo))   ; unset while it closes
+         sig .= "-" U.undoStack.Length "-" U.redoStack.Length "-" (U.undoStack.Length ? ObjPtr(U.undoStack[-1]) : 0)
+      c := this._tagNext
+      If (c AND c.Sig == sig AND A_TickCount - c.Tick < 500)
+         Return c.Label
+      seq    := Shapes.TagSequence(SnipObj)
+      scheme := seq.Length ? seq[-1].shape.TagScheme : TextShape.TagScheme
+      label  := TextShape.TagLabel(Shapes.NextTagNumber(SnipObj, seq), scheme)
+      this._tagNext := { Sig: sig, Tick: A_TickCount, Label: label }
+      Return label
+   }
+   /**
+    * Make the tag cursor from TextShape.TagPicture, the hotspot at its centre (DrawTag
+    * centres the tag on the mouse)
+    * @param {String} label - the tag's label
+    * @param {Ptr} hWnd - the snip (its DPI)
+    * @param {Number} factor - font size factor (Alt: 2)
+    * @returns {Ptr} HCURSOR (the caller owns it), 0 on failure
+    */
+   Static _MakeTagCursor(label, hWnd, factor) {
+      If NOT (pB := TextShape.TagPicture(label, hWnd, factor))
+         Return 0
+      GDIp.GetImageDimensions(pB, &W, &H)
+      hBmp := GDIp.CreateARGBHBITMAPFromBitmap(pB)   ; straight alpha, as cursors take it
+      GDIp.DisposeImage(pB)
+      hCur := GDI.CreateCursorFromBitmap(hBmp, W // 2, H // 2)
+      GDI.DeleteObject(hBmp)
+      Return hCur
+   }
+   /**
+    * Something changed without a mouse move (color, thickness, a tag drawn or undone):
+    * update the live cursor of a pen or the tag tool, if that is the one showing
     */
    Static RefreshPen() {
       If NOT (this._penCur AND DllCall("User32\GetCursor", "Ptr") = this._penCur)
          Return
       If (SnipObj := Snips.GetGuiObj())
-         this._ShowPen(SnipObj.DrawMode)
+         this._ShowPen(SnipObj.DrawMode, SnipObj)
    }
    /**
-    * Free the live pen cursor (the last snip closed). It is made again when needed.
+    * Free the live cursor of a pen or the tag tool (the last snip closed). It is made
+    * again when needed.
     */
    Static ReleasePen() {
+      this._tagNext := 0   ; holds no handles, but nothing to keep it for
       If NOT this._penCur
          Return
       If (DllCall("User32\GetCursor", "Ptr") = this._penCur)

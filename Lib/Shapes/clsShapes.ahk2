@@ -1872,9 +1872,10 @@ Class Shapes {
          TextObj.PostAction(UnDo.ADD_SHAPE)
          SnipObj.lastDrawn := TextObj
       }
-      ; The shape bar's Next cell shows the number after this one
+      ; The shape bar's Next cell and the tag cursor show the number after this one
       If (ShapeBar.SnipObj = SnipObj)
          ShapeBar.Redraw()
+      Cursor.RefreshPen()
       Return 1
    }
 
@@ -1903,6 +1904,32 @@ Class Shapes {
    Static SetNextTag(SnipObj, n) {
       SnipObj.Counter    := Max(1, Integer(n)) - 1
       SnipObj.CounterSet := true
+   }
+
+   /**
+    * @description Keep a snip's tag counter in step when undo takes away, or redo brings
+    *   back, a tag as it was drawn (its ADD_SHAPE entry). Undoing the last tag drawn steps
+    *   the next number back to its number (kept even if no tags are left, so a number
+    *   set on the shape bar comes back); redoing it steps on past it again. Other tags
+    *   (deleted and restored, renumbered) leave the counter alone.
+    * @param {commonShape} ShapeObj - the shape (before it is closed, after it is recreated)
+    * @param {Boolean} restored - true: redo brought it back; false: undo is taking it away
+    */
+   Static TagUndoRedo(ShapeObj, restored) {
+      If (ShapeObj.Shape != Shapes.SHAPE_TAG OR NOT (n := TextShape.TagValue(ShapeObj.Text, ShapeObj.TagScheme)))
+         Return
+      SnipObj := ShapeObj.Gui
+      If (restored) {
+         If (SnipObj.Counter != "" AND n <= SnipObj.Counter)
+            Return
+         SnipObj.Counter := n, SnipObj.CounterSet := false
+      } Else {
+         If (SnipObj.Counter = "" OR n != SnipObj.Counter)
+            Return
+         SnipObj.Counter := n - 1, SnipObj.CounterSet := true
+      }
+      If (ShapeBar.SnipObj = SnipObj)   ; its Next cell
+         ShapeBar.Redraw()
    }
 
    /**

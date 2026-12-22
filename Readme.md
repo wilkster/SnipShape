@@ -74,7 +74,7 @@ See [Snipping Overview](UserGuide.md#-snipping-overview).
 - Freehand pens and markers, with smoothing, line types, and convert to line, rectangle or ellipse. The round cursor shows the size and color of the stroke, and the mouse wheel sets its thickness.
 - Highlighters that adapt to light and dark backgrounds and can straighten your strokes, and a magnifier with an optional callout.
 - Pixelate, blur, Gaussian blur, smudge, and white out/redact tools that adapt to the background.
-- Text, outline text, fill text, arrow text and numbered tags (with an optional border), with callouts.
+- Text, outline text, fill text, arrow text and numbered tags (with an optional border), with callouts. The tag cursor previews the next tag: its number, color and size.
 - Picture shapes ("stickies") from a folder, a file, the clipboard, or dropped on the snip from Explorer or straight off a web page, with optional drop shadow. The cursor shows a picked one at the size it will be placed; the mouse wheel scales it before or after placing.
 - Rotate pictures, text, rectangles and ellipses; bend lines and arrows into smooth curves through as many control points as you add.
 - Group selection, align, distribute, make the same size, copy and paste shapes between snips, copy and paste styles.

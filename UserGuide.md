@@ -907,6 +907,10 @@ opacity, so you see what you will draw. It follows changes to the color, thickne
 held (Alt draws at 2x). When the opacity is below 100%, the dot has a solid edge in the same color so it stands out.
 The Smudge Pen (gray) and the Whiteout Pen (faint orange) have one too, in a fixed color.
 
+The Tag tool's cursor is the next tag itself: its number (or letter) in the tag color, font and border, at the size it
+will be drawn and centred where it will land. It shows the next number of the snip under the mouse, moves on as you
+place tags, and doubles while Alt is held.
+
 With one of these five pens on, turn the **mouse wheel** over the snip to make new strokes thicker or
 thinner. The cursor and the shape bar follow. Strokes already drawn don't change.
 
@@ -1421,7 +1425,8 @@ leaves the turned text toward it.
   to step it down (not below 1). Right-click it for **Continue after highest tag**, **Start at 1** and **Renumber
   tags**. The number you set is kept until you draw a tag, even on a snip with no tags yet. Without one, tags continue
   after the snip's highest numbered tag (also on a snip reopened from a file or the history), and start again at 1 once
-  a snip has no numbered tags. Changing it is not an undo step.
+  a snip has no numbered tags. Changing it is not an undo step. Undoing the last tag you placed steps the next number
+  back to it (redo steps it on again); deleting a tag leaves the next number as it is.
 - Thickness, blur amount, opacities and outline are on the [shape bar](#️-shape-bar): click the shape to select it. You can
   also use the mouse wheel (when hovering), or the Up/Down keys while dragging a resize handle.
 - Ctrl-click to clone a copy of the object, or press Ctrl-D on a shape

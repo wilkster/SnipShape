@@ -561,11 +561,121 @@ Class TextShape extends CommonShape {
     * the number is drawn: the shape bar's Same as Text Color) at TagBDOpacity
     * @type {Integer}
     */
-   _TagBorderARGB {
-      get {
-         rgb := ((this.TagBDColor ?? -1) >= 0) ? (this.TagBDColor & 0xFFFFFF) : BlackOrWhite(this._fontColor & 0xFFFFFF)
-         Return ((this.TagBDOpacity ?? 255) << 24) | (rgb & 0xFFFFFF)
+   _TagBorderARGB => TextShape.TagBorderARGB(this.TagBDColor ?? -1, this.TagBDOpacity ?? 255, this._fontColor)
+
+   /**
+    * ARGB of a tag's border from its settings (the shape's _TagBorderARGB, the tag cursor)
+    * @param {Integer} bdColor - border RGB, -1 = the number's color (black or white)
+    * @param {Integer} bdOpacity - border opacity, 0-255
+    * @param {Integer} fontColor - the tag's color (RGB; its circle)
+    * @returns {Integer} ARGB
+    */
+   Static TagBorderARGB(bdColor, bdOpacity, fontColor) {
+      rgb := (bdColor >= 0) ? (bdColor & 0xFFFFFF) : BlackOrWhite(fontColor & 0xFFFFFF)
+      Return (bdOpacity << 24) | (rgb & 0xFFFFFF)
+   }
+   /**
+    * GDI+ font style code of a style name
+    * @param {String} style - "Normal", "Bold", "Italic", "BoldItalic", "Underline" or "Strikeout"
+    * @returns {Integer} style code (0 = Normal for an unknown name)
+    */
+   Static StyleCode(style) {
+      Static StyleIndex := Map("Normal", 0, "Bold", 1, "Italic", 2, "BoldItalic", 3, "Underline", 4, "Strikeout", 8)
+      Return StyleIndex.Get(style, 0)
+   }
+   /**
+    * Fill a plain tag's circle (no callout tail) and draw its border ring, from half a
+    * pixel inside the circle's edge (no seam) to bw outside it, the pen centred between.
+    * Shared by the tag shape and the tag cursor (TagPicture), so they look the same.
+    * @param {Ptr} G - Graphics
+    * @param {Ptr} fillBrush - brush of the circle
+    * @param {Number} X - circle's left
+    * @param {Number} Y - circle's top
+    * @param {Number} W - circle's width
+    * @param {Number} H - circle's height
+    * @param {Number} bw - border width (px), 0 = none
+    * @param {Integer} bdARGB - border color (TagBorderARGB)
+    */
+   Static PaintTagCircle(G, fillBrush, X, Y, W, H, bw, bdARGB) {
+      GDIp.FillEllipse(G, fillBrush, X, Y, W, H)
+      If (bw > 0) {
+         bdPen := GDIp.CreatePen(bdARGB, bw + 0.5)
+         o := (bw - 0.5) / 2
+         GDIp.DrawEllipse(G, bdPen, X - o, Y - o, W + 2 * o, H + 2 * o)
+         GDIp.DeletePen(bdPen)
       }
+   }
+   /**
+    * Draw a tag's label in black or white, whichever stands out on its color. Shared by
+    * the tag shape and the tag cursor (TagPicture).
+    * @param {Ptr} G - Graphics
+    * @param {String} text - the label
+    * @param {Ptr} hFont - font
+    * @param {Ptr} hFormat - string format (centred both ways)
+    * @param {Integer} fontColor - the tag's color (RGB)
+    * @param {VarRef} RectF - GDI+ RectF to draw in
+    */
+   Static PaintTagLabel(G, text, hFont, hFormat, fontColor, &RectF) {
+      brush := GDIp.BrushCreateSolid(0xFF000000 | BlackOrWhite(fontColor & 0xFFFFFF))
+      GDIpText.DrawString(G, text, hFont, hFormat, brush, &RectF)
+      GDIp.DeleteBrush(brush)
+   }
+   /**
+    * Picture of the next tag as DrawTag would draw it (a plain tag, without a callout):
+    * the default tag color, font and border, sized as _Layout sizes a tag. For the tag
+    * cursor (Cursor). The font is in points, as on the shape: the picture carries the
+    * DPI the label was measured at, so it draws at the same pixel size.
+    * @param {String} label - the tag's label (TagLabel)
+    * @param {Ptr} hWnd - the snip it will be drawn on (its DPI)
+    * @param {Number} [Factor=1] - font size factor (Alt draws at 2x)
+    * @returns {Ptr} 32-bit ARGB GDI+ bitmap (the caller disposes it), 0 on failure
+    */
+   Static TagPicture(label, hWnd, Factor := 1) {
+      fontSize  := TextShape.TagFontSize * Factor
+      rgb       := Shapes.DefaultColor(Shapes.SHAPE_TAG) & 0xFFFFFF
+      DPIFactor := WinDPI(hWnd) / 96
+      If NOT (hFamily := GDIpText.FontFamilyCreate(TextShape.TagFontName))
+         Return 0
+      hFont   := GDIpText.FontCreate(hFamily, fontSize, TextShape.StyleCode(TextShape.TagFontStyle))
+      hFormat := GDIpText.StringFormatCreate(0x00004004)
+      GDIpText.SetStringFormatTrimming(hFormat, 0)
+      ; Measure as _Layout does: a Graphics on the window's DC (its DPI turns points into
+      ; pixels), the format's default alignment
+      isdc := GDI.GetDC(hWnd)
+      Gm   := GDIp.GraphicsFromHDC(isdc)
+      GDIpText.SetTextRenderingHint(Gm, 3)
+      GDIp.CreateRectF(&RCWin, 0, 0, 4096, 4096)
+      RC  := GDIpText.MeasureString(Gm, label, hFont, hFormat, RCWin, &Lines)
+      dpi := GDIp.GetDpiY(Gm)
+      GDIp.DeleteGraphics(Gm)
+      GDI.ReleaseDC(isdc, hWnd)
+      pB := 0
+      If (Lines AND dpi) {
+         ; A square text box around the label, the border ring outside it (_Layout)
+         side := Max(RC.X2 * 1.01, RC.Y2)
+         bw   := Max(0, DPIFactor * fontSize / 100 * TextShape.TagBDWidth)
+         pad  := Ceil(bw)
+         W    := Ceil(side) + 2 * pad
+         pB   := GDIp.CreateBitmap(W, W)
+         GDIp.BitmapSetResolution(pB, dpi)   ; before the Graphics: points at the window's DPI
+         G := GDIp.GraphicsFromImage(pB)
+         GDIp.SetSmoothingMode(G, 4)
+         GDIp.SetCompositingQuality(G, 5)
+         GDIpText.SetTextRenderingHint(G, 3)
+         GDIpText.SetStringFormatAlign(hFormat, 1)
+         GDIpText.GdipSetStringFormatLineAlign(hFormat, 1)
+         fillBrush := GDIp.BrushCreateSolid((TextShape.TCOpacity << 24) | rgb)
+         TextShape.PaintTagCircle(G, fillBrush, RC.X1 + pad, RC.Y1 + pad, side, side, bw
+            , TextShape.TagBorderARGB(TextShape.TagBDColor, TextShape.TagBDOpacity, rgb))
+         GDIp.DeleteBrush(fillBrush)
+         GDIp.CreateRectF(&RCText, RC.X1 + pad, RC.Y1 + pad, side, side)
+         TextShape.PaintTagLabel(G, label, hFont, hFormat, rgb, &RCText)
+         GDIp.DeleteGraphics(G)
+      }
+      GDIpText.DeleteStringFormat(hFormat)
+      GDIpText.DeleteFont(hFont)
+      GDIpText.DeleteFontFamily(hFamily)
+      Return pB
    }
 
    /**
@@ -756,7 +866,6 @@ Class TextShape extends CommonShape {
     * @returns {Object|Integer} Layout object, or 0 if the font is invalid or there is no text
     */
    _Layout() {
-      Static StyleIndex := Map("Normal", 0, "Bold", 1, "Italic", 2, "BoldItalic", 3, "Underline", 4, "Strikeout", 8)
       ; Text alpha always comes from textOpacity. It used to be OR'd in only while
       ; _fontColor had no alpha, and the Color setter forces 0xFF, so a recolor
       ; (1-9 keys, group color, color undo, duplicate) made the text opaque
@@ -786,7 +895,7 @@ Class TextShape extends CommonShape {
          MsgBox("Invalid Font Size " this._fontSize)
          Return 0
       }
-      StyleCode := StyleIndex.Get(this._fontStyle, 0)
+      StyleCode := TextShape.StyleCode(this._fontStyle)
       hFont     := GDIpText.FontCreate(hFamily, this._fontSize, StyleCode)
       ; NOTE - unicode doesn't display as a font fallback, only works with Segoe emoji
       ; GDI DrawText will, but have opacity issues with it currently
@@ -1207,21 +1316,9 @@ Class TextShape extends CommonShape {
                   ring := ""
                   GDIp.DeletePen(bdPen)
                }
-            } Else {
-               GDIp.FillEllipse(G, fillBrush, RCTextF.X1, RCTextF.Y1, RCTextF.X2, RCTextF.Y2)
-               ; Border: a ring from half a pixel inside the circle's edge (no seam) to
-               ; bw outside it, the pen centred between
-               If (bw > 0) {
-                  bdPen := GDIp.CreatePen(this._TagBorderARGB, bw + 0.5)
-                  o := (bw - 0.5) / 2
-                  GDIp.DrawEllipse(G, bdPen, RCTextF.X1 - o, RCTextF.Y1 - o, RCTextF.X2 + 2 * o, RCTextF.Y2 + 2 * o)
-                  GDIp.DeletePen(bdPen)
-               }
-            }
-            cColor := BlackOrWhite(this._fontColor & 0xFFFFFF)
-            textAltBrush := GDIp.BrushCreateSolid(0xFF000000 | cColor)
-            GDIpText.DrawString(G, this._Text, hFont, hFormat, textAltBrush, &RCTextF)
-            GDIp.DeleteBrush(textAltBrush)
+            } Else   ; circle and border ring (shared with the tag cursor, TagPicture)
+               TextShape.PaintTagCircle(G, fillBrush, RCTextF.X1, RCTextF.Y1, RCTextF.X2, RCTextF.Y2, bw, this._TagBorderARGB)
+            TextShape.PaintTagLabel(G, this._Text, hFont, hFormat, this._fontColor, &RCTextF)
             GDIp.DeleteBrush(fillBrush)
 
          Default:

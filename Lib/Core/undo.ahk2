@@ -62,7 +62,8 @@ Class UnDo {
    }
 
    /**
-    * Undo the last action posted, moving its reverse onto the redo stack.
+    * Undo the last action posted, moving its reverse onto the redo stack. The tag
+    * cursor is updated (the next tag number may have changed).
     */
    UndoLast() {
       if (this.undoStack.Length >0)
@@ -70,10 +71,12 @@ Class UnDo {
       else
          qTrayTip("Nothing to Undo",, "Undo Action", 1000)
       ButtonBar.SyncUndoRedo()
+      Cursor.RefreshPen()
    }
 
    /**
-    * Redo the last undone action, moving its reverse back onto the undo stack.
+    * Redo the last undone action, moving its reverse back onto the undo stack. The tag
+    * cursor is updated (the next tag number may have changed).
     */
    RedoLast() {
       if (this.redoStack.length >0)
@@ -81,6 +84,7 @@ Class UnDo {
       else
          qTrayTip("Nothing to Redo",, "Redo Action", 1000)
       ButtonBar.SyncUndoRedo()
+      Cursor.RefreshPen()
    }
    /**
     * Remove the last undo posted due to a cancel action
@@ -297,6 +301,8 @@ Class UnDo {
                      If (CloneObj) {
                         reverseData := this._CaptureData(UnDo.ADD_SHAPE, CloneObj)
                         targetStack.Push({ obj: CloneObj, action: item.action, Tag: item.tag, data: reverseData })
+                        If (item.action == UnDo.ADD_SHAPE)   ; a drawn tag back: its counter too
+                           Shapes.TagUndoRedo(CloneObj, true)
                      }
                   } Else {
                      ; The NEXT time this item is popped it will be a "recreate" op, which
@@ -305,6 +311,8 @@ Class UnDo {
                      ; while the operation itself alternates recreate/close each round).
                      reverseData := this._CaptureData(UnDo.DELETE_SHAPE, shapeObj)
                      targetStack.Push({ obj: shapeObj, action: item.action, Tag: item.tag, data: reverseData })
+                     If (item.action == UnDo.ADD_SHAPE)   ; a drawn tag taken away: its counter too
+                        Shapes.TagUndoRedo(shapeObj, false)
                      shapeObj.Close(true)
                   }
                } else
