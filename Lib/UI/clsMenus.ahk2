@@ -413,9 +413,16 @@ Class ShapeMenus {
                ShapeMenus.CurveEdit(ShapeObj, "Add", mX, mY)
             Return
          }
-         If (curveAt)
-            shapeMenu.AddEntry("Remove Curve Point", (*) => ShapeMenus.CurveEdit(ShapeObj, "Remove", curveAt), "Clear.ico")
-         Else If (ShapeObj.CurveList.Length < LineShape.MaxCurvePts)
+         ; Shift+right-click on a point's handle: corner <-> smooth, with no menu
+         If (curveAt AND GetKeyState("Shift", "P")) {
+            ShapeMenus.CurveEdit(ShapeObj, "Corner", curveAt)
+            Return
+         }
+         If (curveAt) {
+            shapeMenu.AddEntry((LineShape.IsCorner(ShapeObj.CurveList[curveAt]) ? "Make Smooth Point" : "Make Corner Point") " (Shift+Right-Click)"
+                             , (*) => ShapeMenus.CurveEdit(ShapeObj, "Corner", curveAt), "Edit.ico")
+            shapeMenu.AddEntry("Remove Curve Point (Ctrl+Right-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Remove", curveAt), "Clear.ico")
+         } Else If (ShapeObj.CurveList.Length < LineShape.MaxCurvePts)
             shapeMenu.AddEntry("Add Curve Point (Ctrl+Right-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Add", mX, mY), "AddControl.ico")
          If (ShapeObj.IsCurved)
             shapeMenu.AddEntry("Straighten (Double-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "Straighten"), "Reset.ico")
@@ -471,11 +478,11 @@ Class ShapeMenus {
       ShapeBar.Redraw()
    }
    /**
-    * Change a line/arrow's curve points (shape menu, Ctrl+right-click), then what any
+    * Change a line/arrow's curve points (shape menu, Ctrl or Shift+right-click), then what any
     * shape change needs: the focus border, the snip marked changed, the auto clipboard copy
     * @param {LineShape} ShapeObj
-    * @param {String} what - "Add" (at X/Y), "Remove" (point number in X) or "Straighten"
-    *   (a bracket: its tip back to the default)
+    * @param {String} what - "Add" (at X/Y), "Remove" (point number in X), "Corner" (point
+    *   number in X: corner <-> smooth) or "Straighten" (a bracket: its tip back to the default)
     * @param {Number|String} [X=""] - Snip X of the click ("" = no position), or the point number
     * @param {Number|String} [Y=""] - Snip Y of the click
     * @returns {Integer} true if the shape changed
@@ -487,6 +494,7 @@ Class ShapeMenus {
             If (NOT done AND ShapeObj.CurveList.Length >= LineShape.MaxCurvePts)
                qToolTip("A line can have up to " LineShape.MaxCurvePts " curve points")
          Case "Remove":     done := ShapeObj.RemoveCurvePoint(X)
+         Case "Corner":     done := ShapeObj.ToggleCorner(X)
          Case "Straighten": done := ShapeObj.Straighten()
          Default:           done := false
       }

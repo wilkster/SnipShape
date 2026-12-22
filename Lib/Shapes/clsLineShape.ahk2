@@ -157,6 +157,7 @@ Class LineShape extends commonShape {
                GDIp.SetPenStartCap(this.pPrime, 2)
             }
             GDIp.SetPenAlignment(this.pPrime, 0)
+            GDIp.SetPenLineJoin(this.pPrime, 2)   ; no spikes at corner points
 
          Case Shapes.SHAPE_OARROW, Shapes.SHAPE_ODARROW:
             ; Outline arrow is a little more complex to draw
@@ -182,6 +183,7 @@ Class LineShape extends commonShape {
          Case Shapes.SHAPE_LINE:
             GDIp.SetPenAlignment(this.pPrime, 0) ; doesn't matter
             GDIp.SetPenLineCaps(this.pPrime, 2, 2) ; rounded, joins better when snapped
+            GDIp.SetPenLineJoin(this.pPrime, 2)    ; no spikes at corner points
          Case Shapes.SHAPE_CONNECT:
             GDIp.SetPenLineJoin(this.pPrime, 2)  ;1=bevel, 2=rounded
             GDIp.SetPenAlignment(this.pPrime, 0) ; doesn't matter
@@ -655,8 +657,12 @@ Class LineShape extends commonShape {
          ; Listed after the end points so they win where they overlap on short lines.
          cp := this.CurvePoints(C.X1, C.Y1, C.X2, C.Y2)
          If (cp.Length) {
-            For q in cp
-               pts.Push({ C: 9, Ctrl: "Bend" A_Index, Cur: "SizeAll", X: q[1] - C.X, Y: q[2] - C.Y })
+            For q in cp {
+               pt := { C: 9, Ctrl: "Bend" A_Index, Cur: "SizeAll", X: q[1] - C.X, Y: q[2] - C.Y }
+               If LineShape.IsCorner(q)
+                  pt.Square := 1   ; a corner point's handle is square
+               pts.Push(pt)
+            }
          } Else
             pts.Push({ C: 9, Ctrl: "Bend", Cur: "SizeAll", X: (C.X1 + C.X2) / 2 - C.X, Y: (C.Y1 + C.Y2) / 2 - C.Y })
       } Else If (this.Shape = Shapes.SHAPE_BRACKET) {
@@ -693,6 +699,7 @@ Class LineShape extends commonShape {
     * The line's curve points, in order from start to end: [[t, d], ...], each stored
     * relative to the line (t: fraction along it, d: pixels to its left looking from
     * start to end) so resizing by the ends keeps the curve's shape. Empty = straight.
+    * [t, d, 1] is a corner point: a hard angle there instead of a smooth curve (IsCorner).
     * The list in CurvePts is never changed in place (undo, duplicate and saved data may
     * share it): changes build a new list and assign it.
     * @type {Array}
@@ -704,6 +711,14 @@ Class LineShape extends commonShape {
     * @type {Integer}
     */
    IsCurved => (this.Bendable AND this.CurveList.Length > 0)
+
+   /**
+    * True if a curve point is a corner (marked with a third value), from CurveList
+    * ([t, d, 1]) or CurvePoints / _BendPoints ([x, y, 1])
+    * @param {Array} p - The point
+    * @returns {Boolean}
+    */
+   Static IsCorner(p) => (p.Length > 2 AND p[3]) ? true : false
 
    /**
     * Snip point in a line's own frame: t of the way from X1,Y1 to X2,Y2, then d pixels
@@ -739,13 +754,17 @@ Class LineShape extends commonShape {
 
    /**
     * Snip positions of the curve points for a line from X1,Y1 to X2,Y2
-    * @returns {Array} [[x, y], ...], empty for a straight line
+    * @returns {Array} [[x, y], ...] ([x, y, 1] = a corner), empty for a straight line
     */
    CurvePoints(X1, Y1, X2, Y2) {
       out := []
       If (this.Bendable)
-         For p in this.CurveList
-            out.Push(this._LinePoint(X1, Y1, X2, Y2, p[1], p[2]))
+         For p in this.CurveList {
+            q := this._LinePoint(X1, Y1, X2, Y2, p[1], p[2])
+            If LineShape.IsCorner(p)
+               q.Push(1)
+            out.Push(q)
+         }
       Return out
    }
 
@@ -796,15 +815,34 @@ Class LineShape extends commonShape {
    /**
     * A curved line as cubic Bezier segments. One curve point and "Use Bezier curve"
     * (Shapes.BendBezier) on: one segment (_BendBezier, a parabola through the point).
-    * Otherwise the smooth curve through every point (_SplineSegs).
+    * Otherwise the curve through every point, with its corners (_CornerSegs).
     * Everything that draws or measures the curve uses this, so they always match.
     * @param {Array} pts - [[start], [curve point], ..., [end]] from _BendPoints
     * @returns {Array} of [[start], [control 1], [control 2], [end]]
     */
    _BendSegs(pts) {
-      If (Shapes.BendBezier AND pts.Length = 3)
+      If (Shapes.BendBezier AND pts.Length = 3 AND NOT LineShape.IsCorner(pts[2]))
          Return [this._BendBezier(pts)]
-      Return this._SplineSegs(pts)
+      Return this._CornerSegs(pts)
+   }
+
+   /**
+    * The curve through all the points, split at the corner points: each part between two
+    * corners (or an end) is a smooth curve of its own (_SplineSegs), a straight line if
+    * it has no smooth points
+    * @param {Array} pts - [[start], [curve point], ..., [end]]
+    * @returns {Array} of [[start], [control 1], [control 2], [end]], one per gap
+    */
+   _CornerSegs(pts) {
+      segs := [], part := []
+      For p in pts {
+         part.Push(p)
+         If (part.Length > 1 AND (A_Index = pts.Length OR LineShape.IsCorner(p))) {
+            segs.Push(this._SplineSegs(part)*)
+            part := [p]
+         }
+      }
+      Return segs
    }
 
    /**
@@ -925,6 +963,11 @@ Class LineShape extends commonShape {
       ux := (P2[1] - bx) / hl, uy := (P2[2] - by) / hl
       ; Shaft half width grows linearly from tailW/2 (the tail) to T/2 where it meets the head
       span := sb + I
+      ; Samples that are corner points (one segment per gap when there are any)
+      corners := Map()
+      For p in pts
+         If LineShape.IsCorner(p)
+            corners[(A_Index - 1) * segN + 1] := true
       left := [], right := []
       Loop j {
          ix := A_Index
@@ -934,6 +977,16 @@ Class LineShape extends commonShape {
          If (dl < 1e-9)
             Continue
          hw := tailW / 2 + (T / 2 - tailW / 2) * sl[ix] / span
+         If (corners.Has(ix)) {
+            ; Corner: halfway between the directions before and after it, and wider by the
+            ; angle (a mitre, at most twice as wide), so the shaft doesn't get thin there
+            d0 := Max(sl[ix] - sl[ix - 1], 1e-9), d1 := Max(sl[ix + 1] - sl[ix], 1e-9)
+            mx := (sx[ix] - sx[ix - 1]) / d0 + (sx[ix + 1] - sx[ix]) / d1
+            my := (sy[ix] - sy[ix - 1]) / d0 + (sy[ix + 1] - sy[ix]) / d1
+            ml := Sqrt(mx * mx + my * my)   ; 2 x cosine of half the turn
+            If (ml > 1e-6)
+               dx := mx, dy := my, dl := ml, hw /= Max(0.5, ml / 2)
+         }
          nx := -dy / dl * hw, ny := dx / dl * hw
          left.Push([sx[ix] + nx, sy[ix] + ny])
          right.Push([sx[ix] - nx, sy[ix] - ny])
@@ -1108,7 +1161,7 @@ Class LineShape extends commonShape {
       ; Gaps between the points the curve passes through, with the curve it has with two
       ; points and more (even for a one-point Bezier curve)
       bend := this._BendPoints(C.X1, C.Y1, C.X2, C.Y2) || [[C.X1, C.Y1], [C.X2, C.Y2]]
-      segs := this._SplineSegs(bend)
+      segs := this._CornerSegs(bend)
       If (X = "" OR Y = "") {
          ; The longest stretch, at its middle
          gap := 1, best := -1
@@ -1151,6 +1204,25 @@ Class LineShape extends commonShape {
          Return false
       this.PostAction(UnDo.RESIZE_SHAPE)
       this._DropCurvePoint(n)
+      focusBorder.Sync(this)
+      Return true
+   }
+   /**
+    * Make a curve point a corner (a hard angle), or a corner a smooth point again (shape
+    * menu, Shift+right-click on its handle). Can be undone.
+    * @param {Integer} n - The point's number (1 = nearest the start)
+    * @returns {Boolean} true if it was changed
+    */
+   ToggleCorner(n) {
+      list := this.CurveList
+      If (NOT this.Bendable OR n < 1 OR n > list.Length)
+         Return false
+      this.PostAction(UnDo.RESIZE_SHAPE)
+      p := list[n], list := list.Clone()   ; never change the stored list (or a point) in place
+      list[n] := LineShape.IsCorner(p) ? [p[1], p[2]] : [p[1], p[2], 1]
+      this.CurvePts := list
+      this._EnsureCurvePad()
+      this.Refresh()
       focusBorder.Sync(this)
       Return true
    }
@@ -1248,8 +1320,11 @@ Class LineShape extends commonShape {
             If (name != "Bend" OR list.Length)
                Return
             list.Push(f)
-         } Else
+         } Else {
+            If LineShape.IsCorner(list[n])
+               f.Push(1)   ; it stays a corner
             list[n] := f
+         }
          this.CurvePts := list
          ; Make room for the curve (it can bulge past its points) and the end caps
          this._EnsureCurvePad()
