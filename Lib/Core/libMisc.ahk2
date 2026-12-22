@@ -114,77 +114,12 @@ EndMenu() => DllCall("User32\EndMenu", "Int")
  * @param {Integer} Y - Screen Y
  */
 MenuShowScreen(M, X, Y) {
-   where := MenuCaller(2)                ; MENUDEBUG
-   MenuModeCheck(where, "before")        ; MENUDEBUG
    cm := CoordMode("Menu", "Screen")
    Try
       M.Show(X, Y)   ; blocks until the menu closes
-   Finally {
+   Finally
       CoordMode("Menu", cm)
-      MenuModeCheck(where, "after")      ; MENUDEBUG
-   }
 }
-; MENUDEBUG start: stuck popup-menu mode watch (deadmenus). To remove: delete through
-; "MENUDEBUG end", every line tagged MENUDEBUG, and put MenuShowScreen's Finally back to one line.
-/**
- * Name of the code that showed a menu, for MenuModeCheck: the calling function and the one
- * that called it ("ShowIt < ButtonBar._CellMenu")
- * @param {Integer} [skip=1] - stack levels to skip (1 = the caller of MenuCaller)
- * @returns {String}
- */
-MenuCaller(skip := 1) {
-   txt := ""
-   Loop 2
-      Try txt .= (txt = "" ? "" : " < ") Error("", -(skip + A_Index)).What
-   Return txt = "" ? "?" : txt
-}
-/**
- * Watch for the thread left in popup-menu mode with no menu (seen 2026-12-19): Windows
- * then refuses every new popup menu of the script (bar, right-click and tray menus show
- * nothing; Menu.Show returns at once) until it restarts. Call it after a menu closes (and
- * before one opens): the first menu after which the thread is stuck is logged once
- * (debug, with the last menus shown), and again when a menu is refused while stuck.
- * @param {String} where - which menu (MenuCaller, or a fixed name)
- * @param {String} [phase="after"] - "before" a menu shows or "after" it closed
- * @returns {Integer} true if the thread is stuck in menu mode
- */
-MenuModeCheck(where, phase := "after") {
-   Static recent := [], logged := false
-   If (phase = "after") {
-      recent.Push(FormatTime(, "HH:mm:ss") " " where)
-      If (recent.Length > 8)
-         recent.RemoveAt(1)
-   }
-   shown := ""
-   For r in recent
-      shown .= (shown = "" ? "" : " | ") r
-   ; GUITHREADINFO: flags at 4 (GUI_POPUPMENUMODE 0x10), hwndCapture
-   gti := Buffer(A_PtrSize = 8 ? 72 : 48, 0)
-   NumPut("UInt", gti.Size, gti)
-   If NOT DllCall("GetGUIThreadInfo", "UInt", DllCall("GetCurrentThreadId", "UInt"), "Ptr", gti)
-      Return false
-   stuck := false
-   If (NumGet(gti, 4, "UInt") & 0x10) {
-      ; In menu mode: stuck only if no menu of this script is showing (a menu opened
-      ; from another menu's callback is fine)
-      stuck := true
-      For h in WinGetList("ahk_class #32768 ahk_pid " ProcessExist())
-         If DllCall("IsWindowVisible", "Ptr", h)
-            stuck := false
-   }
-   If NOT stuck {
-      logged := false
-      Return false
-   }
-   If (NOT logged OR phase = "before") {
-      cap := NumGet(gti, 8 + 3 * A_PtrSize, "Ptr")
-      debug("MENU MODE STUCK " phase " menu: " where " (capture 0x" Format("{:X}", cap)
-         . (cap AND NOT WinExist("ahk_id " cap) ? ", gone" : "") "). Menus shown: " shown)
-      logged := true
-   }
-   Return true
-}
-; MENUDEBUG end
 
 ;======================================================================
 ; Windows
