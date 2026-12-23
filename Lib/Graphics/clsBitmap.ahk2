@@ -70,7 +70,7 @@ Class BitMap {
       c    := Abs(Cos(rad)), s := Abs(Sin(rad))
       ; Round off float noise first (45 deg on a 100 x 100 picture must not give 142)
       newW := Ceil(Round(W * c + H * s, 3)), newH := Ceil(Round(W * s + H * c, 3))
-      If NOT (pNew := GDIp.CreateBitmap(newW, newH, 0xE200B))   ; PARGB, starts transparent
+      If NOT (pNew := GDIp.CreateBitmap(newW, newH, GDIp.FORMAT_PARGB))   ; starts transparent
          Return 0
       G := GDIp.GraphicsFromImage(pNew)
       GDIp.SetImageScaling(G)
@@ -312,7 +312,7 @@ Class BitMap {
       hdc  := GDI.CreateCompatibleDC(0)
       hOut := GDI.CreateDIBSection(cW, cH, hdc)   ; zero filled = transparent
       ; The ring, drawn with GDI+ straight into the DIB's pixels
-      pOut := GDIp.WrapARGBBitmapFromHBITMAP(hOut, true, 0xE200B)
+      pOut := GDIp.WrapHBITMAP(hOut, GDIp.FORMAT_PARGB)
       G    := GDIp.GraphicsFromImage(pOut)
       GDIp.SetSmoothingMode(G, GDIp.SMOOTH_ANTIALIAS)
       GDIp.SetPixelOffsetMode(G, GDIp.OFFSET_HALF)   ; pixel edges on whole numbers: straight sides stay crisp
@@ -364,8 +364,8 @@ Class BitMap {
       cW := W + p.L + p.R, cH := H + p.T + p.B
       hdc := GDI.CreateCompatibleDC(0)
       ; Shadow layer: the picture drawn black with its alpha scaled, then blurred
-      pShadow := GDIp.CreateBitmap(cW, cH, 0xE200B)   ; transparent
-      pSrc    := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap, true, 0xE200B)
+      pShadow := GDIp.CreateBitmap(cW, cH, GDIp.FORMAT_PARGB)   ; transparent
+      pSrc    := GDIp.WrapHBITMAP(hBitmap, GDIp.FORMAT_PARGB)
       G       := GDIp.GraphicsFromImage(pShadow)
       GDIp.DrawImage(G, pSrc, L, T + offset, W, H, 0, 0, W, H
          , "0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|" Round(opacity / 255, 4) "|0|0|0|0|0|1")
@@ -379,7 +379,7 @@ Class BitMap {
          pShadow := this.BoxBlurMultiPass(pShadow, 2 * (Max(1, Round(blur / 2)) + 1), 3, 0)
       ; Output: background (transparent or the color), then the shadow over it
       hOut := GDI.CreateDIBSection(cW, cH, hdc)          ; zero filled = transparent
-      pOut := GDIp.WrapARGBBitmapFromHBITMAP(hOut, true, 0xE200B)
+      pOut := GDIp.WrapHBITMAP(hOut, GDIp.FORMAT_PARGB)
       G    := GDIp.GraphicsFromImage(pOut)
       If (bgRGB != "")
          GDIp.GraphicsClear(G, 0xFF000000 | (bgRGB & 0xFFFFFF))
@@ -470,7 +470,7 @@ Class BitMap {
     */
    Static pBitmapCropFromHWND(hWnd, clientOnly := 1, BW := 0) {
       hBitmap := this.HBitmapFromHWND(hWnd, clientOnly, BW)
-      pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap)
+      pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, GDIp.FORMAT_ARGB)
       GDI.DeleteObject(hBitmap)
       Return pBitmap
    }
@@ -919,7 +919,7 @@ Class BitMap {
     *   can't be read
     */
    Static SaveHBitmap(hBitmap, sOutput, dpi := 0, toBase64 := 0) {
-      If NOT (pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B))   ; 0xE200B: read as premultiplied
+      If NOT (pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, GDIp.FORMAT_PARGB))
          Return -4
       Try {
          If (dpi)
@@ -1544,11 +1544,11 @@ Class BitMap {
          warning("Invalid H or W " W " " H)
          Return 0
       }
-      If !(srcPBitmap := GDIp.WrapARGBBitmapFromHBITMAP(hBitmap, true, 0xE200B)) {   ; PARGB
-         warning("WrapARGBBitmapFromHBITMAP Failed to wrap hBitmap")
+      If !(srcPBitmap := GDIp.WrapHBITMAP(hBitmap, GDIp.FORMAT_PARGB)) {
+         warning("WrapHBITMAP Failed to wrap hBitmap")
          Return 0
       }
-      destPBitmap := GDIp.CreateBitmap(W, H, 0xE200B) ; PixelFormat32bppPARGB, premultiplied
+      destPBitmap := GDIp.CreateBitmap(W, H, GDIp.FORMAT_PARGB)
       if (!destPBitmap){
          warning("CreateBitmap Failed to create bitmap")
          GDIp.DisposeImage(srcPBitmap)
@@ -1575,7 +1575,7 @@ Class BitMap {
          warning("Failed to scale image " GDIp.TranslateErrorCode(res))
          hResult := 0
       } Else {
-         hResult := GDIp.CreateARGBHBITMAPFromBitmap(destPBitmap, true, 0xE200B)   ; premultiplied out
+         hResult := GDIp.CreateARGBHBITMAPFromBitmap(destPBitmap, GDIp.FORMAT_PARGB)   ; premultiplied out
       }
       GDIp.DisposeImage(destPBitmap)
       GDIp.DisposeImage(srcPBitmap)
@@ -1677,13 +1677,13 @@ Class BitMap {
    Static ContrastStretch(uBitmap, lowTH := 0.5, highTH := 0.5) {
       isHBitmap := (BitMap.getImageType(uBitmap) = "hBitmap")
       ; (Upside down or not doesn't matter here)
-      pBitmap := isHBitmap ? GDIp.WrapARGBBitmapFromHBITMAP(uBitmap, true, 0xE200B) : uBitmap
+      pBitmap := isHBitmap ? GDIp.WrapHBITMAP(uBitmap, GDIp.FORMAT_PARGB) : uBitmap
       If NOT pBitmap
          Return 0
       replaced := 0
       GDIp.GetImageDimensions(pBitmap, &w, &h)
       ; Locked as straight ARGB: GDI+ converts premultiplied pixels, and back on unlock
-      If NOT GDIp.LockBits(pBitmap, 0, 0, w, h, &stride, &iScan, &iData, 3, 0x26200A) {
+      If NOT GDIp.LockBits(pBitmap, 0, 0, w, h, &stride, &iScan, &iData, 3, GDIp.FORMAT_ARGB) {
          replaced := MCode.ContrastStretch(iScan, w, h, stride, lowTH, highTH)
          GDIp.UnlockBits(pBitmap, &iData)
       }
@@ -1719,7 +1719,7 @@ Class BitMap {
          Case "pBitmap":
             GDIp.GetImageDimensions(uBitmap, &w, &h)
             ; Locked as premultiplied: a straight ARGB bitmap is converted for us
-            If GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &pBits, &iData, 3, 0xE200B)
+            If GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &pBits, &iData, 3, GDIp.FORMAT_PARGB)
                Return 0   ; not locked (LockBits warned)
          Case "hBitmap":
             res := BitMap.GetDIBSectionInfo(uBitmap)
@@ -1865,7 +1865,7 @@ Class BitMap {
          Case "pBitmap":
             GDIp.GetImageDimensions(uBitmap, &bW, &bH)
             If (A := BitMap._ClipArea(bW, bH, X, Y, W?, H?)) {
-               GDIp.LockBits(uBitmap, A.X, A.Y, A.W, A.H, &stride, &iScan, &iData, 1, 0x26200A) ; 1 is read only, as straight ARGB
+               GDIp.LockBits(uBitmap, A.X, A.Y, A.W, A.H, &stride, &iScan, &iData, 1, GDIp.FORMAT_ARGB) ; 1 is read only, as straight ARGB
                r := MCode.GetBackgroundColor(iScan, A.W, A.H, stride, &return_count, false)
                GDIp.UnlockBits(uBitmap, &iData)
             }
@@ -1909,11 +1909,11 @@ Class BitMap {
     * Pixel format for the output of a filter that copies pixel values from a bitmap as they
     * are: premultiplied if the input is, else straight ARGB (as LockBits reads the others)
     * @param {Integer} pBitmap - the filter's input
-    * @returns {Integer} 0xE200B (PARGB) or 0x26200A (ARGB)
+    * @returns {Integer} GDIp.FORMAT_PARGB or GDIp.FORMAT_ARGB
     */
    Static _FilterFormat(pBitmap) {
       GDIp.GetImagePixelFormat(pBitmap, &pixelFormat := 0)
-      Return pixelFormat = 0xE200B ? 0xE200B : 0x26200A
+      Return pixelFormat = GDIp.FORMAT_PARGB ? GDIp.FORMAT_PARGB : GDIp.FORMAT_ARGB
    }
    /**
     * PixelateBitmap
@@ -2466,7 +2466,7 @@ Class DIBSurface {
     */
    getARGBpBitmap() {
       GDI.SelectObject(this.ihdc, this.iobm)
-      pFull := GDIp.CreateARGBBitmapFromHBITMAP(this.ihbm, 0xE200B)
+      pFull := GDIp.CreateARGBBitmapFromHBITMAP(this.ihbm, GDIp.FORMAT_PARGB)
       GDI.SelectObject(this.ihdc, this.ihbm)
       Return pFull
    }

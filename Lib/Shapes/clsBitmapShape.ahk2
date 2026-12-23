@@ -37,7 +37,7 @@ Class BMShape extends commonShape {
       isBmp := path ~= "i)\.(bmp|dib|rle)$"
       hBm   := isBmp ? 0 : LoadPicture(path)
       If (NOT hBm AND (pBitmap := isBmp ? GDIp.CreateBitmapFromFile(path) : GDIp.CreateBitmapFromFileWIC(path))) {
-         hBm := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, , 0xE200B)   ; premultiplied
+         hBm := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_PARGB)
          GDIp.DisposeImage(pBitmap)
       }
       ; The pixel routines need the bits of a 32-bit DIB. A JPG loads as a device bitmap
@@ -46,7 +46,7 @@ Class BMShape extends commonShape {
       If (hBm AND GDI.GetObject(hBm, 32, info) AND (NOT NumGet(info, 24, "Ptr") OR NumGet(info, 18, "UShort") != 32)) {
          pBitmap := GDIp.CreateBitmapFromHBITMAP(hBm)
          GDI.DeleteObject(hBm)
-         hBm := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, , 0xE200B)
+         hBm := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_PARGB)
          GDIp.DisposeImage(pBitmap)
       }
       Return hBm
@@ -330,11 +330,11 @@ Class BMShape extends commonShape {
     */
    Rotate(Angle) {
       box := this.Box
-      If (pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this.Handle)) {
+      If (pBitmap := GDIp.WrapHBITMAP(this.Handle, GDIp.FORMAT_ARGB)) {
          this.PostAction(UnDo.BITMAP_CHANGE)
          GDI.GetHBitmapDimensions(this._Shown(), &oW, &oH)
          If (BitMap.Rotate(pBitmap, Angle)) {
-            this.Handle := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+            this.Handle := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_ARGB)
             this.orientation += Angle
             ; The picture's scale across and down swap with it
             GDI.GetHBitmapDimensions(this._Shown(), &sW, &sH)
@@ -358,9 +358,9 @@ Class BMShape extends commonShape {
     */
    Flip(How := 1) {
       this.PostAction(UnDo.BITMAP_CHANGE)
-      If (pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this.Handle)) {
+      If (pBitmap := GDIp.WrapHBITMAP(this.Handle, GDIp.FORMAT_ARGB)) {
          If (BitMap.Flip(pBitmap, How)) {
-            this.Handle := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+            this.Handle := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_ARGB)
             this.Refresh()
          }
          GDIp.DisposeImage(pBitmap)
@@ -475,7 +475,7 @@ Class BMShape extends commonShape {
     * @param {Integer} Quality - Interpolation mode
     */
    _DrawTurned(G, box, ox, oy, Quality) {
-      If NOT (pBm := GDIp.WrapARGBBitmapFromHBITMAP(this._Shown(), true, 0xE200B))   ; premultiplied
+      If NOT (pBm := GDIp.WrapHBITMAP(this._Shown(), GDIp.FORMAT_PARGB))
          Return
       GDIp.GetImageDimensions(pBm, &mW, &mH)
       GDIp.SetImageScaling(G, Quality)

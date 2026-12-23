@@ -915,6 +915,10 @@ Class GDIp {
    Static OFFSET_HALF        := 2   ; SetPixelOffsetMode: pixel i covers i..i+1, no half pixel shift
    Static COMPOSE_BLEND      := 0   ; SetCompositingMode: (a new Graphics)
    Static COMPOSE_COPY       := 1   ; overwrite what is there, alpha too
+   ; Pixel formats, 32 bits (CreateBitmap, LockBits, the hBitmap <-> pBitmap functions)
+   Static FORMAT_PARGB       := 0xE200B    ; premultiplied: snip pictures and picture shapes
+   Static FORMAT_ARGB        := 0x26200A   ; straight alpha: image files, cursors
+   Static FORMAT_RGB         := 0x22009    ; alpha ignored: raw screen captures
    ; Pen settings
    Static JOIN_MITER       := 0      ; SetPenLineJoin: sharp corner
    Static JOIN_BEVEL       := 1
@@ -1481,7 +1485,7 @@ Class GDIp {
     * converted to premultiplied BGRA and copied into a new bitmap, so the file is not kept
     * open. The WIC objects are released before returning.
     * @param {String} sFile - path to the image file
-    * @returns {Integer} GDI+ bitmap (PARGB 0xE200B, caller disposes), 0 if no decoder or it failed
+    * @returns {Integer} GDI+ bitmap (FORMAT_PARGB, caller disposes), 0 if no decoder or it failed
     */
    Static CreateBitmapFromFileWIC(sFile) {
       Static CLSID_WICImagingFactory2 := "{317D06E8-5F24-433D-BDF7-79CE68D8ABC2}"
@@ -1499,8 +1503,8 @@ Class GDIp {
          ; Initialize(source, format, WICBitmapDitherTypeNone, no palette, alpha threshold, WICBitmapPaletteTypeCustom)
          ComCall(8, pConv, "Ptr", pFrame, "Ptr", fmt, "Int", 0, "Ptr", 0, "Double", 0, "Int", 0)
          ComCall(3, pConv, "UInt*", &W := 0, "UInt*", &H := 0)     ; IWICBitmapSource::GetSize
-         If (W AND H AND (pBitmap := this.CreateBitmap(W, H, 0xE200B))) {
-            If (this.LockBits(pBitmap, 0, 0, W, H, &Stride, &Scan0, &bmd, 2, 0xE200B) OR Stride <= 0)
+         If (W AND H AND (pBitmap := this.CreateBitmap(W, H, GDIp.FORMAT_PARGB))) {
+            If (this.LockBits(pBitmap, 0, 0, W, H, &Stride, &Scan0, &bmd, 2, GDIp.FORMAT_PARGB) OR Stride <= 0)
                Throw Error("LockBits failed")
             Try ComCall(7, pConv, "Ptr", 0, "UInt", Stride, "UInt", Stride * H, "Ptr", Scan0)   ; CopyPixels (all)
             Finally this.UnlockBits(pBitmap, &bmd)
@@ -1521,10 +1525,10 @@ Class GDIp {
     * bitmap and disposes the file one at once. (GdipCloneBitmapArea doesn't help: the clone
     * shares the decoder and keeps the file locked, tested 2026-12-05.) Use for cached bitmaps.
     * @param sFile Path to the image file
-    * @param Format Pixel format of the copy (default PARGB 0xE200B)
+    * @param Format Pixel format of the copy (default FORMAT_PARGB)
     * @returns {Ptr} Handle to the GDI+ bitmap, 0 on failure
     */
-   Static CreateBitmapFromFileNoLock(sFile, Format := 0xE200B) {
+   Static CreateBitmapFromFileNoLock(sFile, Format := GDIp.FORMAT_PARGB) {
       If NOT (pFile := this.CreateBitmapFromFile(sFile))
          Return 0
       this.GetImageDimensions(pFile, &W, &H)
@@ -1576,10 +1580,10 @@ Class GDIp {
     * Create a blank GDI+ bitmap of the specified size and pixel format
     * @param Width Bitmap width in pixels
     * @param Height Bitmap height in pixels
-    * @param Format GDI+ pixel format (default: 0x26200A = PixelFormat32bppARGB)
+    * @param Format GDI+ pixel format (default: FORMAT_ARGB = PixelFormat32bppARGB)
     * @returns {Ptr} Handle to the newly created GDI+ bitmap
     */
-   Static CreateBitmap(Width, Height, Format := 0x26200A) {
+   Static CreateBitmap(Width, Height, Format := GDIp.FORMAT_ARGB) {
       if (res := DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", Width, "Int", Height, "Int", 0, "Int", Format, "Ptr", 0, "Ptr*", &pBitmap := 0))
          Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
       Return pBitmap
@@ -1642,16 +1646,15 @@ Class GDIp {
     *
     * IMPORTANT: this aliases hBitmap's memory — it does not copy it. Don't
     * delete or write to hBitmap while the returned pBitmap is still in use.
-    * ASSUMES the source is already premultiplied (matches what feeds ULW
-    * elsewhere in this pipeline) — if that's ever untrue for a caller, flip
-    * the format constant below or you'll get double-premultiplication.
+    * PixelFormat says what the pixels are, nothing is converted here: a wrong one shows
+    * as soon as GDI+ blends, scales or converts them.
     * Similar to GDIP.CreateARGBBitmapFromHBITMAP but doesn't replace pixel data
     * @param hBitmap - Source HBITMAP; must be a 32bpp DIB section
-    * @param bottomup - If this is a bottom up hBitmap, set this true
-    * @param PixelFormat - 0x26200A for ARGB formatted hBitmap, 0x000E200B for premultiplied pARGB format
+    * @param {Integer} [PixelFormat=FORMAT_PARGB] - FORMAT_PARGB for a premultiplied hBitmap (snip pictures), FORMAT_ARGB for a straight alpha one
+    * @param {Integer} [bottomup=true] - false for a top-down hBitmap
     * @returns {Integer} GDI+ Bitmap pointer (caller GdipDisposeImage's it), or 0 on failure
     */
-   Static WrapARGBBitmapFromHBITMAP(hBitmap, bottomup := true, PixelFormat := 0x26200A) {
+   Static WrapHBITMAP(hBitmap, PixelFormat := GDIp.FORMAT_PARGB, bottomup := true) {
 
       Static dib:= tagBITMAP()
       if !DllCall("GetObject", "Ptr", hBitmap, "int", dib.Size, "Ptr", dib)
@@ -1671,7 +1674,7 @@ Class GDIp {
          ; PixelFormat32bppARGB
 
       if (res := DllCall("gdiplus\GdipCreateBitmapFromScan0"
-         , "int", W, "int", H, "int", Stride, "int", PixelFormat  ; PixelFormat32bppARGB=0x26200A for 32 bit
+         , "int", W, "int", H, "int", Stride, "int", PixelFormat
          , "Ptr", pBits, "Ptr*", &pBitmap := 0))
       Throw Error("GDI+ Error " GDIp.TranslateErrorCode(res))
 
@@ -1681,10 +1684,10 @@ Class GDIp {
     * Create a full 32-bit ARGB GDI+ bitmap from a GDI hBitmap, preserving the alpha channel.
     * Falls back to CreateBitmapFromHBITMAP if the source is not 32bpp.
     * @param hImage Source GDI hBitmap (must be 32bpp for alpha to be preserved)
-    * @param pixelFormat Desired pixel format, defaults to full 32 bit ARGB
+    * @param {Integer} [pixelFormat=FORMAT_PARGB] what hImage holds: FORMAT_PARGB premultiplied (snip pictures), FORMAT_ARGB straight alpha
     * @returns {Ptr} Handle to the GDI+ bitmap with ARGB pixel data
     */
-   Static CreateARGBBitmapFromHBITMAP(hImage, pixelFormat := 0x26200A) {
+   Static CreateARGBBitmapFromHBITMAP(hImage, pixelFormat := GDIp.FORMAT_PARGB) {
       ; function by iseahound found on:
       ; https://www.autohotkey.com/boards/viewtopic.php?f=6&t=63345
       ; part of https://github.com/iseahound/Graphics/blob/master/lib/Graphics.ahk
@@ -1761,11 +1764,11 @@ Class GDIp {
    /**
     * Create a hBitMap with alpha channel from a pBitmap, prevents a copy of pBitmap pixels
     * @param pBitmap source pBitmap
-    * @param bottomup - Set to true if this is a GDI bottom up (+Height) bitmap
-    * @param PixelFormat - 0x26200A for ARGB formatted hBitmap, 0x000E200B for premultiplied pARGB format
+    * @param {Integer} [PixelFormat=FORMAT_PARGB] - FORMAT_PARGB for a premultiplied hBitmap (snip pictures), FORMAT_ARGB for a straight alpha one
+    * @param {Integer} [bottomup=true] - false to make a top-down hBitmap
     * @returns {Float | Integer | String} 
     */
-   Static CreateARGBHBITMAPFromBitmap(pBitmap, bottomup := true, pixelFormat := 0x26200A) {
+   Static CreateARGBHBITMAPFromBitmap(pBitmap, pixelFormat := GDIp.FORMAT_PARGB, bottomup := true) {
       ; function by iseahound ; source: https://github.com/mmikeww/AHKv2-Gdip
       ; modified to rely on already present functions [within the library]
 
@@ -4318,7 +4321,7 @@ Class GDIp {
     * @param {VarRef} Scan0 Returns pointer to the first pixel of locked data
     * @param {VarRef} bmd Returns the BitmapData structure
     * @param LockMode Access flags: 1=read, 2=write, 3=read+write (default)
-    * @param PixelFormat Pixel format for the locked data (default: 0x26200a = ARGB32), 
+    * @param PixelFormat Pixel format for the locked data (default: the bitmap's own),
     *                    if pixel format is different than the  pBitmap format a new buffer is created to work in
     * @returns {Integer} GDI+ status code
     */
@@ -4327,9 +4330,9 @@ Class GDIp {
       if !IsSet(PixelFormat)
          GDIp.GetImagePixelFormat(pBitmap, &PixelFormat := 0)
       ; want to allow and match ARGB or pARGB to prevent copies, but we need one of them
-      If (NOT (PixelFormat == 0x26200A OR PixelFormat = 0x0E200B)) {
+      If (NOT (PixelFormat == GDIp.FORMAT_ARGB OR PixelFormat = GDIp.FORMAT_PARGB)) {
          warning("LockBits - We don't have a full 32 bit format specified:" hex(PixelFormat))
-         PixelFormat := 0x26200A
+         PixelFormat := GDIp.FORMAT_ARGB
       }
 
       bmd             := stBitmapData()

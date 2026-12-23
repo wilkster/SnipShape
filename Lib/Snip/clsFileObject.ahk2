@@ -342,7 +342,7 @@ Class FileObject {
    Static _DecodeMaster(fileObj) {
       If NOT ((pTemp := BitMap.LoadBitmapFromBase64(fileObj.Snip.hBitmap)) > 0)
          Return 0
-      hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pTemp)
+      hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pTemp, GDIp.FORMAT_ARGB)
       fileObj.Snip.hBitmap := ""
       GDIp.DisposeImage(pTemp)
       ; GDI+ ARGB is straight alpha: premultiply once (or make opaque) for the snip
@@ -362,7 +362,7 @@ Class FileObject {
       If (ext = "ico" OR ext = "cur") {
          hBitmap := LoadPicture(fileName)
       } Else If (pBitmap := GDIp.CreateBitmapFromFile(fileName)) {
-         hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+         hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_ARGB)
          GDIp.DisposeImage(pBitmap)
          ; GDI+ ARGB is straight alpha: premultiply once (or make opaque) for the snip
          BitMap.NormalizePictureAlpha(hBitmap)
@@ -513,7 +513,7 @@ Class FileObject {
             If (StrLen(Info.FileName) > 500 OR NOT FileExist(Info.FileName)) {
                pTemp := BitMap.LoadBitmapFromBase64(Info.FileName)
                If (pTemp > 0) {
-                  Info.FileName := hDecoded := GDIp.CreateARGBHBITMAPFromBitmap(pTemp, , 0xE200B)   ; premultiplied
+                  Info.FileName := hDecoded := GDIp.CreateARGBHBITMAPFromBitmap(pTemp, GDIp.FORMAT_PARGB)
                   GDIp.DisposeImage(pTemp)
                } else
                   MsgBox("Failed to Create Bitmap Shape:" pTemp, "Shape Error", 0x30)

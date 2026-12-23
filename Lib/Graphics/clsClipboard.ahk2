@@ -156,7 +156,7 @@ Class Clipboard {
     * @returns {Integer} 0 on success, or negative error code on failure
     */
    Static SetPBitmapToClipboard(TpBitmap, pszText := "", dpi := 0) {
-      hBitmap := Gdip.CreateARGBHBITMAPFromBitmap(TpBitmap, 0)
+      hBitmap := Gdip.CreateARGBHBITMAPFromBitmap(TpBitmap, GDIp.FORMAT_ARGB, false)
       Gdip.DisposeImage(TpBitmap)
       If !hBitmap {
          Return -3
@@ -417,13 +417,13 @@ Class Clipboard {
     */
    Static ToDIBV5(hBitmap, dpi := 0) {
       Static HDR := 124, BI_BITFIELDS := 3, LCS_sRGB := 0x73524742, LCS_GM_IMAGES := 4
-      If !(pB := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B))   ; read as premultiplied
+      If !(pB := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, GDIp.FORMAT_PARGB))
          Return 0
       hDIB := 0
       Try {
          GDIp.GetImageDimensions(pB, &W, &H)
-         ; Lock as straight ARGB (0x26200A): GDI+ un-premultiplies, top-down rows
-         If GDIp.LockBits(pB, 0, 0, W, H, &Stride, &Scan0, &bmd, 1, 0x26200A)
+         ; Lock as straight ARGB: GDI+ un-premultiplies, top-down rows
+         If GDIp.LockBits(pB, 0, 0, W, H, &Stride, &Scan0, &bmd, 1, GDIp.FORMAT_ARGB)
             Return 0
          rowBytes := W * 4
          If (hDIB := this.GlobalAlloc(GMEM_MOVEABLE := 2, HDR + rowBytes * H))
@@ -468,8 +468,8 @@ Class Clipboard {
          warning("Failed to allocate pStream:" res " " A_LastError)
          return 0
       }
-      ; Our hBitmaps are premultiplied: read them as PARGB (0xE200B) so the PNG gets straight alpha
-      If !(pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)) {
+      ; Our hBitmaps are premultiplied: read them as FORMAT_PARGB so the PNG gets straight alpha
+      If !(pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, GDIp.FORMAT_PARGB)) {
          warning("Failed to create GDI+ bitmap for PNG")
          ObjRelease(pStream)
          return 0
@@ -594,7 +594,7 @@ Class Clipboard {
       If NOT pBitmap
          Return 0
       GDIp.GetImageDimensions(pBitmap, &W, &H)
-      hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+      hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_ARGB)
       GDIp.DisposeImage(pBitmap)
       Return hBitmap
    }

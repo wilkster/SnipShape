@@ -1264,13 +1264,13 @@ Class GuiSnip extends Gui {
          Return
       }
       this.PostAction(UnDo.CHANGE_SNIP)
-      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base) ; WrapARGBBitmapFromHBITMAP
+      pBitmap := GDIp.WrapHBITMAP(this._base, GDIp.FORMAT_ARGB)
       ; Transform in place
       If (Angle)
          pBitmap := BitMap.Rotate(pBitmap, Angle)
       If (FlipHow)
          pBitmap := BitMap.Flip(pBitmap, FlipHow)
-      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_ARGB)
       ; Replace the picture
       this.SetBase(ihBitmap)
       ; Cleanup
@@ -1286,13 +1286,13 @@ Class GuiSnip extends Gui {
     * @param {Number} Angle - degrees, + = clockwise
     */
    RotateAnySnip(Angle) {
-      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base, true, 0xE200B)   ; premultiplied
+      pBitmap := GDIp.WrapHBITMAP(this._base, GDIp.FORMAT_PARGB)
       pNew    := pBitmap ? BitMap.RotateAny(pBitmap, Angle) : 0
       If (pBitmap)
          GDIp.DisposeImage(pBitmap)
       If NOT pNew
          Return
-      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pNew, true, 0xE200B)
+      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pNew, GDIp.FORMAT_PARGB)
       GDIp.DisposeImage(pNew)
       If NOT ihBitmap
          Return
@@ -1375,11 +1375,11 @@ Class GuiSnip extends Gui {
       ; Invert's matrix is made for the premultiplied values as they are (read as straight
       ; ARGB) and grayscale gives the same either way; B&W needs the real colors, so GDI+ is
       ; told the picture is premultiplied
-      pixelFormat := numEffect = 3 ? 0xE200B : 0x26200A
-      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base, true, pixelFormat)
+      pixelFormat := numEffect = 3 ? GDIp.FORMAT_PARGB : GDIp.FORMAT_ARGB
+      pBitmap := GDIp.WrapHBITMAP(this._base, pixelFormat)
       ; Transform in place
       BitMap.TransformBitmap(pBitmap, numEffect)
-      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, true, pixelFormat)
+      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, pixelFormat)
       ; Replace the picture
       this.SetBase(ihBitmap) ; destroys the old master
       ; Cleanup
@@ -1408,7 +1408,7 @@ Class GuiSnip extends Gui {
          if (IncludeShapes)
             pBitMap := BitMap.pBitmapCropFromHWND(this.hWnd, 1, Settings.BorderWidth)
          else
-            pBitmap := gdip.WrapARGBBitmapFromHBITMAP(this.myHandle)
+            pBitmap := gdip.WrapHBITMAP(this.myHandle, GDIp.FORMAT_ARGB)
          ; Scale to a new bitmap
          if (ScaleFactor != 1.0)
             pBitmap := BitMap.BitmapScale(pBitMap, ScaleFactor)
@@ -1416,7 +1416,7 @@ Class GuiSnip extends Gui {
             pBitMap := BitMap.Sharpen(pBitMap, ScaleFactor, 80.0) ; NOTE - Amount is hard coded
          GDIp.GetImageDimensions(pBitmap, &W, &H)
          ; Need an hBitmap for the picture
-         hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+         hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_ARGB)
          GDIp.DisposeImage(pBitmap)
       }
       BW := Settings.BorderWidth
