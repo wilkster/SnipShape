@@ -1291,19 +1291,14 @@ Class SnipDock extends DrawnBar {
          GDIp.DeletePen(pen)
       }
       ; Thumbnails (premultiplied DIBs) with GDI on the same bits
-      GDIp.Flush(G)
-      hdc := GDI.CreateCompatibleDC(0)
       For item in this.Items {
          e := (item.Kind = "Thumb") ? item.Entry : 0
          If NOT (e AND e.hThumb)
             Continue
          k  := Min(this.Scale / e.MadeScale, box.W / e.TW, box.H / e.TH)
          dw := Max(1, Round(e.TW * k)), dh := Max(1, Round(e.TH * k))
-         obm := GDI.SelectObject(hdc, e.hThumb)
-         GDI.AlphaBlend(Surf.ihdc, item.X + (box.W - dw) // 2, item.Y + (box.H - dh) // 2, dw, dh, hdc, 0, 0, 255, e.TW, e.TH)
-         GDI.SelectObject(hdc, obm)
+         Surf.DrawHBitmap(e.hThumb, item.X + (box.W - dw) // 2, item.Y + (box.H - dh) // 2, dw, dh)
       }
-      GDI.DeleteDC(hdc)
       ; Pin at the top left of pinned thumbnails, always shown (the X is top right, on hover).
       ; It is the Unpin button: under the mouse it lights up and shows the unpin picture.
       inset := this._Px(2)

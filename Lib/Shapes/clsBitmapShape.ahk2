@@ -451,14 +451,9 @@ Class BMShape extends commonShape {
          ; Unturned: scaled as before and blended in with GDI (the grab area must be in
          ; the bits first). AlphaBlend reads the picture the right way up whatever its
          ; DIB orientation.
-         GDIp.Flush(Surf.G)
          hShow := (W = mW AND H = mH) ? shown : BitMap.ResizeHBITMAP(shown, W, H, Quality)
          If (hShow) {
-            hdcMem := GDI.CreateCompatibleDC(0)
-            obm    := GDI.SelectObject(hdcMem, hShow)
-            GDI.AlphaBlend(Surf.hdc, p.L, p.T, W, H, hdcMem)
-            GDI.SelectObject(hdcMem, obm)
-            GDI.DeleteDC(hdcMem)
+            Surf.DrawHBitmap(hShow, p.L, p.T)
             If (hShow != shown)
                GDI.DeleteObject(hShow)
          }
@@ -512,12 +507,8 @@ Class BMShape extends commonShape {
       hShow := (w = bw AND h = bh) ? shown : BitMap.ResizeHBITMAP(shown, w, h, 7)
       If (NOT hShow)
          Return 0
-      Surf   := DIBSurface(w, h)
-      hdcSrc := GDI.CreateCompatibleDC(0)
-      obm    := GDI.SelectObject(hdcSrc, hShow)
-      GDI.BitBlt(Surf.hdc, 0, 0, w, h, hdcSrc, 0, 0)
-      GDI.SelectObject(hdcSrc, obm)
-      GDI.DeleteDC(hdcSrc)
+      Surf := DIBSurface(w, h)
+      Surf.DrawHBitmap(hShow)
       If (hShow != shown)
          GDI.DeleteObject(hShow)
       Return { Surf: Surf, X: x, Y: y }
