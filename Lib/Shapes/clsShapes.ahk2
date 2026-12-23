@@ -326,7 +326,12 @@ Class Shapes {
                ShapeSelect.Select(ShapeObj)
             this.clickBusy := true
             Try this.MoveSize(Key, ShapeObj)
-            Finally this.clickBusy := false
+            Finally {
+               this.clickBusy := false
+               ; The drag is over (or failed): clear the move/resize cursor set by MoveSize. While it
+               ; is set, WM_SETCURSOR shows it in place of the drawing tool's and the hover cursors
+               Cursor.MoveResizeCursor := 0
+            }
             ; A completed press and release: the next press on this shape may be a double-click
             this.lastClickUp := {Hwnd: ShapeObj.Hwnd, Tick: A_TickCount}
          }
@@ -1389,9 +1394,6 @@ Class Shapes {
          focusBorder.UnBlockMe()
       }
 
-      ; Restore active cursor
-      Cursor.MoveResizeCursor := 0 ; HACK - why is this also needed for correct behaviour?
-      Cursor.SetCursor("Select") ; not really needed
       ; Snapshot clipboard if enabled
       If (Snips.UpdateClipboard) {
          SnipObj.flashBorder()
