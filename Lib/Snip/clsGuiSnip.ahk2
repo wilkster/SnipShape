@@ -375,7 +375,8 @@ Class GuiSnip extends Gui {
     */
    BaseBitmap => this._base
    /**
-    * Scale a master picture to the display zoom
+    * Scale a master picture to the display zoom, as premultiplied pixels (read as straight
+    * alpha, soft edges came out brighter than their alpha: a pale fringe)
     * @param {Integer} [hBase] - master picture (default: the snip's)
     * @param {Float} [zoom] - zoom (default: the snip's)
     * @returns {Integer} display hBitmap: at 100% hBase itself (the master is shown, no
@@ -386,11 +387,8 @@ Class GuiSnip extends Gui {
       zoom  ??= this._zoom
       If (zoom = 1.0)
          Return hBase
-      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(hBase)
-      pScaled := BitMap.BitmapScale(pBitmap, zoom)   ; disposes pBitmap when it scales
-      hBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pScaled)
-      GDIp.DisposeImage(pScaled)
-      Return hBitmap
+      GDI.GetHBitmapDimensions(hBase, &W, &H)
+      Return BitMap.ResizeHBITMAP(hBase, Ceil(W * zoom), Ceil(H * zoom))
    }
    /**
     * Install a new master picture and its display picture (both now owned by the snip)

@@ -1012,9 +1012,8 @@ Class SnipDock extends DrawnBar {
       hFull := 0
       Try {
          hFull := e.Snip.RenderBitmap()
-         ; As the snip's zoom does it (_ScaledBase): the picture is already premultiplied,
-         ; wrapped as ARGB so its bytes are kept as they are
-         this._StoreThumb(e, GDIp.WrapARGBBitmapFromHBITMAP(hFull), 0x26200A)
+         ; The picture is premultiplied: wrapped as such (0xE200B), so soft edges scale cleanly
+         this._StoreThumb(e, GDIp.WrapARGBBitmapFromHBITMAP(hFull, true, 0xE200B))
       } Catch as err
          elog(err, "SnipDock: thumbnail of " e.Label)
       If (hFull)
@@ -1029,22 +1028,19 @@ Class SnipDock extends DrawnBar {
       Try {
          If NOT (pB := GDIp.CreateBitmapFromFileNoLock(e.File))
             Return
-         ; a PNG has straight alpha: converted to premultiplied
-         this._StoreThumb(e, pB, 0xE200B)
+         this._StoreThumb(e, pB)
       } Catch as err
          elog(err, "SnipDock: thumbnail of " e.File)
    }
    /**
     * Scale a picture down to the thumbnail box (Thumbnail Width at the dock monitor's DPI,
     * 4:3) and keep it as the entry's thumbnail (the old one is freed). Draw puts it on with
-    * AlphaBlend, which needs premultiplied pixels: the pixel format says how to get there.
+    * AlphaBlend, which needs premultiplied pixels: GDI+ converts a straight alpha bitmap
+    * (a PNG file) and keeps a premultiplied one (a snip's picture) as it is.
     * @param {Object} e - entry
     * @param {Ptr} pB - GDI+ bitmap, owned by this call from now on (disposed here)
-    * @param {Integer} pixelFormat - of the thumbnail: 0x26200A (ARGB) keeps the bytes as
-    *   they are (a snip's picture: premultiplied already, wrapped as ARGB); 0xE200B (PARGB)
-    *   premultiplies straight alpha (a PNG file)
     */
-   Static _StoreThumb(e, pB, pixelFormat) {
+   Static _StoreThumb(e, pB) {
       Try {
          s := this._Area().DPI / 96
          boxW := Round(this.ThumbW * s), boxH := Round(boxW * 0.75)
@@ -1056,7 +1052,7 @@ Class SnipDock extends DrawnBar {
          Throw err
       }
       pS := BitMap.BitmapScale(pB, [tw, th])   ; disposes pB when it scales (else returns it)
-      hT := GDIp.CreateARGBHBITMAPFromBitmap(pS, true, pixelFormat)
+      hT := GDIp.CreateARGBHBITMAPFromBitmap(pS, true, 0xE200B)
       GDIp.DisposeImage(pS)
       this._FreeThumb(e)
       e.hThumb := hT, e.TW := tw, e.TH := th, e.MadeScale := s
