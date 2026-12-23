@@ -599,11 +599,12 @@ Class Clipboard {
       Return hBitmap
    }
    /**
-    * Convert a clipboard handle to a 32 bit DIB Section
-    * @param hGlobal Handle to clipboard data
-    * @param W Width
-    * @param H Height
-    * @returns {Integer | Float | String} 
+    * Convert a clipboard DIB (CF_DIB, CF_DIBV5) to a 32 bit DIB section. The result is always
+    * bottom-up, like the app's other pictures, whichever row order the clipboard's DIB has.
+    * @param {Ptr} hGlobal - the clipboard's DIB data (owned by the clipboard, not changed)
+    * @param {VarRef} W - receives the width
+    * @param {VarRef} H - receives the height
+    * @returns {Ptr} hBitmap (caller owns it), 0 if it can't be converted
     */
    Static ConvertClipboardDIBToDIBSection(hGlobal, &W, &H) {
       Static BI_RGB := 0
@@ -736,7 +737,7 @@ Class Clipboard {
       ;------------------------------------
 
       hdc  := GDI.GetDC(0)
-      hDIB := GDI.CreateDIBSection(Width, bmi.biHeight, hdc, BitCount, &ppvBits := 0)
+      hDIB := GDI.CreateDIBSection(Width, Height, hdc, BitCount, &ppvBits := 0)   ; always bottom-up
 
       If (!hDIB) {
          this.GlobalUnlock(hGlobal)
@@ -744,11 +745,16 @@ Class Clipboard {
          Return 0
       }
       W := Width
-      H := Abs(bmi.biHeight)
+      H := Height
       ;------------------------------------
-      ; Copy pixels exactly
+      ; Copy pixels exactly. A negative height in the clipboard's header means top-down
+      ; rows: reverse them here, as the DIB section can't tell its row order later
       ;------------------------------------
-      this.RtlMoveMemory(ppvBits, pBits, SizeImage)
+      If (bmi.biHeight < 0) {
+         Loop SizeImage // Stride
+            this.RtlMoveMemory(ppvBits + (Height - A_Index) * Stride, pBits + (A_Index - 1) * Stride, Stride)
+      } Else
+         this.RtlMoveMemory(ppvBits, pBits, SizeImage)
       this.GlobalUnlock(hGlobal)
       GDI.ReleaseDC(hdc)
 

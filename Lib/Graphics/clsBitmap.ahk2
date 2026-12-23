@@ -1460,10 +1460,14 @@ Class BitMap {
       GDI.DeleteDC(hDC)
       Return topDown
    }
-   ; Returns {ptr, stride, w, h} for an hBitmap created via CreateDIBSection.
-   ; Throws if hBitmap is not a DIB section (bmBits will be 0).
-   ; This can be used to handle the bits directly in an hBitmap like we do for a pBitmap in mcode examples
-   ; BUG - is not returning +/- to indicate bottom up or top down DIB
+   /**
+    * Where a DIB section's pixels are, to work on them directly (MCode).
+    * The row order can't be told from this: GetObject reports a positive height (dh) for a
+    * top-down DIB too. Use IsDIBTopDown for that.
+    * @param {Ptr} hBitmap - made with CreateDIBSection
+    * @returns {Object} {ptr, stride, w, h, dh}: ptr = the first row in memory (the bottom row
+    *   of a bottom-up DIB), 0 if hBitmap is not a DIB section; dh = the header's biHeight
+    */
    Static GetDIBSectionInfo(hBitmap) {
       ds  := tagDIBSECTION()
       If ((size := GDI.GetObject(hBitmap, ds.Size, ds.Ptr)) == 0)
