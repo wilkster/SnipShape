@@ -117,20 +117,15 @@ Class Upload {
     * @returns {Buffer|0}
     */
    Static _RenderPng(SnipObj) {
-      hBitmap := pBitmap := 0
+      hBitmap := 0
       Try {
          hBitmap := SnipObj.RenderExport()
-         pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha out
-         If (dpi := MonDPIunderWindow(SnipObj.hWnd))
-            GDIp.BitmapSetResolution(pBitmap, dpi)
-         png := BitMap.SaveBitmapToFile(pBitmap, "upload.png", , 2)        ; 2 = PNG bytes in a Buffer
+         png := BitMap.SaveHBitmap(hBitmap, "upload.png", MonDPIunderWindow(SnipObj.hWnd), 2)   ; 2 = PNG bytes in a Buffer
          Return IsObject(png) ? png : 0
       } Catch as e {
          elog(e, "Upload render")
          Return 0
       } Finally {
-         If (pBitmap)
-            GDIp.DisposeImage(pBitmap)
          If (hBitmap)
             GDI.DeleteObject(hBitmap)
       }

@@ -85,12 +85,9 @@ Class FileObject {
       fileObj.Snip.DPI := WinDPI(SnipObj.hWnd)
       ; Save the master picture (100%) and the zoom (SnipInfo().Zoom): reopening shows
       ; it at the same zoom and it can still zoom back to full quality
-      pTemp        := GDIp.CreateARGBBitmapFromHBITMAP(SnipObj.BaseBitmap, 0xE200B)   ; picture is premultiplied
-
       ; TODO - look into saving binary chunk here vs base64 to save space
       ; Base snip bitmap gets a base64 encoded stream to save to the file
-      fileObj.Snip.hBitmap := BitMap.SaveBitmapToFile(pTemp, "dummy.png", , 1)
-      GDIp.DisposeImage(pTemp)
+      fileObj.Snip.hBitmap := BitMap.SaveHBitmap(SnipObj.BaseBitmap, "dummy.png", , 1)
 
       ; Create the shape info objects in JSON format
       fileObj.Shapes := Array()
@@ -154,9 +151,7 @@ Class FileObject {
       ; Serialize embedded bitmaps
       If (Info.HasProp("FileName") and IsInteger(Info.FileName)) {
          hCopy := Info.FileName   ; InstanceInfo's copy of the bitmap (also in Info.hBitmap)
-         pTemp := GDIp.CreateARGBBitmapFromHBITMAP(hCopy, 0xE200B)   ; bitmap shapes are premultiplied
-         Info.FileName := BitMap.SaveBitmapToFile(pTemp, "dummy.png", , 1)
-         GDIp.DisposeImage(pTemp)
+         Info.FileName := BitMap.SaveHBitmap(hCopy, "dummy.png", , 1)
          GDI.DeleteObject(hCopy)
          Info.hBitmap := ""      ; don't store a dead handle in the file
       }

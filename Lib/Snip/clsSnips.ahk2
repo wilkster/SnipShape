@@ -1139,15 +1139,14 @@ Class Snips {
    /**
     * Export an HBITMAP to a GDI+ bitmap and write it to a file in the configured image format.
     * Prompts before overwriting an existing file.
-    * Errors are passed on to the caller (Snip2File reports them); the GDI+ bitmap
-    * and the dialog hook are released either way.
+    * Errors are passed on to the caller (Snip2File reports them); the dialog hook is
+    * released either way.
     * @param {Integer} hBitmap - GDI HBITMAP handle to save (not deleted here)
     * @param {Number} [dpi] - DPI to store in the file (0 = system DPI)
     * @returns {String} Full path of the saved file, or empty string on failure
     */
    Static ExportHBitMapFile(hBitmap, dpi := 0) {
       hook := FileDialogHook()
-      pBitmap := 0
       Try {
          lastFolder := IniReadValue("Snips", "Last Export Folder", "")
          FileName := lastFolder ? lastFolder . "\Image.png" : "Image.png"
@@ -1156,9 +1155,6 @@ Class Snips {
             SplitPath(FileName, , , &ext)
             If !RegExMatch(ext, "^(?i:BMP|DIB|RLE|JPG|JPEG|JPE|JFIF|GIF|TIF|TIFF|PNG)$")
                FileName .= ".png"
-            pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
-            If (dpi)
-               GDIp.BitmapSetResolution(pBitmap, dpi)
             ; New filename
             If (FileExist(FileName)) {
                Switch MsgBox("The File Exists, do you want to replace it (Yes), Or skip (No)?", FileName, 0x1034) {
@@ -1174,7 +1170,7 @@ Class Snips {
                }
             }
             If (FileName) {
-               BitMap.SaveBitmapToFile(pBitmap, FileName)
+               BitMap.SaveHBitmap(hBitmap, FileName, dpi)
                SplitPath(FileName, , &exportFolder)
                IniWriteValue(exportFolder, "Snips", "Last Export Folder")
             }
@@ -1182,8 +1178,6 @@ Class Snips {
             FileName := ""
          Return FileName
       } Finally {
-         If (pBitmap)
-            GDIp.DisposeImage(pBitmap)
          hook := unset
       }
    }
@@ -1253,16 +1247,14 @@ Class Snips {
     */
    Static SaveHBitMapFile(hBitmap, SavePath, SnipObj?, dpi := 0) {
       try {
-         pBitmap := Gdip.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
          ; Resolution of the monitor it was shown on, so apps size it as seen
-         If (dpi := dpi || (IsSet(SnipObj) ? MonDPIunderWindow(SnipObj.hWnd) : 0))
-            GDIp.BitmapSetResolution(pBitmap, dpi)
+         dpi := dpi || (IsSet(SnipObj) ? MonDPIunderWindow(SnipObj.hWnd) : 0)
          If IsSet(SnipObj) {
             hook := PreDialog(SnipObj)
             FileName := this.SaveTarget(SnipObj, SavePath)
          } else {
             hook := FileDialogHook() ; Needed for tray launch in some cases
-            GDIp.GetImageDimensions(pBitmap, &W, &H)
+            GDI.GetHBitmapDimensions(hBitmap, &W, &H)
             FileName := SavePath . Snips.timeTag . ' (' W 'x' H ')' . "." . SETTINGS.SavePath_Image_Ext
          }
          If (IsSet(SnipObj) AND NOT this._ConfirmFlatten(SnipObj, FileName)) {
@@ -1272,7 +1264,7 @@ Class Snips {
                Case "Yes":
                Try {
                   FileDelete(FileName)
-                  Bitmap.SaveBitmapToFile(pBitmap, FileName)
+                  BitMap.SaveHBitmap(hBitmap, FileName, dpi)
                } Catch as E {
                   MsgBox("Error Removing or Saving File",FileName,0x30)
                   FileName := ""
@@ -1290,14 +1282,14 @@ Class Snips {
                      SavePath .= "\"
                      If IsSet(SnipObj)
                         SnipObj.FileName := FileName
-                     BitMap.SaveBitmapToFile(pBitmap, FileName)
+                     BitMap.SaveHBitmap(hBitmap, FileName, dpi)
                   }
                Case "Cancel":
                   Filename := ""
             }
          } Else {
             ; Doesn't exist, go ahead and save
-            Bitmap.SaveBitmapToFile(pBitmap, FileName)
+            BitMap.SaveHBitmap(hBitmap, FileName, dpi)
          }
          ; Save the Snip in Editable format as well if it has shapes: PNG only (a JPG,
          ; BMP... is saved flattened, _ConfirmFlatten). May be a different filename
@@ -1318,9 +1310,6 @@ Class Snips {
          FileName := ""
 
       }
-      if (IsSet(pBitmap))
-         Gdip.DisposeImage(pBitmap)
-
       hook := unset
       Return FileName
    }

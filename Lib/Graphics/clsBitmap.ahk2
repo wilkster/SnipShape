@@ -908,6 +908,27 @@ Class BitMap {
       Return _E ? -5 : 0
    }
    /**
+    * Save one of our pictures (an hBitmap, premultiplied) to a file, or return it as base64
+    * or bytes. The file gets straight alpha, as image files have it.
+    * @param {Integer} hBitmap - premultiplied 32bpp picture (not freed here)
+    * @param {String} sOutput - file path; its extension picks the type (also when nothing is
+    *   written: toBase64)
+    * @param {Number} [dpi=0] - resolution to store in the file (0 = leave the default)
+    * @param {Integer} [toBase64=0] - as SaveBitmapToFile: 1 = base64 text, 2 = a Buffer
+    * @returns {Integer|String|Buffer} as SaveBitmapToFile (0 = saved), or -4 if the hBitmap
+    *   can't be read
+    */
+   Static SaveHBitmap(hBitmap, sOutput, dpi := 0, toBase64 := 0) {
+      If NOT (pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B))   ; 0xE200B: read as premultiplied
+         Return -4
+      Try {
+         If (dpi)
+            GDIp.BitmapSetResolution(pBitmap, dpi)
+         Return BitMap.SaveBitmapToFile(pBitmap, sOutput, , toBase64)
+      } Finally
+         GDIp.DisposeImage(pBitmap)
+   }
+   /**
     * Encode a raw memory block to an ASCII base64 string.
     * @param ptr Pointer to the raw binary data
     * @param size Size in bytes of the data at ptr

@@ -259,7 +259,6 @@ Class SnipDrag {
     * @returns {String} full path, or "" on failure (the drag goes ahead without a file)
     */
    Static SaveTemp(hBitmap, dpi := 0) {
-      pBitmap := 0
       Try {
          DirCreate(this.TempDir)
          baseName := FormatTime(, "yyyy-MM-dd HHmm") " export"
@@ -268,17 +267,11 @@ Class SnipDrag {
             Try FileDelete(fileName)
          If FileExist(fileName)   ; still open in whatever took the last drag
             fileName := this.TempDir "\" baseName " " FormatTime(, "ss") "-" Mod(A_TickCount, 1000) ".png"
-         pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
-         If (dpi)
-            GDIp.BitmapSetResolution(pBitmap, dpi)
-         res := BitMap.SaveBitmapToFile(pBitmap, fileName)
+         res := BitMap.SaveHBitmap(hBitmap, fileName, dpi)
          Return (res = 0 AND FileExist(fileName)) ? fileName : ""
       } Catch as E {
          elog(E, "Snip drag temp file")
          Return ""
-      } Finally {
-         If (pBitmap)
-            GDIp.DisposeImage(pBitmap)
       }
    }
 

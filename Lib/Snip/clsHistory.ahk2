@@ -84,20 +84,15 @@ Class History {
    Static CapturedBitmap(hBitmap, Area, dpi) {
       If NOT this.Enabled
          Return ""
-      pBitmap := 0, written := ""
+      written := ""
       Try {
          fileName := this.NewName(Snips.timeTag " (" Area.W "x" Area.H ")")   ; as Save names it
          this._SplitSource(this.SourceAt(Area.X + Area.W // 2, Area.Y + Area.H // 2), &app, &title)
          this.IndexAdd(fileName, app, title)
-         pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
-         If (dpi)
-            GDIp.BitmapSetResolution(pBitmap, dpi)
-         Bitmap.SaveBitmapToFile(pBitmap, fileName)
+         BitMap.SaveHBitmap(hBitmap, fileName, dpi)
          written := fileName
       } Catch as e
          elog(e, "History: clipboard capture")
-      If (pBitmap)
-         GDIp.DisposeImage(pBitmap)
       Return written
    }
 
@@ -194,18 +189,15 @@ Class History {
     * @returns {Integer} 1 if written
     */
    Static Write(SnipObj) {
-      hBitmap := pBitmap := 0
+      hBitmap := 0
       fileName := SnipObj.HistoryFile
       Try {
          this._MakeFolder()
          hBitmap := SnipObj.RenderBitmap()
-         pBitmap := GDIp.CreateARGBBitmapFromHBITMAP(hBitmap, 0xE200B)   ; premultiplied in, straight alpha in the file
-         If (dpi := MonDPIunderWindow(SnipObj.hWnd))
-            GDIp.BitmapSetResolution(pBitmap, dpi)
          ; A sidecar from an earlier version would be read instead of the PNG's own data
          SplitPath(fileName, , &dir, , &baseName)
          Try FileDelete(dir "\" baseName ".json")
-         Bitmap.SaveBitmapToFile(pBitmap, fileName)
+         BitMap.SaveHBitmap(hBitmap, fileName, MonDPIunderWindow(SnipObj.hWnd))
          If (SnipObj.VisibleShapes.Length > 0)
             FileObject.SaveSnipMetaData(SnipObj, fileName)
          Else   ; just where it was, so it opens there again
@@ -222,8 +214,6 @@ Class History {
          elog(e, "History: writing " fileName)
          ok := 0
       }
-      If (pBitmap)
-         GDIp.DisposeImage(pBitmap)
       If (hBitmap)
          GDI.DeleteObject(hBitmap)
       Return ok
