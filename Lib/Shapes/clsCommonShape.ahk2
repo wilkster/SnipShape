@@ -1193,7 +1193,7 @@ Class commonShape extends Gui.Pic {
     * @returns       - GDI+ texture brush, or 0 on failure
     */
    getHighlightedSnipBrush(color, opacity, bgColor) {
-      If (pBitInput := GDIp.CreateARGBBitmapFromHBITMAP(this.GUI.handle)) {
+      If (pBitInput := GDIp.CreateARGBBitmapFromHBITMAP(this.GUI.handle, 0xE200B)) {   ; premultiplied
          tBrush := this.HighlightBrush(pBitInput, Color, opacity, bgColor)
          GDIp.TranslateTextureBrush(tBrush, Settings.BorderWidth, Settings.BorderWidth)
          Return tBrush
@@ -1223,11 +1223,11 @@ Class commonShape extends Gui.Pic {
     * New texture brush of the whole snip picture run through a filter
     * @param {Func} [filter] - takes a pBitmap, which it disposes unless it returns it, and
     * returns the filtered pBitmap (or an error code < 0, input kept). Omit for the picture as it is.
-    * @param {Integer} [pixelFormat=0x26200A] - GDI+ format the picture is read as (ARGB)
+    * The pBitmap is premultiplied, as the snip picture is, and the result should stay so.
     * @returns {Integer} GDI+ texture brush, or 0 on failure
     */
-   SnipPictureBrush(filter?, pixelFormat := 0x26200A) {
-      If NOT (pBitInput := GDIp.CreateARGBBitmapFromHBITMAP(this.GUI.handle, pixelFormat))
+   SnipPictureBrush(filter?) {
+      If NOT (pBitInput := GDIp.CreateARGBBitmapFromHBITMAP(this.GUI.handle, 0xE200B))
          Return 0
       pBitOutput := IsSet(filter) ? filter(pBitInput) : pBitInput
       If (pBitOutput <= 0) {

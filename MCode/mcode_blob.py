@@ -21,7 +21,7 @@ DLLS = {
     "User32":   "GetDC ReleaseDC GetCursorInfo GetIconInfo DrawIconEx PostMessageW "
                 "SetThreadDpiAwarenessContext",
     "Gdi32":    "CreateCompatibleDC DeleteDC SelectObject BitBlt GdiFlush DeleteObject",
-    "msvcrt":   "memcpy memset malloc free",
+    "msvcrt":   "memcpy memset malloc calloc free",
 }
 FUNC_DLL = {f: d for d, fs in DLLS.items() for f in fs.split()}
 

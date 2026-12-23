@@ -1,8 +1,29 @@
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
+/*
+   Most common color of the pixels with alpha >= 0x0F, as 0xRRGGBB.
 
-uint32_t __stdcall GetBackgroundColor(const uint8_t *pixels, int width, int height, int stride, uint32_t *ret_count)
+   premul = 1: the pixels are premultiplied (snip pictures): the opacity is taken out of
+   each color before it is counted, so a see-through background gives its real color, and
+   the same color at different opacities counts as one. premul = 0: straight alpha.
+
+   Imports: calloc, free. Build (x64):
+     gcc -m64 -O3 -fno-toplevel-reorder -fno-tree-loop-distribute-patterns
+         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic -c GetBackgroundColor.c
+     python mcode_blob.py GetBackgroundColor.o
+*/
+#include <stdint.h>
+#include <stddef.h>
+
+// Called through import slots, which mcode_blob.py and the MCode loader fill in
+__declspec(dllimport) void *calloc(size_t n, size_t size);
+__declspec(dllimport) void free(void *p);
+
+// Take the opacity out of a premultiplied channel (rounded)
+static inline uint32_t Straight(uint32_t c, uint32_t a)
+{
+   return c >= a ? 255 : (c * 255 + a / 2) / a;
+}
+
+uint32_t __stdcall GetBackgroundColor(const uint8_t *pixels, int width, int height, int stride, uint32_t *ret_count, int premul)
 {
    if (width <= 0 || height <= 0)
       return 0xFF000000;
@@ -39,6 +60,12 @@ uint32_t __stdcall GetBackgroundColor(const uint8_t *pixels, int width, int heig
          // ignore if alpha channel is almost transparent
          if (a < 0x0F)
             continue;
+         if (premul && a != 255)
+         {
+            r = Straight(r, a);
+            g = Straight(g, a);
+            b = Straight(b, a);
+         }
 
          uint32_t rgb = (r << 16) | (g << 8) | b;
          uint32_t h = (rgb * 2654435761u) >> (32 - TABLE_BITS);

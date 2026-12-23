@@ -28,13 +28,15 @@
 Class BMShape extends commonShape {
    /**
     * Load a picture file as picture shapes do. A file LoadPicture can't read (WebP, AVIF:
-    * GDI+ has no codec) is loaded through WIC (GDIp.CreateBitmapFromFileWIC).
+    * GDI+ has no codec) is loaded through WIC (GDIp.CreateBitmapFromFileWIC). A BMP is read
+    * by GDI+: LoadPicture keeps a 32-bit one's unused alpha bytes (0), so it isn't opaque.
     * @param {String} path - picture file
     * @returns {Integer} HBITMAP (32-bit DIB, premultiplied alpha), the caller's to delete; 0 if unreadable
     */
    Static LoadFile(path) {
-      hBm := LoadPicture(path)
-      If (NOT hBm AND (pBitmap := GDIp.CreateBitmapFromFileWIC(path))) {
+      isBmp := path ~= "i)\.(bmp|dib|rle)$"
+      hBm   := isBmp ? 0 : LoadPicture(path)
+      If (NOT hBm AND (pBitmap := isBmp ? GDIp.CreateBitmapFromFile(path) : GDIp.CreateBitmapFromFileWIC(path))) {
          hBm := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, , 0xE200B)   ; premultiplied
          GDIp.DisposeImage(pBitmap)
       }
@@ -51,7 +53,8 @@ Class BMShape extends commonShape {
    }
    /**
     * Initialize this shape as a non-layered bitmap control
-    * @param {String|Integer} [sPicImage=""] - picture file path, or HBITMAP (owned and deleted by caller)
+    * @param {String|Integer} [sPicImage=""] - picture file path, or HBITMAP (32bpp, premultiplied;
+    *   copied here, owned and deleted by the caller)
     * @param {Integer} [sX=0] - left of the picture on the snip
     * @param {Integer} [sY=0] - top of the picture on the snip
     */
@@ -64,8 +67,6 @@ Class BMShape extends commonShape {
          }
       } Else if (sPicImage) {
          this.myHandle :=GDI.CopyImage(sPicImage)
-         ; Cleanup Alpha channel from clipboard, if alpha < 255 then pixels may still show, so premultiply here.
-         BitMap.PreMultiplyBitmap(this.myHandle)
       } Else {
          MsgBox("No image specified!","Error",0x30)
          Return

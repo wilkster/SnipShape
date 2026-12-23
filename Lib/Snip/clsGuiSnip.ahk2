@@ -1372,10 +1372,14 @@ Class GuiSnip extends Gui {
     */
    TransformSnip(numEffect := 1) {
       this.PostAction(UnDo.CHANGE_SNIP)
-      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base)
+      ; Invert's matrix is made for the premultiplied values as they are (read as straight
+      ; ARGB) and grayscale gives the same either way; B&W needs the real colors, so GDI+ is
+      ; told the picture is premultiplied
+      pixelFormat := numEffect = 3 ? 0xE200B : 0x26200A
+      pBitmap := GDIp.WrapARGBBitmapFromHBITMAP(this._base, true, pixelFormat)
       ; Transform in place
       BitMap.TransformBitmap(pBitmap, numEffect)
-      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap)
+      ihBitmap := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, true, pixelFormat)
       ; Replace the picture
       this.SetBase(ihBitmap) ; destroys the old master
       ; Cleanup

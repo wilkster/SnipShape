@@ -1665,27 +1665,30 @@ Class BitMap {
       Return { X: x1, Y: y1, W: x2 - x1 + 1, H: y2 - y1 + 1 }
    }
    /**
-    * Stretch the contrast of an image but making the darkest pixel black and lightest pixel white
-    * @param uBitmap Pointer to bits in a bitmap hBitmap or pBitmap
-    * @param lowTH Dark threshold % on how many levels to crush
-    * @param highTH White threshold % on how many pixels to blowout
-    * @returns {Integer} number of replaced pixels
+    * Stretch the contrast of a picture (in place): the darkest pixels become black and the
+    * lightest white. Works on straight alpha colors: a premultiplied picture is converted
+    * for it and back, so a see-through pixel never gets brighter than its alpha.
     * See MCode/ContrastStretch.c
+    * @param {Integer} uBitmap - hBitmap (32bpp DIB section, premultiplied) or pBitmap
+    * @param {Number} [lowTH=0.5] - Dark threshold: % of the pixels to crush
+    * @param {Number} [highTH=0.5] - White threshold: % of the pixels to blow out
+    * @returns {Integer} 1 if pixels were changed, 0 if not (or the bits can't be read)
     */
-   Static ContrastStretch(uBitmap, lowTH :=0.5, highTH := 0.5) {
+   Static ContrastStretch(uBitmap, lowTH := 0.5, highTH := 0.5) {
+      isHBitmap := (BitMap.getImageType(uBitmap) = "hBitmap")
+      ; (Upside down or not doesn't matter here)
+      pBitmap := isHBitmap ? GDIp.WrapARGBBitmapFromHBITMAP(uBitmap, true, 0xE200B) : uBitmap
+      If NOT pBitmap
+         Return 0
       replaced := 0
-      Switch BitMap.getImageType(uBitmap) {
-         Case "pBitmap":
-            GDIp.GetImageDimensions(uBitmap, &w, &h)
-            GDIp.LockBits(uBitmap, 0, 0, w, h, &stride, &iScan, &iData, 3) ; 3 is read/write only
-            replaced := MCode.ContrastStretch(iScan, w, h, stride, lowTH, highTH)
-            GDIp.UnlockBits(uBitmap, &iData)
-         Case "hBitmap":
-            res := BitMap.GetDIBSectionInfo(uBitmap)
-            ; Doesn't matter of top/down or bottom up just looking for a background color
-            replaced := MCode.ContrastStretch(res.ptr, res.w, res.h, res.stride, lowTH, highTH)
-         Default:
+      GDIp.GetImageDimensions(pBitmap, &w, &h)
+      ; Locked as straight ARGB: GDI+ converts premultiplied pixels, and back on unlock
+      If NOT GDIp.LockBits(pBitmap, 0, 0, w, h, &stride, &iScan, &iData, 3, 0x26200A) {
+         replaced := MCode.ContrastStretch(iScan, w, h, stride, lowTH, highTH)
+         GDIp.UnlockBits(pBitmap, &iData)
       }
+      If (isHBitmap)
+         GDIp.DisposeImage(pBitmap)   ; the wrapper only
       Return replaced || 0
    }
    /**
@@ -1845,6 +1848,8 @@ Class BitMap {
     * Return the most common rgb value from a pBitmap or 32bpp DIB section, typically the
     * background. Ignores pixels with alpha channel < 0x0F. Searches the whole bitmap, or
     * only the rectangle X, Y, W, H (bitmap pixels, clipped to it) in place, with no copy.
+    * An hBitmap is read as premultiplied, as our pictures are: the color returned has the
+    * opacity taken out, so a see-through background gives its real color.
     * @param {Integer} uBitmap Handle to the source pBitmap or hBitmap (DIB section)
     * @param {VarRef} [ret_count] Approximate number of pixels of the returned color
     * @param {Integer} [X=0] Left of the area to search
@@ -1860,8 +1865,8 @@ Class BitMap {
          Case "pBitmap":
             GDIp.GetImageDimensions(uBitmap, &bW, &bH)
             If (A := BitMap._ClipArea(bW, bH, X, Y, W?, H?)) {
-               GDIp.LockBits(uBitmap, A.X, A.Y, A.W, A.H, &stride, &iScan, &iData, 1) ; 1 is read only
-               r := MCode.GetBackgroundColor(iScan, A.W, A.H, stride, &return_count)
+               GDIp.LockBits(uBitmap, A.X, A.Y, A.W, A.H, &stride, &iScan, &iData, 1, 0x26200A) ; 1 is read only, as straight ARGB
+               r := MCode.GetBackgroundColor(iScan, A.W, A.H, stride, &return_count, false)
                GDIp.UnlockBits(uBitmap, &iData)
             }
          Case "hBitmap":
@@ -1873,7 +1878,7 @@ Class BitMap {
                whole := A.W = res.w AND A.H = res.h
                memRow := (whole OR BitMap.IsDIBTopDown(uBitmap)) ? A.Y : res.h - A.Y - A.H
                ptr := res.ptr + memRow * res.stride + A.X * 4
-               r := MCode.GetBackgroundColor(ptr, A.W, A.H, res.stride, &return_count)
+               r := MCode.GetBackgroundColor(ptr, A.W, A.H, res.stride, &return_count, true)
             }
          Default:
       }
@@ -1901,6 +1906,16 @@ Class BitMap {
    ; uses compiled C code below
    ;----------------------------------------------------------------------
    /**
+    * Pixel format for the output of a filter that copies pixel values from a bitmap as they
+    * are: premultiplied if the input is, else straight ARGB (as LockBits reads the others)
+    * @param {Integer} pBitmap - the filter's input
+    * @returns {Integer} 0xE200B (PARGB) or 0x26200A (ARGB)
+    */
+   Static _FilterFormat(pBitmap) {
+      GDIp.GetImagePixelFormat(pBitmap, &pixelFormat := 0)
+      Return pixelFormat = 0xE200B ? 0xE200B : 0x26200A
+   }
+   /**
     * PixelateBitmap
     * Pixelate a pBitmap using compiled machine code for performance.
     * The input pBitmap is disposed after pixelation.
@@ -1916,7 +1931,7 @@ Class BitMap {
       If (BlockSize > Width || BlockSize > Height)
          Return -2
 
-      pBitmapOut := GDIp.CreateBitmap(Width, Height)
+      pBitmapOut := GDIp.CreateBitmap(Width, Height, BitMap._FilterFormat(TpBitmapIn))
       If (!pBitmapOut || Width != GDIp.GetImageWidth(pBitmapOut) || Height != GDIp.GetImageHeight(pBitmapOut)) {
          If pBitmapOut
             GDIp.DisposeImage(pBitmapOut)
@@ -1958,7 +1973,7 @@ Class BitMap {
 
    Static BoxBlurMultiPass(TpBitmapIn, kernel, passses := 3, horzOnly := 1) {
       GDIp.GetImageDimensions(TpBitmapIn, &w, &h)
-      If !(pBitmapOut := GDIp.CreateBitmap(w, h))
+      If !(pBitmapOut := GDIp.CreateBitmap(w, h, BitMap._FilterFormat(TpBitmapIn)))
          Return TpBitmapIn
       E1 := GDIp.LockBits(TpBitmapIn, 0, 0, w, h, &stridei, &iScani, &iDatai, 3) ; 3 is read/write for in-place editing
       E2 := GDIp.LockBits(pBitmapOut, 0, 0, w, h, &strideo, &iScano, &iDatao, 3) ; 3 is read/write for in-place editing
@@ -2446,11 +2461,12 @@ Class DIBSurface {
       }
    }
    /**
-    * Create a full ARGB pBitmap from the current DIBSection
+    * Copy of the surface as a pBitmap with its alpha (premultiplied, as the surface is)
+    * @returns {Integer} pBitmap, the caller disposes it
     */
    getARGBpBitmap() {
       GDI.SelectObject(this.ihdc, this.iobm)
-      pFull := GDIp.CreateARGBBitmapFromHBITMAP(this.ihbm)
+      pFull := GDIp.CreateARGBBitmapFromHBITMAP(this.ihbm, 0xE200B)
       GDI.SelectObject(this.ihdc, this.ihbm)
       Return pFull
    }

@@ -755,33 +755,38 @@ Class MCode {
     * Most common color of the pixels with alpha >= 0x0F (MCode/GetBackgroundColor.c)
     * @param {Integer} ptr First pixel; w, h, stride the pixel layout
     * @param {VarRef} count Approximate number of pixels of that color
+    * @param {Integer} premul true: premultiplied pixels, the opacity is taken out of the color
     * @returns {Integer} RGB, or "" if not loaded
     */
-   Static GetBackgroundColor(ptr, w, h, stride, &count) {
+   Static GetBackgroundColor(ptr, w, h, stride, &count, premul) {
       Static fn := 0
       If (fn = 0) {
-         ; Using MFC.exe to compile -m64 -O3 -fPIC -fno-stack-protector -fno-plt -fno-asynchronous-unwind-tables
+         ; gcc -m64 -O3, flags in the source; blob by MCode/mcode_blob.py
          x64 := "
          (
-         SIHsmAAAAEiJdCRgiZQkqAAAAIXSD458AwAARInGRYXAD45wAwAASIlcJFhIictMiawkgAAAAEWJzUiJfCRoSIlsJHBMiWQkeEyJ
-         tCSIAAAATIm8JJAAAACB+gACAAAPj4UCAABBgfgAAgAAD494AgAAg/pAD5/AQYP4QA+fwgnQD7bARI14AYuEJKgAAACZQff/icGJ
-         8JlB9/8Pr8iNBI0AAAAAuQ4AAABBvgEAAABB0+ZBOcYPg+8CAACDwQGD+RR15kGJzL3//w8AQb4AABAAuQAAIAC6BAAAAOgAAAAA
-         SInHSIXAD4R+AgAARQ+v70SJ8Ym0JLAAAAAxwEiJTCRAuSAAAABEifpIid5EKeFNY81MiUwkSEaNDL0AAAAAiUQkPEmJ9UUx/0iJ
-         tCSgAAAA6yCQZmYuDx+EAAAAAABBAddNAc1EObwkqAAAAA+O3AAAAEGAfQMOduVBD7ZFAkUPtlUBTIlMJChBvAEAAACJVCQ0weAQ
-         QcHiCESJfCQ4QQnCQQ+2RQBBCcIxwEVpwrF5N55B0+jrSQ8fgAAAAABEiw5FOdEPhEwBAABBadGxeTee0+pBiddEicJEKfoh6jnC
-         cw5EiRaJ0EWJykSJI0WJ3IPAAUGDwAFEOfAPgzYBAABEicIh6gHSRI1KAUiNNJdKjRyPRIsbRYXbdaNMi0wkKItUJDREiRZEi3wk
-         OESJI00BzUEB10Q5vCSoAAAAD48v////ZmYuDx+EAAAAAACLRCQ8SIu0JKAAAABIA3QkSAHQOYQksAAAAA+P0P7//0iLTCRAQYnX
-         SIn4Mdsx9kiNDM8PH4AAAAAAZmYuDx+EAAAAAABmZi4PH4QAAAAAAItQBDnTcwSLMInTSIPACEg5wXXsRQ+v/0iJ+egAAAAASIt8
-         JGhIi2wkcEiLhCTAAAAATItkJHhED6/7TIusJIAAAABIi1wkWEyLtCSIAAAARIk4ifBMi7wkkAAAAEiLdCRgSIHEmAAAAMNBvwQA
-         AADpk/3//w8fAEUB40yLTCQoi1QkNESJG0SLfCQ46S/+//8PH4AAAAAATItMJCiLVCQ0McAx20SLfCQ4SIt0JEBBuP////9mZi4P
-         H4QAAAAAAESLXMcERTnDD0LYRQ9Cw0iDwAFIOcZ16I0EG0SJFIeNQAFEiSSH6dX9//9Ii1wkWEiLfCRoSItsJHBMi2QkeEyLrCSA
-         AAAATIu0JIgAAABMi7wkkAAAAL4AAAD/ifBIi3QkYEiBxJgAAADDvwIAAABBicxBjW7/0+dIifnpFv3//5CQkJCQkJCQkJCQkJCQ
-         kJCQkJCQkJCQkJCQkJCQkJA=|msvcrt:calloc:221:4|msvcrt:free:668:4
+         SIHsmAAAAEiJdCRgiZQkqAAAAIXSD45IBAAATImsJIAAAABFicVFhcAPjiwEAABIiVwkWEiJzkSJy0iJfCRoSIlsJHBMiWQkeEyJ
+         tCSIAAAATIm8JJAAAACB+gACAAAPj5ACAABBgfgAAgAAD4+DAgAAg/pAD5/AQYP4QA+fwgnQD7bARI14AYuEJKgAAACZQff/icFE
+         ieiZQff/D6/IjQSNAAAAAD0AQAAAD4bGAwAAPQCAAAAPhukDAAA9AAABAA+G+AMAAD0AAAIAD4bGAwAAPQAABAAPhtUDAAC9EwAA
+         AEG8AAAIAD0AAAgAD4aPAwAAv///DwBBvAAAEAC5AAAgAL0UAAAAugQAAAD/FQAAAABJicZIhcAPhK0DAABCjQS9AAAAAESJfCQs
+         uSAAAABIiUQkMIuEJMgAAABEiawksAAAAIXARIngD5VEJDtBD6/fKelIiUQkQExjwzHbTIlEJEiQZmYuDx+EAAAAAACJXCQ8SIn1
+         x0QkKAAAAABIibQkoAAAAOtVZmYuDx+EAAAAAABmZi4PH4QAAAAAAGZmLg8fhAAAAAAAZmYuDx+EAAAAAABmZi4PH4QAAAAAAIt0
+         JCxIA2wkMAF0JCiLRCQoOYQkqAAAAA+OsgEAAEQPtkUDQYP4DnbXRA+2TQAPtl0BD7ZVAkGB+P8AAAAPhA0BAACAfCQ7AA+EAgEA
+         AEG6AAD/AEQ5wnMZidDB4Agp0ESJwtHqAdAx0kH38MHgEEGJwkG7AP8AAEQ5w3MZidhEicLB4AjR6inYAdAx0kH38MHgCEGJw0U5
+         wQ+D8QEAAESJykSJwMHiCNHoRCnKAdAx0kH38EGJwUSJyEG9AQAAAEUxyUQJ2EQJ0ERpwLF5N55B0+hmkGZmLg8fhAAAAAAARInC
+         IfoB0kSNUgFJjTSWT40clkGLG4XbdG5EixZBOcJ0dkFp0rF5N57T6kGJ10SJwkQp+iH6RDnKcyVEjUoBiQZFiStFOeFzX0GDwAFB
+         id1EidDrq0G/BAAAAOmI/f//QYPBAUU54XNFQYPAAeuRkMHjCMHiEEGJ20GJ0ulW////Dx+AAAAAAIkGRYkr6Y7+//9mDx9EAABB
+         Ad1FiSvpff7//w8fRAAAQYndRInQTItcJEAx0kG4/////0Ux0maQRYtM1gRFOcFED0LSRQ9CwUiDwgFMOdp150ONFBJBiQSWjUIB
+         RYkshukz/v//Dx8Ai1wkPEiLtCSgAAAAA1wkLEgDdCRIOZwksAAAAA+Pvv3//0iLTCRARIt8JCxMifAx2zH2SY0Mzg8fAGZmLg8f
+         hAAAAAAAZmYuDx+EAAAAAACLUAQ503MEizCJ00iDwAhIOch17EUPr/9MifH/FQAAAABIi3wkaEiLbCRwSIuEJMAAAABMi2QkeEQP
+         r/tMi6wkgAAAAEiLXCRYTIu0JIgAAABEiTiJ8EyLvCSQAAAASIt0JGBIgcSYAAAAww8fRAAAQbn/AAAA6Rz+//9Mi6wkgAAAAL4A
+         AAD/ifBIi3QkYEiBxJgAAADDvQ4AAABBvABAAACJ6b8CAAAA0+dIiflBjXwk/+lw/P//vREAAABBvAAAAgDr3b0PAAAAQbwAgAAA
+         69C9EgAAAEG8AAAEAOvDvRAAAABBvAAAAQDrtkiLXCRYSIt8JGhIi2wkcEyLZCR4TIusJIAAAABMi7QkiAAAAEyLvCSQAAAA6Wb/
+         //+QkJA=|msvcrt:calloc:271:4|msvcrt:free:1021:4
          )"
          fn := this.Load("GetBackgroundColor", x64)
       }
       count := 0
-      Return fn > 0 ? DllCall(fn, "UPtr", ptr, "uInt", w, "Int", h, "uInt", stride, "uint*", &count) : ""
+      Return fn > 0 ? DllCall(fn, "UPtr", ptr, "uInt", w, "Int", h, "uInt", stride, "uint*", &count, "int", premul) : ""
    }
    /**
     * Pixelate src into dst (same size and stride; MCode/PixelateBitmapFastest.c)
