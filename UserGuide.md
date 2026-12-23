@@ -759,7 +759,7 @@ Some defaults are shared by several kinds of shape:
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background the highlight tints the background and light text stays light; lower opacity gives a fainter tint) |
 | Outline color, opacity and width | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline). The color starts as `Outline Color` in Settings (Silver) |
-| Style                      | Arrow, tapered and arc arrow: both ends as one choice from 12 pictures (Tapered, or a flat, diamond, round, circle or square start with a filled head, a flat, circle, square or diamond start with an open head, a double arrow, a double open arrow). Picking Tapered turns an Arrow into a tapered arrow, and any other style turns a tapered arrow back into an Arrow (one undo step). The arc arrow has the same styles except Tapered. See [Arrow shapes](#️-arrow-shapes) |
+| Style                      | Arrow, tapered and arc arrow: both ends as one choice from 12 pictures (a flat, diamond, round, circle or square start with a filled head, a flat, round, square or diamond start with an open head, a double arrow, a double open arrow, or Tapered). Picking Tapered turns an Arrow into a tapered arrow, and any other style turns a tapered arrow back into an Arrow (one undo step). The arc arrow has the same styles except Tapered. See [Arrow shapes](#️-arrow-shapes) |
 | Head Size                  | Arrow, tapered and arc arrow, together: the size of the arrowhead, 0.5x to 2x the original (1x) |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Form (bracket)             | Bracket only: a straight bracket with a triangle tip, or a curly brace. Both have the same ends and tip, so switching keeps the tip where it is. The default for new brackets is `Bracket form` in Settings (Shapes: General) |
@@ -936,10 +936,10 @@ thinner. The cursor and the shape bar follow. Strokes already drawn don't change
 
 | Row | Pictures                                                                 |
 |-----|--------------------------------------------------------------------------|
-| 1   | Tapered; flat start with a filled head; diamond start with a filled head |
-| 2   | Round start, circle start, square start, each with a filled head         |
-| 3   | Flat start, circle start, square start, each with an open head (➜)       |
-| 4   | Diamond start with an open head; double arrow (filled heads at both ends); double open arrow |
+| 1   | Flat start, diamond start, round start, each with a filled head          |
+| 2   | Circle start and square start with a filled head; flat start with an open head (➜) |
+| 3   | Round start, square start, diamond start, each with an open head         |
+| 4   | Double arrow (filled heads at both ends); double open arrow; Tapered (not for the arc arrow) |
 
 Picking **Tapered** on an Arrow turns it into a tapered arrow, and picking any other style on a tapered arrow turns it
 into an Arrow with those ends. The place, curve points, color and head size are kept, and one undo puts it back. While
