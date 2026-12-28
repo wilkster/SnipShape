@@ -410,6 +410,35 @@ Class PolyShape extends BodyShape {
       Return true
    }
    /**
+    * Whether SetAllSmooth would change anything (the ends of connected lines don't count)
+    * @param {Boolean} smooth - true = is any corner hard, false = is any smooth
+    * @returns {Boolean}
+    */
+   CanSetAll(smooth) {
+      For p in this.PolyPts
+         If (this.CanSmooth(A_Index) AND PolyShape.IsSmooth(p) != smooth)
+            Return true
+      Return false
+   }
+   /**
+    * Make every corner smooth, or every one hard (shape menu). The ends of connected lines
+    * stay hard. Can be undone, in one step.
+    * @param {Boolean} smooth - true = smooth, false = hard
+    * @returns {Boolean} true if any was changed
+    */
+   SetAllSmooth(smooth) {
+      If NOT this.CanSetAll(smooth)
+         Return false
+      this.PostAction(UnDo.RESIZE_SHAPE)
+      pts := []
+      For p in this.Corners()
+         pts.Push((smooth AND this.CanSmooth(A_Index)) ? [p[1], p[2], 1] : [p[1], p[2]])
+      this.SetCorners(pts)
+      this.Refresh()
+      focusBorder.Sync(this)
+      Return true
+   }
+   /**
     * Remove a corner. Can be undone. A polygon keeps at least 3, connected lines 2.
     * @param {Integer} n - The corner's number
     * @returns {Boolean} true if it was removed

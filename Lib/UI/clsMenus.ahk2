@@ -451,8 +451,13 @@ Class ShapeMenus {
                              , (*) => ShapeMenus.CurveEdit(ShapeObj, "Corner", cornerAt), "Edit.ico")
          If (cornerAt)
             shapeMenu.AddEntry("Remove Corner (Ctrl+Right-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "RemoveCorner", cornerAt), "Clear.ico")
-         Else
+         Else {
             shapeMenu.AddEntry("Add Corner (Ctrl+Right-Click)", (*) => ShapeMenus.CurveEdit(ShapeObj, "AddCorner", mX, mY), "AddControl.ico")
+            If ShapeObj.CanSetAll(true)
+               shapeMenu.AddEntry("Make All Points Smooth", (*) => ShapeMenus.CurveEdit(ShapeObj, "AllSmooth", true), "Edit.ico")
+            If ShapeObj.CanSetAll(false)
+               shapeMenu.AddEntry("Make All Points Corners", (*) => ShapeMenus.CurveEdit(ShapeObj, "AllSmooth", false), "Edit.ico")
+         }
          hasCurve := true
       }
       ; Everything about the shape itself is on the shape bar (click the shape): properties,
@@ -504,7 +509,8 @@ Class ShapeMenus {
     * shape change needs: the focus border, the snip marked changed, the auto clipboard copy
     * @param {LineShape|PolyShape} ShapeObj
     * @param {String} what - "Add" (at X/Y), "Remove" (point number in X), "Corner" (point
-    *   number in X: corner <-> smooth), "AddCorner", "RemoveCorner" (polygon, the same) or "Straighten" (a bracket: its tip back to the default)
+    *   number in X: corner <-> smooth), "AddCorner", "RemoveCorner" (polygon, the same), "AllSmooth"
+    *   (polygon, X: true = all smooth, false = all corners) or "Straighten" (a bracket: its tip back to the default)
     * @param {Number|String} [X=""] - Snip X of the click ("" = no position), or the point number
     * @param {Number|String} [Y=""] - Snip Y of the click
     * @returns {Integer} true if the shape changed
@@ -519,6 +525,7 @@ Class ShapeMenus {
          Case "Corner":     done := ShapeObj.ToggleCorner(X)
          Case "AddCorner":    done := ShapeObj.AddCorner(X, Y)
          Case "RemoveCorner": done := ShapeObj.RemoveCorner(X)
+         Case "AllSmooth":    done := ShapeObj.SetAllSmooth(X)
          Case "Straighten": done := ShapeObj.Straighten()
          Default:           done := false
       }
