@@ -19,14 +19,24 @@
 Class LineShape extends commonShape {
    ; Arrow styles (the shape bar's Style pictures, ArrowStyle): both ends of an Arrow or arc
    ; arrow as one choice, name -> [ArrowStart, ArrowEnd]. "Tapered" is the tapered arrow
-   ; (another shape type, no ends). Names in picture order (3 per row); saved in the ini (Arrow Style).
+   ; (another shape type, no ends). Names in picture order, 3 per row: a column for each
+   ; head (filled, open, triangle), a row for each start; saved in the ini (Arrow Style).
    ; Tapered is last: the arc arrow leaves it out, and the others keep their places.
-   Static ArrowStyleNames := ["Flat Start", "Diamond Start", "Round Start", "Circle Start", "Square Start"
-      , "Open, Flat Start", "Open, Round Start", "Open, Square Start", "Open, Diamond Start", "Double", "Double Open", "Tapered"]
-   Static ArrowStyles := Map("Flat Start", ["Flat", "Arrow"], "Diamond Start", ["Diamond", "Arrow"]
-      , "Round Start", ["Round", "Arrow"], "Circle Start", ["Circle", "Arrow"], "Square Start", ["Square", "Arrow"]
-      , "Open, Flat Start", ["Flat", "Open Arrow"], "Open, Round Start", ["Round", "Open Arrow"]
-      , "Open, Square Start", ["Square", "Open Arrow"], "Open, Diamond Start", ["Diamond", "Open Arrow"], "Double", ["Arrow", "Arrow"], "Double Open", ["Open Arrow", "Open Arrow"])
+   Static ArrowStyleNames := [
+        "Flat Start",    "Open, Flat Start",    "Triangle, Flat Start"
+      , "Diamond Start", "Open, Diamond Start", "Triangle, Diamond Start"
+      , "Round Start",   "Open, Round Start",   "Triangle, Round Start"
+      , "Circle Start",  "Open, Circle Start",  "Triangle, Circle Start"
+      , "Square Start",  "Open, Square Start",  "Triangle, Square Start"
+      , "Double",        "Double Open",         "Double Triangle"
+      , "Tapered"]
+   Static ArrowStyles := Map(
+        "Flat Start",    ["Flat", "Arrow"],    "Open, Flat Start",    ["Flat", "Open Arrow"],    "Triangle, Flat Start",    ["Flat", "Triangle"]
+      , "Diamond Start", ["Diamond", "Arrow"], "Open, Diamond Start", ["Diamond", "Open Arrow"], "Triangle, Diamond Start", ["Diamond", "Triangle"]
+      , "Round Start",   ["Round", "Arrow"],   "Open, Round Start",   ["Round", "Open Arrow"],   "Triangle, Round Start",   ["Round", "Triangle"]
+      , "Circle Start",  ["Circle", "Arrow"],  "Open, Circle Start",  ["Circle", "Open Arrow"],  "Triangle, Circle Start",  ["Circle", "Triangle"]
+      , "Square Start",  ["Square", "Arrow"],  "Open, Square Start",  ["Square", "Open Arrow"],  "Triangle, Square Start",  ["Square", "Triangle"]
+      , "Double",        ["Arrow", "Arrow"],   "Double Open",         ["Open Arrow", "Open Arrow"], "Double Triangle",      ["Triangle", "Triangle"])
    /**
     * Arrow style of a pair of ends
     * @param {String} start - ArrowStart value
@@ -166,7 +176,7 @@ Class LineShape extends commonShape {
             ; Rounded joins, for the outline of a curve: with others the widened path has tiny
             ; backward steps, and GDI+ now and then leaves out a stretch of outline at one
             GDIp.SetPenLineJoin(this.pPrime, GDIp.JOIN_ROUND)
-            ; Ends (commonShape.SetArrowCaps): a filled or open head, "Flat" (the start's
+            ; Ends (commonShape.SetArrowCaps): a filled, open or triangle head, "Flat" (the start's
             ; default), rounded... The retired double arrow has heads at both.
             ; The outline is the widened pen path, so it follows the caps.
             start := (this.shape = Shapes.SHAPE_ODARROW) ? "Arrow" : (this.ArrowStart ?? "Flat")
@@ -281,8 +291,10 @@ Class LineShape extends commonShape {
                oPath.WidenPath(this.pPrime, , 0.25)   ; (the default, 1 px, shows as facets on a curve)
                ; The widened shaft and head are overlapping figures: merge them into their
                ; outer edge only, or the outline (and the seam band below) follows their
-               ; inside edges too, which show through a translucent line
-               oPath.PathOutline(0.25)
+               ; inside edges too, which show through a translucent line. An opaque line is
+               ; drawn over them, so skip it there: GDI+ now and then never returns from this
+               If (this.shapeOpacity < 255)
+                  oPath.PathOutline(0.25)
                this._DrawOutline(G, oPath)
                oPath := ""
             }
@@ -426,9 +438,9 @@ Class LineShape extends commonShape {
    _ShortArrowScale(X1, Y1, X2, Y2, bend) {
       If (NOT Shapes.ScaleShortArrows)
          Return 1
-      ; Head lengths in pen widths: the filled head (CustomArrowCap 5 x 4), the open head,
-      ; the tapered arrow's head (2 pen widths); other ends count as 1
-      Static heads := Map("Arrow", 5, "Open Arrow", commonShape.OpenHeadH)
+      ; Head lengths in pen widths: the filled head and the triangle (CustomArrowCap 5 x 4),
+      ; the open head, the tapered arrow's head (2 pen widths); other ends count as 1
+      Static heads := Map("Arrow", 5, "Triangle", 5, "Open Arrow", commonShape.OpenHeadH)
       Switch this.Shape {
          Case Shapes.SHAPE_ARROW:    hl := 5 + 1
          Case Shapes.SHAPE_TAPARROW: hl := 2
