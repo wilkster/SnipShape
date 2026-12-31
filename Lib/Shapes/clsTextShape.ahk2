@@ -24,7 +24,10 @@ Class TextShape extends CommonShape {
    ; Defaults of new text shapes, read from the ini file (IniRows)
    Static TagFontName := "", TagFontStyle := "", TagFontSize := "", TCOpacity := ""
    Static TagBDWidth := "", TagBDColor := ""
-   Static TagBDOpacity := "", TagScheme := ""
+   Static TagBDOpacity := "", TagScheme := "", TagForm := ""
+   ; Shapes a tag can have (TagForm; saved in snips and the ini). All but the circle are
+   ; polygons about the number's centre (TagOutline)
+   Static TagForms := ["Circle", "Square", "Diamond", "Hexagon", "Star", "Burst"]
    Static FillFontName := "", FillFontStyle := "", FillAlignment := "", FillFontSize := ""
    Static FTOpacity := "", FTOLOpacity := ""
    Static FillOutline := "", FTOLFactor := "", FTPadding := "", BDColor := "", FillBorder := ""
@@ -48,6 +51,8 @@ Class TextShape extends CommonShape {
       ["TagBDWidth",       "Text", "Tag Border Percent", 0],
       ["TagBDColor",       "Text", "Tag Border Color", -1],
       ["TagBDOpacity",     "Text", "Tag Border Opacity", 255],
+      ; Shape of the tag: one of TagForms
+      ["TagForm",          "Text", "Tag Shape", "Circle"],
       ; Label scheme for new numbered tags: Numbers, Upper Case, Lower Case, Roman
       ["TagScheme",        "Text", "Tag Scheme", "Numbers"],
       ["FillFontName",     "Text", "Fill Font Name", "Tahoma"],
@@ -105,6 +110,7 @@ Class TextShape extends CommonShape {
       this.TagBDWidth           := TextShape.TagBDWidth
       this.TagBDColor           := TextShape.TagBDColor
       this.TagBDOpacity         := TextShape.TagBDOpacity
+      this.TagForm              := TextShape.TagForm
       this.FTOpacity            := TextShape.FTOpacity
       this.FillOutline          := TextShape.FillOutline
       this.FTPadding            := TextShape.FTPadding
@@ -287,6 +293,7 @@ Class TextShape extends CommonShape {
          this.sPad := { L: win.offX, T: win.offY, R: win.W - win.offX - r.bodyW, B: win.H - win.offY - r.bodyH }
          this.UpdateCoord()
       }
+      this._tagLast := { Side: r.side, W: r.bodyW }
       Return 1
    }
 
@@ -309,6 +316,17 @@ Class TextShape extends CommonShape {
    _RenderSurface(bX, bY, place := 0) {
       If !(L := this._Layout())
          Return 0
+      ; A tag redrawn in place whose room around the number changed (its shape or border
+      ; width): keep its centre where it is, not its top left. Not when its text, font or
+      ; coordinates (an undone move) changed too
+      last := this._tagLast ?? 0
+      If (this.Shape = Shapes.SHAPE_TAG AND last AND NOT place AND last.W != L.bodyW AND last.Side = L.txt.iW
+          AND bX = this.sCoord.X AND bY = this.sCoord.Y) {
+         If (this.Angle)
+            place := { Box: this.Box, C: 0 }
+         Else If (last.W = this.sCoord.W)
+            bX += (last.W - L.bodyW) // 2, bY += (last.W - L.bodyW) // 2   ; (even: the padding is symmetric)
+      }
       ;----------------------------------------------------------------------
       ; Turned: where the body goes at its (new) size. Back at 0 degrees it is
       ; an unturned body at that box's top left.
@@ -345,7 +363,7 @@ Class TextShape extends CommonShape {
       If (L.tail)
          this._DrawTipGrab(G, L)
       this._DrawRotateGrab(G, L.bodyW / 2, -this.RotateGap)   ; above the body's top middle
-      Return { Surf: mySurf, X: win.X, Y: win.Y, win: win, bodyW: L.bodyW, bodyH: L.bodyH, box: box }
+      Return { Surf: mySurf, X: win.X, Y: win.Y, win: win, bodyW: L.bodyW, bodyH: L.bodyH, box: box, side: L.txt.iW }
    }
 
    /**
@@ -471,15 +489,27 @@ Class TextShape extends CommonShape {
    HasCallout => (this.CalloutCapable AND IsObject(this.Tip) AND (this._tailShown ?? 0))
 
    /**
-    * The shape the tail or arrow starts from, in body coordinates: the Tag's circle,
-    * the ellipse of fill text with an Ellipse border, otherwise the whole body box
+    * The shape the tail or arrow starts from, in body coordinates: the Tag's circle or
+    * other shape, the ellipse of fill text with an Ellipse border, otherwise the whole
+    * body box
     * @param {Object} L - Layout from _Layout()
-    * @returns {Object} {Kind: "Ellipse"|"Rect", X, Y, W, H}
+    * @returns {Object} {Kind: "Ellipse"|"Rect"|"Polygon", X, Y, W, H}; a polygon also has
+    *   Pts, and its box is that of the largest circle inside it
     */
    _CalloutBase(L) {
       R := L.RCTextF
-      If (this.Shape = Shapes.SHAPE_TAG)
+      If (this.Shape = Shapes.SHAPE_TAG) {
+         If (this._IsTagPolygon) {
+            cx := R.X1 + R.X2 / 2, cy := R.Y1 + R.Y2 / 2
+            pts := TextShape.TagOutline(this.TagForm, cx, cy, R.X2)
+            core := 1e9
+            For p in pts
+               core := Min(core, Sqrt((p[1] - cx) ** 2 + (p[2] - cy) ** 2))
+            core := Min(core, TextShape.TagInner(this.TagForm) * R.X2)
+            Return { Kind: "Polygon", X: cx - core, Y: cy - core, W: 2 * core, H: 2 * core, Pts: pts }
+         }
          Return { Kind: "Ellipse", X: R.X1, Y: R.Y1, W: R.X2, H: R.Y2 }   ; a RectF: X2/Y2 = width/height
+      }
       If (this._HasFillOutline() AND this.FillOutline = "Ellipse")
          Return { Kind: "Ellipse", X: 0, Y: 0, W: L.bodyW, H: L.bodyH }
       Return { Kind: "Rect", X: 0, Y: 0, W: L.bodyW, H: L.bodyH }
@@ -518,6 +548,8 @@ Class TextShape extends CommonShape {
       ; Distance from the centre to the shape edge along the tail
       If (base.Kind = "Ellipse")
          r := 1 / Sqrt((ux / a) ** 2 + (uy / b) ** 2)
+      Else If (base.Kind = "Polygon")
+         r := TextShape._RayReach(TextShape._Edges(base.Pts, cx, cy), ux, uy)
       Else
          r := Min(ux ? a / Abs(ux) : 1e9, uy ? b / Abs(uy) : 1e9)
       ; Tip still inside the shape: no callout
@@ -614,6 +646,244 @@ Class TextShape extends CommonShape {
       }
    }
    /**
+    * True for a tag drawn as a polygon (any shape but the circle)
+    * @type {Integer}
+    */
+   _IsTagPolygon => (this.TagForm ?? "Circle") != "Circle" AND TextShape._TagSpec(this.TagForm)
+   /**
+    * Fill a plain tag (no callout tail) of any shape and draw its border ring. Shared by
+    * the tag shape and the tag cursor (TagPicture).
+    * @param {Ptr} G - Graphics
+    * @param {Ptr} fillBrush - brush of the body
+    * @param {String} form - one of TagForms
+    * @param {Number} X - left of the number's square box
+    * @param {Number} Y - its top
+    * @param {Number} side - its size
+    * @param {Number} bw - border width (px), 0 = none
+    * @param {Integer} bdARGB - border color (TagBorderARGB)
+    */
+   Static PaintTagBody(G, fillBrush, form, X, Y, side, bw, bdARGB) {
+      If NOT this._TagSpec(form) {
+         this.PaintTagCircle(G, fillBrush, X, Y, side, side, bw, bdARGB)
+         Return
+      }
+      cx := X + side / 2, cy := Y + side / 2
+      P := GDIp.Path(G)
+      P.AddPathArray(this.TagOutline(form, cx, cy, side), 1)
+      P.FillPath(fillBrush)
+      If (bw > 0)
+         this._PaintTagRing(G, this.TagOutline(form, cx, cy, side, bw), this.TagOutline(form, cx, cy, side, -0.5), bdARGB)
+   }
+   /**
+    * Fill the ring between two outlines (a tag's border)
+    * @param {Ptr} G - Graphics
+    * @param {Array} outer - polygon [[x, y], ...]
+    * @param {Array} inner - polygon, half a pixel inside the body's edge (no seam)
+    * @param {Integer} argb - color
+    */
+   Static _PaintTagRing(G, outer, inner, argb) {
+      ring := GDIp.Path(G)   ; (alternate fill: the inner outline is a hole)
+      ring.AddPathArray(outer, 1), ring.AddPathArray(inner, 1)
+      brush := GDIp.BrushCreateSolid(argb)
+      ring.FillPath(brush)
+      GDIp.DeleteBrush(brush)
+   }
+   /**
+    * Geometry of a tag shape, sizes x the number's box
+    * @param {String} form - one of TagForms
+    * @returns {Object|Integer} {N: points, R: radius of the points, Turn: angle of the
+    *   first one (degrees), Notch: radius of the notches between them / R, 0 = none}, the
+    *   square's {Half, Corner: corner radius}, or 0 for the circle (and unknown names)
+    */
+   Static _TagSpec(form) {
+      Static specs := Map("Square", { Half: 0.47, Corner: 0.1 }
+         , "Diamond", { N: 4, R: 0.68, Turn: -90, Notch: 0 }
+         , "Hexagon", { N: 6, R: 0.57, Turn: 0, Notch: 0 }
+         , "Star",    { N: 5, R: 0.82, Turn: -90, Notch: 0.55 }
+         , "Burst",   { N: 14, R: 0.6, Turn: -90, Notch: 0.86 })
+      Return specs.Get(form, 0)
+   }
+   /**
+    * Radius of the largest circle inside a tag's polygon, x the number's box: the distance
+    * from the centre to the lines its sides are on (all the same)
+    * @param {String} form - one of TagForms, not the circle
+    * @returns {Number}
+    */
+   Static TagInner(form) {
+      sp := this._TagSpec(form)
+      If sp.HasOwnProp("Half")
+         Return sp.Half
+      half := 3.14159265358979 / sp.N   ; half the angle between two points
+      If NOT sp.Notch
+         Return sp.R * Cos(half)
+      ri := sp.R * sp.Notch
+      Return sp.R * ri * Sin(half) / Sqrt(sp.R ** 2 + ri ** 2 - 2 * sp.R * ri * Cos(half))
+   }
+   /**
+    * Outline of a tag's polygon, its sides moved outward by d pixels. They are all equally
+    * far from the centre, so that is the polygon scaled up: its points and notches stay sharp
+    * @param {String} form - one of TagForms, not the circle
+    * @param {Number} cx - centre
+    * @param {Number} cy
+    * @param {Number} side - size of the number's square box
+    * @param {Number} [d=0] - pixels outward (inward for d < 0)
+    * @returns {Array} polygon [[x, y], ...], clockwise
+    */
+   Static TagOutline(form, cx, cy, side, d := 0) {
+      Static rad := 0.0174532925199433
+      sp := this._TagSpec(form), pts := []
+      If sp.HasOwnProp("Half") {   ; square with rounded corners
+         rc := Max(sp.Corner * side + d, 0), k := sp.Half * side + d - rc
+         For q in [[1, -1, -90], [1, 1, 0], [-1, 1, 90], [-1, -1, 180]]
+            Loop 7 {
+               an := (q[3] + (A_Index - 1) * 15) * rad
+               pts.Push([cx + q[1] * k + rc * Cos(an), cy + q[2] * k + rc * Sin(an)])
+            }
+         Return pts
+      }
+      h  := this.TagInner(form) * side
+      ro := sp.R * side * (h + d) / h
+      Loop sp.N {
+         an := (sp.Turn + (A_Index - 1) * 360 / sp.N) * rad
+         pts.Push([cx + ro * Cos(an), cy + ro * Sin(an)])
+         If (sp.Notch) {
+            an += 180 / sp.N * rad
+            pts.Push([cx + ro * sp.Notch * Cos(an), cy + ro * sp.Notch * Sin(an)])
+         }
+      }
+      Return pts
+   }
+   /**
+    * Room a tag needs around the number's box, the same on all sides
+    * @param {String} form - one of TagForms
+    * @param {Number} side - size of the box
+    * @param {Number} bw - border width (px)
+    * @returns {Integer} pixels
+    */
+   Static TagPad(form, side, bw) {
+      If NOT this._TagSpec(form)
+         Return Ceil(bw)
+      reach := 0
+      For p in this.TagOutline(form, 0, 0, side, bw)
+         reach := Max(reach, Abs(p[1]), Abs(p[2]))
+      Return Max(0, Ceil(reach - side / 2))
+   }
+   /**
+    * Fill a callout tag that isn't a circle, body and tail as one shape, and draw its
+    * border around both
+    * @param {Ptr} G - Graphics handle
+    * @param {Object} L - Layout (L.tail set)
+    * @param {Ptr} fillBrush - brush for body and tail
+    * @param {Number} bw - border width (px), 0 = none
+    */
+   _PaintTagCallout(G, L, fillBrush, bw) {
+      P := GDIp.Path(G)
+      P.AddPathArray(this._TagCalloutOutline(L, 0), 1)
+      blankBrush := GDIp.BrushCreateSolid(0x01808080)  ; so the tail can be grabbed too
+      P.FillPath(blankBrush)
+      GDIp.DeleteBrush(blankBrush)
+      P.FillPath(fillBrush)
+      If (bw > 0)
+         TextShape._PaintTagRing(G, this._TagCalloutOutline(L, bw), this._TagCalloutOutline(L, -0.5), this._TagBorderARGB)
+   }
+   /**
+    * Outline of a callout tag that isn't a circle (body and tail as one shape), moved
+    * outward by d pixels. Outward, the tail's tip is rounded, as a circle tag's border
+    * @param {Object} L - Layout (L.tail set)
+    * @param {Number} d - Pixels outward
+    * @returns {Array} polygon [[x, y], ...]
+    */
+   _TagCalloutOutline(L, d) {
+      R := L.RCTextF, cx := R.X1 + R.X2 / 2, cy := R.Y1 + R.Y2 / 2   ; RectF: X2/Y2 = width/height
+      tail := this._OffsetTail(L.tail, d)
+      If (d > 0) {
+         tp := L.tail[2]
+         a1 := ATan2(tail[1][2] - L.tail[1][2], tail[1][1] - L.tail[1][1])   ; the sides' normals
+         a2 := ATan2(tail[3][2] - L.tail[3][2], tail[3][1] - L.tail[3][1])
+         turn := a2 - a1
+         turn += (turn > 3.14159265358979) ? -6.28318530717959 : (turn < -3.14159265358979) ? 6.28318530717959 : 0
+         tipped := [tail[1]]
+         Loop 9 {
+            an := a1 + turn * (A_Index - 1) / 8
+            tipped.Push([tp[1] + d * Cos(an), tp[2] + d * Sin(an)])
+         }
+         tipped.Push(tail[3])
+         tail := tipped
+      }
+      tail.Push([cx, cy])
+      Return TextShape._CentredUnion(TextShape.TagOutline(this.TagForm, cx, cy, R.X2, d), tail, cx, cy)
+   }
+   /**
+    * Union of two polygons that can both be seen whole from one point (a tag's body and
+    * its tail, from the tag's centre): in every direction, the one that reaches further.
+    * Unlike _UnionOutline the body can have notches.
+    * @param {Array} poly1 - [[x, y], ...]
+    * @param {Array} poly2 - [[x, y], ...]
+    * @param {Number} cx - the point
+    * @param {Number} cy
+    * @returns {Array} polygon [[x, y], ...]
+    */
+   Static _CentredUnion(poly1, poly2, cx, cy) {
+      edges1 := this._Edges(poly1, cx, cy), edges2 := this._Edges(poly2, cx, cy)
+      list := ""
+      For poly in [poly1, poly2]
+         For p in poly
+            If (Abs(p[1] - cx) > 1e-6 OR Abs(p[2] - cy) > 1e-6)
+               list .= Format("{:.9f}`n", ATan2(p[2] - cy, p[1] - cx))
+      angles := StrSplit(Sort(RTrim(list, "`n"), "N U"), "`n")
+      out := [], n := angles.Length
+      For i, an in angles {
+         an := Number(an), nxt := (i < n) ? Number(angles[i + 1]) : Number(angles[1]) + 6.28318530717959
+         r := Max(this._RayReach(edges1, Cos(an), Sin(an)), this._RayReach(edges2, Cos(an), Sin(an)))
+         out.Push([cx + r * Cos(an), cy + r * Sin(an)])
+         If (nxt - an < 1e-5)
+            Continue
+         ; Between two corners each has one side: where they change places, they cross
+         lo := an + 1e-6, hi := nxt - 1e-6
+         first := Ahead(lo)
+         If (first = Ahead(hi))
+            Continue
+         Loop 20
+            (Ahead(mid := (lo + hi) / 2) = first) ? (lo := mid) : (hi := mid)
+         r := this._RayReach(edges1, Cos(lo), Sin(lo))
+         out.Push([cx + r * Cos(lo), cy + r * Sin(lo)])
+      }
+      Return out
+      Ahead(ang) => this._RayReach(edges1, Cos(ang), Sin(ang)) >= this._RayReach(edges2, Cos(ang), Sin(ang))
+   }
+   /**
+    * Sides of a polygon relative to a point, for _RayReach
+    * @param {Array} poly - [[x, y], ...]
+    * @param {Number} cx - the point
+    * @param {Number} cy
+    * @returns {Array} [[start x, start y, dx, dy], ...]
+    */
+   Static _Edges(poly, cx, cy) {
+      edges := [], q := poly[poly.Length]
+      For p in poly
+         edges.Push([q[1] - cx, q[2] - cy, p[1] - q[1], p[2] - q[2]]), q := p
+      Return edges
+   }
+   /**
+    * How far a polygon reaches from the point its sides are relative to, in one direction
+    * @param {Array} edges - from _Edges
+    * @param {Number} ux - direction (unit vector)
+    * @param {Number} uy
+    * @returns {Number} distance to the furthest side, 0 if there is none that way
+    */
+   Static _RayReach(edges, ux, uy) {
+      best := 0
+      For e in edges {
+         den := ux * e[4] - uy * e[3]
+         If (Abs(den) < 1e-12)
+            Continue
+         along := (e[1] * uy - e[2] * ux) / den
+         If (along >= -1e-7 AND along <= 1.0000001 AND (t := (e[1] * e[4] - e[2] * e[3]) / den) > best)
+            best := t
+      }
+      Return best
+   }
+   /**
     * Draw a tag's label in black or white, whichever stands out on its color. Shared by
     * the tag shape and the tag cursor (TagPicture).
     * @param {Ptr} G - Graphics
@@ -661,7 +931,7 @@ Class TextShape extends CommonShape {
          ; A square text box around the label, the border ring outside it (_Layout)
          side := Max(RC.X2 * 1.01, RC.Y2)
          bw   := Max(0, DPIFactor * fontSize / 100 * TextShape.TagBDWidth)
-         pad  := Ceil(bw)
+         pad  := TextShape.TagPad(TextShape.TagForm, side, bw)
          W    := Ceil(side) + 2 * pad
          pB   := GDIp.CreateBitmap(W, W)
          GDIp.BitmapSetResolution(pB, dpi)   ; before the Graphics: points at the window's DPI
@@ -670,7 +940,7 @@ Class TextShape extends CommonShape {
          GDIpText.SetTextRenderingHint(G, GDIpText.HINT_GRID_FIT)
          fontSet.Align(1, 1)
          fillBrush := GDIp.BrushCreateSolid((TextShape.TCOpacity << 24) | rgb)
-         TextShape.PaintTagCircle(G, fillBrush, RC.X1 + pad, RC.Y1 + pad, side, side, bw
+         TextShape.PaintTagBody(G, fillBrush, TextShape.TagForm, RC.X1 + pad, RC.Y1 + pad, side, bw
             , TextShape.TagBorderARGB(TextShape.TagBDColor, TextShape.TagBDOpacity, rgb))
          GDIp.DeleteBrush(fillBrush)
          GDIp.CreateRectF(&RCText, RC.X1 + pad, RC.Y1 + pad, side, side)
@@ -951,7 +1221,8 @@ Class TextShape extends CommonShape {
             txt.W := txt.H := Max(txt.W, txt.H)
             ; The border is a ring outside the circle: room for it all round (0 = none)
             tagBW := Max(0, emPx * (this.TagBDWidth ?? 0))
-            pad.l := pad.r := pad.t := pad.b := Ceil(tagBW)
+            ; and for a shape that reaches past the text box (a star's points)
+            pad.l := pad.r := pad.t := pad.b := TextShape.TagPad(this.TagForm ?? "Circle", txt.W, tagBW)
             txt.x += pad.l, txt.y += pad.t
             ; txt.x += pad.r + 1, txt.y += pad.t + 2
          Case Shapes.SHAPE_LEFTARROWTEXT, Shapes.SHAPE_RIGHTARROWTEXT:
@@ -1292,7 +1563,9 @@ Class TextShape extends CommonShape {
             bw := L.tagBorder   ; border ring outside the circle (px), 0 = none
             ; RCTextF is a GDI+ RectF: X2/Y2 hold its width/height (its .W/.H are X2-X1,
             ; wrong once the border pads the circle away from 0,0)
-            If (L.tail) {
+            If (L.tail AND this._IsTagPolygon) {
+               this._PaintTagCallout(G, L, fillBrush, bw)
+            } Else If (L.tail) {
                ; Callout: circle and tail filled as one shape (pin style)
                bodyPath := GDIp.Path(G)
                bodyPath.AddPathEllipse(RCTextF.X1, RCTextF.Y1, RCTextF.X2, RCTextF.Y2)
@@ -1311,8 +1584,8 @@ Class TextShape extends CommonShape {
                   ring := ""
                   GDIp.DeletePen(bdPen)
                }
-            } Else   ; circle and border ring (shared with the tag cursor, TagPicture)
-               TextShape.PaintTagCircle(G, fillBrush, RCTextF.X1, RCTextF.Y1, RCTextF.X2, RCTextF.Y2, bw, this._TagBorderARGB)
+            } Else   ; body and border ring (shared with the tag cursor, TagPicture)
+               TextShape.PaintTagBody(G, fillBrush, this.TagForm ?? "Circle", RCTextF.X1, RCTextF.Y1, RCTextF.X2, bw, this._TagBorderARGB)
             TextShape.PaintTagLabel(G, this._Text, hFont, hFormat, this._fontColor, &RCTextF)
             GDIp.DeleteBrush(fillBrush)
 

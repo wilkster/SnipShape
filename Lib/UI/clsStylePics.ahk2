@@ -22,11 +22,12 @@ Class StylePics {
    ; Param -> drawer method name
    Static _Drawers := Map("ConnectStart", "_End", "ConnectEnd", "_End",
       "MagnifyForm", "_Form", "Alignment", "_Align", "LineType", "_Line", "FontStyle", "_FontStyle", "FontName", "_FontName", "FillOutline", "_Form",
-      "BracketForm", "_Bracket", "ArrowStyle", "_ArrowStyle")
+      "BracketForm", "_Bracket", "ArrowStyle", "_ArrowStyle", "TagForm", "_TagForm")
    ; Picture popups (ShapeStyles Show "Gallery"), by Param: columns, cell size in the popup
    ; and the bar cell's width (96 DPI). Line width in the popup: Pen (x scale).
    Static Gallery := Map(
       "ArrowStyle", { Cols: 3, W: 76, H: 30, BarW: 74, Pen: 3 },
+      "TagForm",    { Cols: 3, W: 44, H: 40, BarW: 50, Pen: 2 },
       "LineType",   { Cols: 1, W: 100, H: 24, BarW: 78, Pen: 2.5 },
       "FontStyle",  { Cols: 1, W: 130, H: 30, BarW: 56, Pen: 0 },
       "FontName",   { Cols: 2, W: 186, H: 28, BarW: 124, Pen: 0 })
@@ -215,6 +216,32 @@ Class StylePics {
          GDIp.DrawRoundedRectangle(G, pen, x, y, w, h, Min(w, h) * 0.3)
       Else
          GDIp.DrawRectangle(G, pen, x, y, w, h)
+      GDIp.DeletePen(pen)
+   }
+   /**
+    * Tag shape: its outline (TextShape.TagOutline), all of them about the same size
+    * @param {Ptr} G - Graphics
+    * @param {Object} d - style definition
+    * @param {String} value - one of TextShape.TagForms
+    * @param {Object} rc - {X, Y, W, H}
+    * @param {Integer} argb - color
+    * @param {Number} scale - DPI scale
+    * @param {Number} pw - line width (the bar cell's is thinner)
+    */
+   Static _TagForm(G, d, value, rc, argb, scale, pw) {
+      pw := Min(pw, rc.H / 11)
+      sz := Min(rc.W, rc.H) * 0.8 - pw   ; size of the circle, the others to match
+      cx := rc.X + rc.W / 2, cy := rc.Y + rc.H / 2
+      pen := GDIp.CreatePen(argb, pw)
+      If (value = "Circle" OR NOT TextShape._TagSpec(value)) {
+         GDIp.DrawEllipse(G, pen, cx - sz / 2, cy - sz / 2, sz, sz)
+      } Else {
+         grow := Map("Square", 0.98, "Diamond", 0.86, "Hexagon", 0.96, "Star", 0.74, "Burst", 0.9).Get(value, 1)
+         oPath := GDIp.Path(G)
+         oPath.AddPathArray(TextShape.TagOutline(value, cx, cy + (value = "Star" ? sz * 0.05 : 0), sz * grow), 1)
+         oPath.DrawPath(pen)
+         oPath := ""
+      }
       GDIp.DeletePen(pen)
    }
    /**

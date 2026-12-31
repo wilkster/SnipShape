@@ -769,7 +769,8 @@ Some defaults are shared by several kinds of shape:
 | Tail Factor                | Tapered arrow only: 0 starts the tail at a point; more makes it flat, that wide as a % of the shaft width where it meets the head (0 to 100%) |
 | Shape, Magnify             | Magnify only: rectangle or ellipse, and how much it enlarges. Its Border Width and Border Opacity are its Thickness and Opacity, so a group with lines or boxes shares them |
 | Border Width, Padding Factor | Fill Text and Left/Right Arrow Text, each a % of the font size, so they grow with the text: the border width (0 to 50%), and the space from the text to the border's inner edge (0 to 200%; none for Fill Text without a border). Changing one doesn't change the other: a wider border grows outward. Fill Text borders fit the letters themselves (capital height to baseline, wider for accents and descenders), not the line's empty spacing |
-| Border Width (Tag)         | Tags: a ring outside the circle (and around a callout's tail), as a % of the font size (0 to 50%). 0 = no border, the default. It shares the cell with Fill Text's Border Width in a group |
+| Shape (Tag)                | Tags: a circle, square, diamond, hexagon, star or burst, picked from pictures. The number keeps its size and place; the shape is drawn around it, callout and border too. The default for new tags is also `Shape` in Settings (Text: Tags). Tags in older snips stay circles |
+| Border Width (Tag)         | Tags: a ring outside the shape (and around a callout's tail), as a % of the font size (0 to 50%). 0 = no border, the default. It shares the cell with Fill Text's Border Width in a group |
 | Font, size, style, alignment | Text, Fill Text and Arrow Text. Outline Text and Tags have their own               |
 | Text opacity               | All text except tags                                                                 |
 
@@ -915,7 +916,7 @@ opacity, so you see what you will draw. It follows changes to the color, thickne
 held (Alt draws at 2x). When the opacity is below 100%, the dot has a solid edge in the same color so it stands out.
 The Smudge Pen (gray) and the Whiteout Pen (faint orange) have one too, in a fixed color.
 
-The Tag tool's cursor is the next tag itself: its number (or letter) in the tag color, font and border, at the size it
+The Tag tool's cursor is the next tag itself: its number (or letter) in the tag color, shape, font and border, at the size it
 will be drawn and centred where it will land. It shows the next number of the snip under the mouse, moves on as you
 place tags, and doubles while Alt is held.
 
@@ -1130,7 +1131,7 @@ have one, since it already points.
   Drag that handle out of the box and a callout follows it to where you release. Drag it back inside the box to
   remove the callout.
 - The callout style depends on the text type:
-  - **Tag**: the circle and its tail form a filled pin. A tag border (Border Width above 0) runs around the whole pin.
+  - **Tag**: the circle (or other tag shape) and its tail form a filled pin. A tag border (Border Width above 0) runs around the whole pin.
   - **Fill Text with a border** (Rectangle / Rounded Rectangle / Ellipse): a triangular tail with the same fill, and one border
     running around both the box and the tail.
   - **Text, Outline Text and Fill Text without a border**: a straight arrow in the text color, from the edge of the
