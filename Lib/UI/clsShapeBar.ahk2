@@ -74,7 +74,7 @@ Class ShapeBar extends DrawnBar {
    ; Cell widths (at 96 DPI) of lists, by Param
    Static ListWidths := Map("FontName", 124, "FillOutline", 116, "Type", 128)
    ; Cell widths (at 96 DPI) of drop-down slider cells (Pop) whose title is longer, by key
-   Static PopWidths := Map("outlineThickFactor", 94, "fillOpacity", 86, "FTOpacity", 86, "TCOpacity", 98, "OLOpacity", 92, "FTOLFactor", 90, "TagBDWidth", 90, "FTPadding", 98, "OLFillThickness", 86, "OLBlur", 84, "TailFactor", 86, "HeadSize", 84)
+   Static PopWidths := Map("outlineThickFactor", 94, "fillOpacity", 86, "FTOpacity", 86, "TCOpacity", 98, "OLOpacity", 92, "FTOLFactor", 90, "TagBDWidth", 90, "FTPadding", 98, "OLFillThickness", 86, "OLBlur", 84, "TailFactor", 100, "HeadSize", 98)
    ; Opacity of the main color, by Param: set in the color popup (no slider cell), first one
    ; found in the definitions. A tag's is its circle's (Tag Center Opacity, in the tag color).
    Static OpacityParams := Map("Opacity", 1, "TextOpacity", 1, "TCOpacity", 1)
@@ -1252,7 +1252,9 @@ Class ShapeBar extends DrawnBar {
       }
    }
    /**
-    * Picture of a value (Pop cells and the slider popup's presets): a line that thick,
+    * Picture of a value (Pop cells and the slider popup's presets), in the bar's text color
+    * unless the setting shows or depends on a color (outline width, opacity, borders,
+    * edges): a line that thick,
     * capped to maxW; for the outline width a line in the shape color with the outline
     * behind it, wider by the factor (the core keeps one size so the border shows the
     * proportion); for a font size Aa in the shape's font (_PopFontPicture); for an
@@ -1290,7 +1292,7 @@ Class ShapeBar extends DrawnBar {
       If (d.Param = "TailFactor") {
          ; a tapered arrow pointing right: the flat tail (this % of the shaft at the head's
          ; base; 0 = a point) widening to the shaft, then the head
-         brush := GDIp.BrushCreateSolid(this._MainARGB())
+         brush := GDIp.BrushCreateSolid(this.Colors.Value)
          hh    := maxW / 2               ; head half height
          s     := maxW * 0.22             ; shaft half width at the head's base
          t     := s * Constrain(0, 1, value / 100)
@@ -1310,7 +1312,7 @@ Class ShapeBar extends DrawnBar {
          ends  := LineShape.ArrowStyles.Get(style, 0)
          kind  := ends ? ends[2] : "Arrow"
          pw    := maxW / 8
-         pen   := GDIp.CreatePen(this._MainARGB(), pw)
+         pen   := GDIp.CreatePen(this.Colors.Value, pw)
          commonShape.SetArrowCap(pen, kind, false, value)
          x2e   := x2 - (kind = "Open Arrow" ? pw * commonShape.OpenHeadReach : 0)
          GDIp.DrawLine(G, pen, x1, cy, x2e, cy)
@@ -1319,7 +1321,7 @@ Class ShapeBar extends DrawnBar {
       }
       If (d.Param = "Roundness") {   ; the rectangle's own rule: radius = shorter side x 0.05 x Roundness
          h     := maxW * 0.9
-         pen   := GDIp.CreatePen(this._MainARGB(), Max(1, this.Scale * 1.5))
+         pen   := GDIp.CreatePen(this.Colors.Value, Max(1, this.Scale * 1.5))
          GDIp.DrawRoundedRectangle(G, pen, x1, cy - h / 2, x2 - x1, h, h * 0.05 * value)
          GDIp.DeletePen(pen)
          Return
@@ -2433,14 +2435,16 @@ Class ShapeBar extends DrawnBar {
             ; the width as a line, the value, the chevron
             chev := this._Px(8)
             ; a short stub of the width (_PopPicture), then the value right of it
-            stub := this._Px(d.Param = "FontSize" ? 18 : 14)
+            ; (head size, tail factor: a whole arrow, long enough to show its line behind the head)
+            arrowPic := (d.Param = "HeadSize" OR d.Param = "TailFactor")
+            stub := this._Px(d.Param = "FontSize" ? 18 : arrowPic ? 30 : 14)
             ; (font size: Aa at full size, a fixed mark: the value is the text). Mixed: none,
             ; "Mixed" takes the whole width
             If NOT mixed {
                If (d.Param = "FontSize")
                   this._PopFontPicture(G, d, d.Range.Max, item.X + ins + stub / 2, item.Y + this._Px(27), this._Px(10))
                Else
-                  this._PopPicture(G, d, value, item.X + ins, item.X + ins + stub, item.Y + this._Px(27), this._Px(d.Unit = "px" ? 8 : 12))   ; widths: a line; the rest: a picture
+                  this._PopPicture(G, d, value, item.X + ins, item.X + ins + stub, item.Y + this._Px(27), this._Px(d.Unit = "px" ? 8 : arrowPic ? 14 : 12))   ; widths: a line; the rest: a picture
             }
             tx := item.X + ins + (mixed ? 0 : stub + this._Px(4))
             GDIpText.DrawIn(G, text, fValue, mixed ? fmtL : fmtR, bValue

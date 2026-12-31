@@ -759,7 +759,7 @@ Some defaults are shared by several kinds of shape:
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background the highlight tints the background and light text stays light; lower opacity gives a fainter tint) |
 | Outline color, opacity and width | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline). The color starts as `Outline Color` in Settings (Silver) |
-| Style                      | Arrow, tapered and arc arrow: both ends as one choice from 19 pictures (a flat, diamond, round, circle or square start, or a double arrow, each with a filled, open or triangle head; or Tapered). Picking Tapered turns an Arrow into a tapered arrow, and any other style turns a tapered arrow back into an Arrow (one undo step). The arc arrow has the same styles except Tapered. See [Arrow shapes](#️-arrow-shapes) |
+| Style                      | Arrow, tapered and arc arrow: both ends as one choice from 19 pictures (a flat, round, diamond, circle or square start, or a double arrow, each with a filled, open or triangle head; or Tapered). Picking Tapered turns an Arrow into a tapered arrow, and any other style turns a tapered arrow back into an Arrow (one undo step). The arc arrow has the same styles except Tapered. See [Arrow shapes](#️-arrow-shapes) |
 | Head Size                  | Arrow, tapered and arc arrow, together: the size of the arrowhead, 0.5x to 2x the original (1x) |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Form (bracket)             | Bracket only: a straight bracket with a triangle tip, or a curly brace. Both have the same ends and tip, so switching keeps the tip where it is. The default for new brackets is `Bracket form` in Settings (Shapes: General) |
@@ -818,12 +818,12 @@ Some defaults are shared by several kinds of shape:
 - **Edge Width** and **Edge Blur** (Outline Text) are drop-downs too: the cell and the presets show an A in the text
   color with its edge in the edge color. Edge Width shows the edge at that width (to scale with the letter); Edge Blur
   shows the edge softening into a glow as the amount grows.
-- **Roundness** (Rounded Rectangle) is a drop-down: the cell and the presets show a rectangle in the shape color with
+- **Roundness** (Rounded Rectangle) is a drop-down: the cell and the presets show a rectangle with
   its corners at that roundness, from square (0) to a pill with fully round ends (10).
-- **Tail Factor** (Tapered Arrow) is a drop-down: the cell and the presets show a tapered arrow in the shape color
+- **Tail Factor** (Tapered Arrow) is a drop-down: the cell and the presets show a tapered arrow
   whose tail is that % of the shaft's width at the head, from a point (0%) to a straight shaft (100%).
 - **Head Size** (Arrow, Tapered Arrow and Arc Arrow) is a drop-down: the cell and the presets (0.5x, 1x, 1.5x, 2x) show an
-  arrowhead of that size in the shape color (an open or triangle head when the Style has one); the slider moves in steps of 0.1.
+  arrow with a head of that size (an open or triangle head when the Style has one); the slider moves in steps of 0.1.
 - **Drop-downs work like menus**: press on a picture list, thickness or color cell, drag down into the drop-down and
   release on a choice (a picture, a preset or a color) to use it; a click on the cell and then on the choice works too.
   Releasing over a slider or the opacity strip picks nothing: the drop-down stays open so you can adjust it.
@@ -939,8 +939,8 @@ straight back):
 | Row | Pictures                                                                 |
 |-----|--------------------------------------------------------------------------|
 | 1   | Flat start                                                               |
-| 2   | Diamond start                                                            |
-| 3   | Round start                                                              |
+| 2   | Round start                                                              |
+| 3   | Diamond start                                                            |
 | 4   | Circle start                                                             |
 | 5   | Square start                                                             |
 | 6   | Double arrow (that head at both ends)                                    |
