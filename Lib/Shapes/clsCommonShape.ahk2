@@ -211,18 +211,20 @@ Class commonShape extends Gui.Pic {
    }
    /**
     * Push this shape down one position in the Z-order (Alt-Click). Can be undone.
-    * A shape doesn't go under a shape of the other layer (Shapes.RedactBelow).
+    * A shape doesn't go under a shape of a lower layer (ShapeLayer).
     */
    PushDown() {
       If (this.CanPushDown())
          this._ZChange(() => PushShapeDownOne(this))
    }
    /**
-    * True for a redaction shape (Redact category: whiteout, smudge, redact, pixelate, blur)
-    * while the setting Shapes.RedactBelow keeps those under all other shapes
+    * The shape's layer in the Z-order, lowest first: 0 highlighters, 1 redaction shapes
+    * (whiteout, smudge, redact, pixelate, blur), 2 all others. Highlighters show the snip's
+    * own picture, so over a redaction they would show what it hides. All 2 (one layer)
+    * with the setting Shapes.RedactBelow off.
     * @returns {Integer}
     */
-   IsRedactLayer => Shapes.RedactBelow AND Shapes.RedactShapes.Has(this.Shape)
+   ShapeLayer => Shapes.RedactBelow ? Shapes.LowLayers.Get(this.Shape, 2) : 2
    /**
     * Whether the shape can go down in the Z-order: a visible shape of its own layer is
     * just under it (Send to Back, Send Backwards)
@@ -235,34 +237,31 @@ Class commonShape extends Gui.Pic {
             below := list.Has(i + 1) ? list[i + 1] : 0
             Break
          }
-      Return below AND below.IsRedactLayer = this.IsRedactLayer
+      Return below AND below.ShapeLayer = this.ShapeLayer
    }
    /**
-    * Where the shape goes in the Z-order so redaction shapes stay under the others
-    * (Shapes.RedactBelow): the top or the bottom of its own layer. With the setting off,
-    * the very top or bottom.
+    * Where the shape goes in the Z-order so the layers stay apart (ShapeLayer): the top or
+    * the bottom of its own layer. With one layer, the very top or bottom.
     * @param {Integer} toTop - true: the top of its layer, false: the bottom
     * @returns {Integer} the window to put it under, for SetWindowPos: 0 = the very top
     *    (HWND_TOP), 1 = the very bottom (HWND_BOTTOM)
     */
    LayerSlot(toTop) {
-      If (NOT Shapes.RedactBelow)
-         Return toTop ? 0 : 1
-      lowNormal := highRedact := 0
+      mine := this.ShapeLayer, lowestOver := highestUnder := 0
       For ShapeObj in this._AllShapes() {   ; top of the Z-order first
          If (ShapeObj = this)
             Continue
-         If (ShapeObj.IsRedactLayer)
-            highRedact := highRedact || ShapeObj.hWnd
-         Else
-            lowNormal := ShapeObj.hWnd
+         If (ShapeObj.ShapeLayer > mine)
+            lowestOver := ShapeObj.hWnd
+         Else If (ShapeObj.ShapeLayer < mine)
+            highestUnder := highestUnder || ShapeObj.hWnd
       }
-      If (this.IsRedactLayer)
-         Return toTop ? lowNormal : 1   ; just under the lowest other shape
-      If (toTop OR NOT highRedact)
-         Return toTop ? 0 : 1
-      ; Just above the highest redaction shape (already there: stay)
-      above := WindowAbove(highRedact)
+      If (toTop)
+         Return lowestOver   ; just under the lowest shape of the layers over it
+      If (NOT highestUnder)
+         Return 1
+      ; Just above the highest shape of the layers under it (already there: stay)
+      above := WindowAbove(highestUnder)
       Return above = this.hWnd ? WindowAbove(this.hWnd) : above
    }
    /**
@@ -281,22 +280,20 @@ Class commonShape extends Gui.Pic {
       Return list
    }
    /**
-    * Move the shape back into its own layer if it is on the wrong side of a shape of the
-    * other one (Shapes.RedactBelow), to the nearest place: the top of the redaction
-    * shapes, or the bottom of the others. Used after an undo puts it back.
+    * Move the shape back into its own layer if it is on the wrong side of a shape of
+    * another one (ShapeLayer), to the nearest place: the top of its layer when it was too
+    * high, the bottom when it was too low. Used after an undo puts it back.
     */
    KeepLayer() {
-      If (NOT Shapes.RedactBelow)
-         Return
-      mine := this.IsRedactLayer, seen := false
+      mine := this.ShapeLayer, seen := false
       For ShapeObj in this._AllShapes() {   ; top of the Z-order first
          If (ShapeObj = this) {
             seen := true
             Continue
          }
-         ; Redaction: another shape under it. Other: a redaction shape over it.
-         If (mine ? (seen AND NOT ShapeObj.IsRedactLayer) : (NOT seen AND ShapeObj.IsRedactLayer)) {
-            SetWindowBelow(this.hWnd, this.LayerSlot(mine))
+         ; Too high: a shape of a higher layer under it. Too low: one of a lower layer over it
+         If (seen ? ShapeObj.ShapeLayer > mine : ShapeObj.ShapeLayer < mine) {
+            SetWindowBelow(this.hWnd, this.LayerSlot(seen))
             Return
          }
       }

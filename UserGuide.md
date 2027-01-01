@@ -860,11 +860,11 @@ Some defaults are shared by several kinds of shape:
 - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
   picture back to its own size and level (no turn), or a text shape back to its original font size. Undo puts it back.
 - **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
-  step down (the same as Alt-Click). Undo puts it back where it was. Redaction shapes (whiteout, smudge, Redact,
-  Pixelate, Blur, Gaussian Blur) always stay under the other shapes, so these move a shape only within its own
-  group, and a new or clicked redaction shape goes to the top of the redaction shapes, not over your arrows and text.
-  Turn this off in Settings, Obscure & Magnify, **Keep redaction below other shapes**, to cover other shapes with a
-  redaction. For a selected Redact, Pixelate, Blur,
+  step down (the same as Alt-Click). Undo puts it back where it was. Shapes stack in three layers: highlighters
+  at the very back, then redaction shapes (whiteout, smudge, Redact, Pixelate, Blur, Gaussian Blur), then all other
+  shapes. So a highlight never shows text that is redacted, and a redaction never covers your arrows and text. These
+  move a shape only within its own layer, and a new or clicked shape goes to the top of its layer. Turn this off in
+  Settings, Obscure & Magnify, **Keep highlights, redaction at the back**, to stack shapes in any order. For a selected Redact, Pixelate, Blur,
   Gaussian Blur, Magnify or block Highlight box these two are buttons on the bar instead, and it has no ⋯ menu. A selected
   picture also has buttons instead of a ⋯ menu: Reset Picture Size, Send to Back, Send Backwards and Transparent
   Background. So does a pen stroke (pen, marker, highlighter, whiteout, smudge): Reset Size, Send to Back and
