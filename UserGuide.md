@@ -767,10 +767,10 @@ Some defaults are shared by several kinds of shape:
 | Blur amount, Block Size    | Blur, Gaussian Blur and Smudge; Pixelate. One scale (1 to 60, in picture pixels) for all three, so the same value obscures about as much with each, on any monitor scale |
 | Roundness                  | Rectangles only                                                                      |
 | Tail Factor                | Tapered arrow only: 0 starts the tail at a point; more makes it flat, that wide as a % of the shaft width where it meets the head (0 to 100%) |
-| Shape, Magnify             | Magnify only: rectangle or ellipse, and how much it enlarges. Its Border Width and Border Opacity are its Thickness and Opacity, so a group with lines or boxes shares them |
-| Border Width, Padding Factor | Fill Text and Left/Right Arrow Text, each a % of the font size, so they grow with the text: the border width (0 to 50%), and the space from the text to the border's inner edge (0 to 200%; none for Fill Text without a border). Changing one doesn't change the other: a wider border grows outward. Fill Text borders fit the letters themselves (capital height to baseline, wider for accents and descenders), not the line's empty spacing |
+| Shape, Magnify             | Magnify only: rectangle or ellipse, and how much it enlarges. Its BD Width and Border Opacity are its Thickness and Opacity, so a group with lines or boxes shares them |
+| BD Width, Padding          | Fill Text and Left/Right Arrow Text, each a % of the font size, so they grow with the text: the border width (0 to 50%), and the space from the text to the border's inner edge (0 to 200%; none for Fill Text without a border). Changing one doesn't change the other: a wider border grows outward. Fill Text borders fit the letters themselves (capital height to baseline, wider for accents and descenders), not the line's empty spacing |
 | Shape (Tag)                | Tags: a circle, square, diamond, hexagon, star or burst, picked from pictures. The number keeps its size and place; the shape is drawn around it, callout and border too. The default for new tags is also `Shape` in Settings (Text: Tags). Tags in older snips stay circles |
-| Border Width (Tag)         | Tags: a ring outside the shape (and around a callout's tail), as a % of the font size (0 to 50%). 0 = no border, the default. It shares the cell with Fill Text's Border Width in a group |
+| BD Width (Tag)             | Tags: a ring outside the shape (and around a callout's tail), as a % of the font size (0 to 50%). 0 = no border, the default. It shares the cell with Fill Text's BD Width in a group |
 | Font, size, style, alignment | Text, Fill Text and Arrow Text. Outline Text and Tags have their own               |
 | Text opacity               | All text except tags                                                                 |
 
@@ -789,7 +789,7 @@ Some defaults are shared by several kinds of shape:
   back to that. Undo, groups, the default for new shapes and Copy/Paste Style work as for the other settings. The
   border's opacity is set in the same popup (the opacity strip), and the thin bar under the dot shows it. With no
   border (Border None) and BD Fill off the color isn't used, so the cell is faded and does nothing when clicked; the
-  same when Border Width is 0. On a Tag it is a ring drawn outside the circle, so a see-through circle never shows
+  same when BD Width is 0. On a Tag it is a ring drawn outside the circle, so a see-through circle never shows
   it twice, and "text color" means the number's color (black or white), the default.
 - **Outline** (arrows with an outline and boxes, next to Color): the outline's color and opacity, chosen in the color
   popup and its opacity strip; the thin bar under the dot shows the opacity, and the wheel over the cell steps it.
@@ -798,8 +798,8 @@ Some defaults are shared by several kinds of shape:
 - **BD Fill** (check box next to BD Color): fill with the BD Color instead of the color of the snip under the text,
   and draw no border. Fill Opacity sets how solid the fill is either way. Click to turn it on or off; it works with
   undo, groups and the default for new shapes like the other settings.
-- **Thickness**, **Outline Width**, **Font Size** (and Magnify's Border Width): the cell shows the width and its
-  value; for Outline Width, a line in the shape's color with the outline behind it in proportion; for Font Size,
+- **Thickness**, **OL Width** (outline width), **Font Size** (and Magnify's BD Width): the cell shows the width and its
+  value; for OL Width, a line in the shape's color with the outline behind it in proportion; for Font Size,
   Aa and the size. Click it for a drop-down with presets and a slider (Font Size's presets show Aa in the text's
   font at sizes in proportion): click a preset to use it, or drag the slider (the shapes change as you drag, and
   releasing the button closes the drop-down). The mouse wheel over the drop-down or the cell steps the value; `Esc`
@@ -810,9 +810,9 @@ Some defaults are shared by several kinds of shape:
   The color is the one the opacity applies to: the shape color for boxes, the complement of the text color
   for the outline text edge, and for fill text the BD Color with BD Fill on, else the color under the text (gray when
   several shapes are selected). The wheel over the cell steps it 5%.
-- **Border Width** and **Padding Factor** (Fill Text and Left/Right Arrow Text) are drop-downs as well: the cell and
-  the presets show an A in a frame drawn in the BD Color. For Border Width the frame gets thicker, for Padding the gap
-  between the A and the frame grows (in proportion to each one's range, not to scale). A Border Width of 0% shows a
+- **BD Width** and **Padding** (Fill Text and Left/Right Arrow Text) are drop-downs as well: the cell and
+  the presets show an A in a frame drawn in the BD Color. For BD Width the frame gets thicker, for Padding the gap
+  between the A and the frame grows (in proportion to each one's range, not to scale). A BD Width of 0% shows a
   faint frame. For Fill Text with no border (Border None) both are faded and do nothing when clicked, since they don't
   apply; choosing a border turns them back on. With several shapes selected they are off only when none of them has
   a border.
@@ -1077,7 +1077,7 @@ code panel inside a light page. Moving a highlighter onto a different background
 **Magnify** draws a rectangle or ellipse that shows the picture under its centre enlarged.
 It is drawn from the centre out: start the drag on the spot to enlarge. Move it and it shows what is under its new centre. On the shape bar: **Shape** (Rectangle or
 Ellipse), **Magnify** (1x to 10x, default 2x; Alt-drawn: twice that), and the border's
-**Color**, **Border Width** (0 = no border) and **Border Opacity**. The mouse wheel over a
+**Color**, **BD Width** (0 = no border) and **Border Opacity**. The mouse wheel over a
 selected magnifier, or Up/Down while drawing it, enlarges more or less. It magnifies the
 picture only, not the shapes drawn on it. Past the picture's edge it shows light gray.
 
@@ -1131,7 +1131,7 @@ have one, since it already points.
   Drag that handle out of the box and a callout follows it to where you release. Drag it back inside the box to
   remove the callout.
 - The callout style depends on the text type:
-  - **Tag**: the circle (or other tag shape) and its tail form a filled pin. A tag border (Border Width above 0) runs around the whole pin.
+  - **Tag**: the circle (or other tag shape) and its tail form a filled pin. A tag border (BD Width above 0) runs around the whole pin.
   - **Fill Text with a border** (Rectangle / Rounded Rectangle / Ellipse): a triangular tail with the same fill, and one border
     running around both the box and the tail.
   - **Text, Outline Text and Fill Text without a border**: a straight arrow in the text color, from the edge of the
