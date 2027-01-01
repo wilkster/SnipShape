@@ -284,6 +284,10 @@ Microsoft Store. Without it those files don't open. Windows' AVIF reader drops t
 opens with its clear areas filled in (transparent WebP is fine). SnipShape can't write either format, so Ctrl-S on
 a snip opened from a .webp or .avif file saves a PNG beside it (the default save type).
 
+A picture with a color profile, such as a screenshot from a Mac or a photo in Display P3 or Adobe RGB, is converted to
+normal (sRGB) colors when it is opened, dropped or added to a snip, so it looks as it did where it was made. Very pure
+colors can come out slightly different. Profiles in WebP and AVIF pictures are ignored.
+
 ### 📂 Open pictures from Explorer
 
 Turn on **Explorer Menu: Edit in SnipShape** in the tray menu's Snip Settings. It adds two entries for picture files
