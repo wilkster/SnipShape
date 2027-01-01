@@ -1431,14 +1431,16 @@ Class commonShape extends Gui.Pic {
    /**
     * The chosen start (ArrowStart) and end (ArrowEnd) of an Arrow or arc arrow:
     * "Arrow" (a filled head, notched at the back), "Triangle" (the same size with a
-    * straight back), "Open Arrow" (a head of two strokes), "Flat", "Round",
-    * "Circle", "Square" or "Diamond" (a dot of that shape wider than the line) or
+    * straight back), "Rounded Arrow" (a triangle with round corners), "Open Arrow" (a head of
+    * two strokes), "Flat", "Round",
+    * "Circle", "Square" or "Diamond" (a dot of that shape wider than the line), "Ring" (a
+    * circle with a hole) or
     * "Pointed" (a short tip).
     * Outlines are the widened pen path, so they follow these caps.
     * @param {Ptr} pen
     * @param {String} start - one of the ends above
     * @param {String} [end="Arrow"] - one of the ends above
-    * @param {Number} [headSize=1] - size of the heads ("Arrow", "Triangle", "Open Arrow") x the original
+    * @param {Number} [headSize=1] - size of the heads ("Arrow", "Triangle", "Rounded Arrow", "Open Arrow") x the original
     */
    SetArrowCaps(pen, start, end := "Arrow", headSize := 1) {
       commonShape.SetArrowCap(pen, start, true, headSize)
@@ -1449,7 +1451,7 @@ Class commonShape extends Gui.Pic {
     * @param {Ptr} pen
     * @param {String} kind - one of the ends listed at SetArrowCaps
     * @param {Integer} atStart - true for the start of the line, false for its end
-    * @param {Number} [headSize=1] - size of a head ("Arrow", "Triangle", "Open Arrow") x the original;
+    * @param {Number} [headSize=1] - size of a head ("Arrow", "Triangle", "Rounded Arrow", "Open Arrow") x the original;
     *   the other ends keep their size. An open head's stroked point stays OpenHeadReach pen
     *   widths past the end at any size (its angle doesn't change).
     */
@@ -1460,6 +1462,8 @@ Class commonShape extends Gui.Pic {
       Switch kind {
          Case "Arrow":      GDIp.CustomArrowCap(pen, 5 * k, 4 * k, 1, k, atStart, NOT atStart)
          Case "Triangle":   GDIp.CustomArrowCap(pen, 5 * k, 4 * k, 1, 0, atStart, NOT atStart)
+         Case "Rounded Arrow": commonShape._SetRoundedCap(pen, 5 * k, atStart)
+         Case "Ring":       commonShape._SetRingCap(pen, atStart)
          Case "Open Arrow": GDIp.CustomArrowCap(pen, commonShape.OpenHeadH * k, commonShape.OpenHeadW * k, 0, 0, atStart, NOT atStart)
          Default:
             If (atStart)
@@ -1467,6 +1471,78 @@ Class commonShape extends Gui.Pic {
             Else
                GDIp.SetPenEndCap(pen, stdCaps.Get(kind, 0))
       }
+   }
+   /**
+    * Put a rounded arrowhead on one end of a pen: a filled custom cap, as GDI+'s own arrow
+    * cap has only sharp corners
+    * @param {Ptr} pen
+    * @param {Number} length - length of the head, in pen widths
+    * @param {Integer} atStart - true for the start of the line, false for its end
+    */
+   Static _SetRoundedCap(pen, length, atStart) {
+      Static side := commonShape.RoundedHeadSide()
+      ; This way round (from the tip along the -x side), or GDI+ leaves a hole where the line
+      ; and the head overlap: its own caps and the line's outline run the same way
+      pts := []
+      For p in side
+         pts.Push([-p[2] * length, -p[1] * length])
+      Loop side.Length - 1 {   ; the other side, back to the tip (shared)
+         p := side[side.Length + 1 - A_Index]
+         pts.Push([p[2] * length, -p[1] * length])
+      }
+      oPath := GDIp.Path()
+      oPath.AddPathArray(pts, 1)
+      commonShape._SetFilledCap(pen, oPath, length * 0.9, atStart)   ; the line stops inside the head, near its back
+   }
+   ; Ring end: outer radius and the hole's, in pen widths (Snipper's)
+   Static RingOuter := 1.87, RingHole := 1.17
+   /**
+    * Put a ring (a circle with a hole, its middle on the line's end) on one end of a pen
+    * @param {Ptr} pen
+    * @param {Integer} atStart - true for the start of the line, false for its end
+    */
+   Static _SetRingCap(pen, atStart) {
+      ro := commonShape.RingOuter, ri := commonShape.RingHole
+      oPath := GDIp.Path()
+      oPath.AddPathArc(-ro, -ro, ro * 2, ro * 2, 90, 360), GDIp.ClosePathFigure(oPath)
+      ; the other way round, or GDI+ fills the hole
+      oPath.AddPathArc(-ri, -ri, ri * 2, ri * 2, 90, -360), GDIp.ClosePathFigure(oPath)
+      commonShape._SetFilledCap(pen, oPath, (ro + ri) / 2, atStart)   ; the line stops in the middle of the ring's edge
+   }
+   /**
+    * Put a filled custom cap on one end of a pen
+    * @param {Ptr} pen
+    * @param {GDIp.Path} oPath - the cap (see GDIp.CreateCustomLineCap)
+    * @param {Number} inset - how far before its end the line stops, in pen widths
+    * @param {Integer} atStart - true for the start of the line, false for its end
+    */
+   Static _SetFilledCap(pen, oPath, inset, atStart) {
+      If NOT (pCap := GDIp.CreateCustomLineCap(oPath, 0, GDIp.CAP_FLAT, inset))
+         Return
+      If (atStart)
+         GDIp.SetPenCustomStartCap(pen, pCap)
+      Else
+         GDIp.SetPenCustomEndCap(pen, pCap)
+      GDIp.DeleteCustomLineCap(pCap)
+   }
+   /**
+    * One side of a rounded arrowhead of length 1, the same as Snipper's (Mac): a round tip,
+    * a straight side, a round corner and a straight back
+    * @returns {Array} [[back from the tip, out from the middle], ...] from the tip to the back
+    */
+   Static RoundedHeadSide() {
+      r := 0.14, out := 0.34   ; radius of tip and corners; the corner's middle, from the line
+      half := ACos(0)          ; 90 degrees
+      slope := ATan(out / (1 - r * 2)), pts := []
+      Loop 7 {
+         t := (half - slope) * (A_Index - 1) / 6
+         pts.Push([r - r * Cos(t), r * Sin(t)])
+      }
+      Loop 9 {
+         t := half - slope + (half + slope) * (A_Index - 1) / 8
+         pts.Push([1 - r - r * Cos(t), out + r * Sin(t)])
+      }
+      Return pts
    }
    ; Open arrowhead length and base width, in pen widths. Its strokes are a pen width
    ; thick, so their mitred point is OpenHeadReach pen widths past the line's end
@@ -1477,8 +1553,8 @@ Class commonShape extends Gui.Pic {
     * True if an arrow end choice is wider than the line (needs more padding)
     * @param {String} kind - an ArrowStart/ArrowEnd value
     */
-   Static WideArrowCap(kind) => (kind = "Arrow" OR kind = "Triangle" OR kind = "Open Arrow" OR kind = "Circle"
-                               OR kind = "Square" OR kind = "Diamond")
+   Static WideArrowCap(kind) => (kind = "Arrow" OR kind = "Triangle" OR kind = "Rounded Arrow" OR kind = "Open Arrow" OR kind = "Circle"
+                               OR kind = "Ring" OR kind = "Square" OR kind = "Diamond")
    /**
     * Set a style property. A thicker line or outline needs more padding first, or the
     * redraw clips it (Refresh then shrinks the padding to fit). So does an end wider than

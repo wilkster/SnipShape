@@ -825,7 +825,9 @@ Class ShapeBar extends DrawnBar {
    }
    ; _DragBar (move the bar by its icon or background, until it is next placed): DrawnBar
    /**
-    * Menu of a property's values under its cell, current one checked
+    * Menu of a property's values under its cell, current one checked. A value made of parts
+    * (font style): its parts, those it has checked, picking one turns it on or off.
+    * @param {Object} item - the cell
     */
    Static ShowValues(item) {
       If (NOT this.snipHwnd OR DrawnBar.MenuSnip)
@@ -834,12 +836,13 @@ Class ShapeBar extends DrawnBar {
       cur := this._Get(d, &mixed)
       M   := Menu()
       lbl := d.Labels ?? 0
-      For val in d.Values {
+      parts := StylePics.PartsOf(d)
+      For val in (parts ? parts : d.Values) {
          txt := (lbl AND lbl.Has(val)) ? lbl[val] : val   ; shown as its label, if it has one
          M.Add(txt, this._ValuePicked.Bind(this, d))
          If (d.Apply = "Type")
             M.SetEntryIcon(txt, val . ".cur")   ; the shape's cursor (assets\cursors)
-         If (val = cur AND NOT mixed)
+         If (NOT mixed AND (parts ? TextShape.HasStylePart(cur, val) : val = cur))
             M.Check(txt)
       }
       WinGetPos(&wX, &wY,,, this.hWnd)
@@ -882,8 +885,19 @@ Class ShapeBar extends DrawnBar {
          EndMenu()
       }
    }
-   ; The menu shows labels: the value is the one at the item's position
+   /**
+    * A value was picked in a cell's menu (ShowValues). It shows labels: the value is the one
+    * at the item's position.
+    * @param {Object} d - definition
+    * @param {String} ItemName
+    * @param {Integer} ItemPos
+    */
    Static _ValuePicked(d, ItemName, ItemPos, *) {
+      If (parts := StylePics.PartsOf(d)) {
+         cur := this._Get(d, &mixed)
+         this.SetValue(d, TextShape.ToggleStylePart(mixed ? "" : cur, parts[ItemPos]))
+         Return
+      }
       this.SetValue(d, d.Values[ItemPos])
    }
    /**
@@ -2411,7 +2425,7 @@ Class ShapeBar extends DrawnBar {
             Case "Check":
                GDIpText.DrawIn(G, this.ShortTitles.Get(item.Def.Key, item.Def.Title), fTitle, fmtC, bTitle
                   , item.X, item.Y + this._Px(2), item.W, this._Px(17))
-               this._DrawCheck(G, item, C, bAccent)
+               this._DrawCheck(G, item, C)
                Continue
             Case "Spin":
                this._DrawSpin(G, item, idx, C, bHover, fTitle, fList, fmtC, bTitle, bValue)
@@ -2504,26 +2518,11 @@ Class ShapeBar extends DrawnBar {
     * @param {Ptr} G - Graphics of the bar's surface
     * @param {Object} item - the Check cell
     * @param {Object} C - bar colors (this.Colors)
-    * @param {Ptr} bAccent - accent brush
     */
-   Static _DrawCheck(G, item, C, bAccent) {
+   Static _DrawCheck(G, item, C) {
       value := this._Get(item.Def, &mixed)
       sz := this._Px(13)
-      X  := item.X + (item.W - sz) / 2, Y := item.Y + this._Px(20)
-      If (value OR mixed) {
-         GDIp.FillRoundedRectangle(G, bAccent, X, Y, sz, sz, this._Px(2))
-         pen := GDIp.CreatePen(C.Back, Max(1.5, this.Scale * 1.8))
-         If (mixed) {
-            GDIp.DrawLine(G, pen, X + sz * 0.25, Y + sz / 2, X + sz * 0.75, Y + sz / 2)
-         } Else {
-            GDIp.DrawLine(G, pen, X + sz * 0.22, Y + sz * 0.52, X + sz * 0.42, Y + sz * 0.72)
-            GDIp.DrawLine(G, pen, X + sz * 0.42, Y + sz * 0.72, X + sz * 0.78, Y + sz * 0.30)
-         }
-      } Else {
-         pen := GDIp.CreatePen(C.Title, Max(1, this.Scale))
-         GDIp.DrawRoundedRectangle(G, pen, X, Y, sz, sz, this._Px(2))
-      }
-      GDIp.DeletePen(pen)
+      this._DrawCheckBox(G, item.X + (item.W - sz) / 2, item.Y + this._Px(20), sz, value, C, mixed)
    }
    /**
     * Draw the icon of the shape type the bar is for (this.Shape) in the "Icon" cell:

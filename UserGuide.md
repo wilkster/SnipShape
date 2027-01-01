@@ -763,7 +763,7 @@ Some defaults are shared by several kinds of shape:
 | Thickness                  | All arrows; lines and boxes; Highlighter, Whiteout and Smudge pens. Pen and Wide Pen have their own |
 | Opacity                    | All arrows; lines and boxes; Pen and Wide Pen; highlighters (over a dark background the highlight tints the background and light text stays light; lower opacity gives a fainter tint) |
 | Outline color, opacity and width | Arrow, tapered and arc arrows, and boxes, together (a width of 0 is no outline). The color starts as `Outline Color` in Settings (Silver) |
-| Style                      | Arrow, tapered and arc arrow: both ends as one choice from 19 pictures (a flat, round, diamond, circle or square start, or a double arrow, each with a filled, open or triangle head; or Tapered). Picking Tapered turns an Arrow into a tapered arrow, and any other style turns a tapered arrow back into an Arrow (one undo step). The arc arrow has the same styles except Tapered. See [Arrow shapes](#️-arrow-shapes) |
+| Style                      | Arrow, tapered and arc arrow: both ends as one choice from 29 pictures (a flat, round, diamond, circle, ring or square start, or a double arrow, each with a filled, open, triangle or rounded head; or Tapered). Picking Tapered turns an Arrow into a tapered arrow, and any other style turns a tapered arrow back into an Arrow (one undo step). The arc arrow has the same styles except Tapered. See [Arrow shapes](#️-arrow-shapes) |
 | Head Size                  | Arrow, tapered and arc arrow, together: the size of the arrowhead, 0.5x to 2x the original (1x) |
 | Start, End (connector)     | Connector only: each end is an arrowhead or a circle                                 |
 | Form (bracket)             | Bracket only: a straight bracket with a triangle tip, or a curly brace. Both have the same ends and tip, so switching keeps the tip where it is. The default for new brackets is `Bracket form` in Settings (Shapes: General) |
@@ -828,7 +828,7 @@ Some defaults are shared by several kinds of shape:
 - **Tail Factor** (Tapered Arrow) is a drop-down: the cell and the presets show a tapered arrow
   whose tail is that % of the shaft's width at the head, from a point (0%) to a straight shaft (100%).
 - **Head Size** (Arrow, Tapered Arrow and Arc Arrow) is a drop-down: the cell and the presets (0.5x, 1x, 1.5x, 2x) show an
-  arrow with a head of that size (an open or triangle head when the Style has one); the slider moves in steps of 0.1.
+  arrow with a head of that size (an open, triangle or rounded head when the Style has one); the slider moves in steps of 0.1.
 - **Drop-downs work like menus**: press on a picture list, thickness or color cell, drag down into the drop-down and
   release on a choice (a picture, a preset or a color) to use it; a click on the cell and then on the choice works too.
   Releasing over a slider or the opacity strip picks nothing: the drop-down stays open so you can adjust it.
@@ -840,8 +840,8 @@ Some defaults are shared by several kinds of shape:
   again for no border (None), when none of them is outlined. The mouse wheel and the right-click list work as for a list.
 - **Picture lists** (arrow Style, Line, text Font and Style): the cell shows a picture of the current choice.
   Font shows each font's name written in that font, in two columns. Style
-  shows "Aa" in the current font and style, and its popup lists Normal, Bold, Italic, Bold Italic, Underline and
-  Strikeout, each written in that style of the font. Click it for a popup
+  shows "Aa" in the current font and style, and its popup has a check box for Normal, Bold, Italic, Underline and
+  Strikeout: tick any of them together (the popup stays open), or Normal to clear the others. Click a cell for a popup
   of pictures under the cell and click one to use it; the one in use is outlined, and the tooltip names the one under
   the mouse. `Esc` or a click anywhere else closes it without a change. The mouse wheel over the cell steps through
   the choices, and right-click gives the list by name.
@@ -937,9 +937,9 @@ thinner. The cursor and the shape bar follow. Strokes already drawn don't change
 | &#92; | Creates a tapered outline arrow from end to arrowhead   |
 | J     | Creates a freehand outlined arc arrow (with slow bends) |
 
-**Style** on the shape bar of the Arrow and the tapered arrow picks both ends at once from a popup of 19 pictures. The
-three columns are the heads: filled (notched at the back), open (➜) and triangle (the same size as the filled head, with a
-straight back):
+**Style** on the shape bar of the Arrow and the tapered arrow picks both ends at once from a popup of 29 pictures. The
+four columns are the heads: filled (notched at the back), open (➜), triangle (the same size as the filled head, with a
+straight back) and rounded (a triangle with round corners):
 
 | Row | Pictures                                                                 |
 |-----|--------------------------------------------------------------------------|
@@ -947,9 +947,10 @@ straight back):
 | 2   | Round start                                                              |
 | 3   | Diamond start                                                            |
 | 4   | Circle start                                                             |
-| 5   | Square start                                                             |
-| 6   | Double arrow (that head at both ends)                                    |
-| 7   | Tapered, on its own (not for the arc arrow)                              |
+| 5   | Ring start (a circle with a hole)                                        |
+| 6   | Square start                                                             |
+| 7   | Double arrow (that head at both ends)                                    |
+| 8   | Tapered, on its own (not for the arc arrow)                              |
 
 Picking **Tapered** on an Arrow turns it into a tapered arrow, and picking any other style on a tapered arrow turns it
 into an Arrow with those ends. The place, curve points, color and head size are kept, and one undo puts it back. While
@@ -1122,7 +1123,8 @@ and lines use the border's color and opacity.
 | >          | Text inside a right-pointing arrow, its tip placed where you click                       |
 
 In the text dialog, **Enter** accepts the text (as does Ctrl+Enter) and **Shift+Enter** starts a new line. While a
-drop-down list (font, style, alignment) is open, Enter picks its item. Esc cancels.
+drop-down list (font, alignment) is open, Enter picks its item. Esc cancels. The **B**, **I**, **U** and **S** buttons
+turn bold, italic, underline and strikeout on and off, in any combination.
 
 ### 💬 Callouts
 

@@ -143,6 +143,80 @@ Class BodyShape extends commonShape {
       Return ext
    }
    /**
+    * Whether the fill, border and outline must not overlap (_DrawApart): the border is
+    * see-through and there is a fill. Not when dashed: the fill shows between the dashes.
+    * @returns {Integer}
+    */
+   _SeeThrough => this.shapeOpacity < 255 AND this.fillOpacity > 0 AND NOT this.Dashed
+   /**
+    * Draw a see-through box or ellipse with its parts side by side, so none shows through
+    * another: the fill inside the border, and the outline as a thin line on each side of it
+    * @param {Ptr} G - Graphics handle
+    * @param {Number} X - Left of the box (middle of the border)
+    * @param {Number} Y - Top of the box
+    * @param {Number} W - Width of the box
+    * @param {Number} H - Height of the box
+    * @param {Number} [radius=0] - corner radius of a rectangle
+    */
+   _DrawApart(G, X, Y, W, H, radius := 0) {
+      Static Under := 0.25   ; the fill and outline go this far under their neighbor: no light line between
+      isEllipse := (this.Shape = Shapes.SHAPE_ELLIPSE)
+      lineW := GDIp.GetPenWidth(this.pPrime)
+      olW   := this.pOutline ? GDIp.GetPenWidth(this.pOutline) : 0
+      If (radius < 0.5)
+         radius := 0
+      Else   ; the least radius DrawRoundedRectangle gives the border
+         radius := Max(radius, lineW / 4)
+
+      inset := Max(lineW, olW) / 2 - Under
+      fillW := W - inset * 2, fillH := H - inset * 2
+      If (fillW > 0 AND fillH > 0) {
+         fillR := radius - inset
+         If (isEllipse)
+            GDIp.FillEllipse(G, this.fBrush, X + inset, Y + inset, fillW, fillH)
+         Else If (fillR < 0.5)
+            GDIp.FillRectangle(G, this.fBrush, X + inset, Y + inset, fillW, fillH)
+         Else
+            GDIp.FillRoundedRectangle(G, this.fBrush, X + inset, Y + inset, fillW, fillH, fillR)
+      }
+      If (olW > lineW) {
+         thinW := (olW - lineW) / 2 + Under
+         out   := (olW - thinW) / 2   ; its outer side is where the whole outline's would be
+         thin  := GDIp.Pen(this.outlineOpacity << 24 | this.outlineColor, thinW)   ; (miter joins: square inner corners)
+         Edge(thin, out)
+         Edge(thin, -out)
+      }
+      Edge(this.pPrime, 0)
+      Return
+
+      /**
+       * Draw the edge moved outward
+       * @param {Ptr|GDIp.Pen} pen
+       * @param {Number} away - how far outside the box edge, negative = inside
+       */
+      Edge(pen, away) {
+         eX := X - away, eY := Y - away, eW := W + away * 2, eH := H + away * 2
+         If (eW <= 0 OR eH <= 0)
+            Return   ; the border covers the inside
+         ; Outside, a square box is rounded too: the border's pen has round joins
+         eR := Max(0, radius + away)
+         If (isEllipse)
+            GDIp.DrawEllipse(G, pen, eX, eY, eW, eH)
+         Else If (eR < 0.5)
+            GDIp.DrawRectangle(G, pen, eX, eY, eW, eH)
+         Else {
+            ; (not DrawRoundedRectangle: its least radius would leave gaps at the inner corners)
+            oPath := GDIp.Path(G), d := Min(eR * 2, eW, eH)
+            GDIp.AddPathArc(oPath, eX, eY, d, d, 180, 90)
+            GDIp.AddPathArc(oPath, eX + eW - d, eY, d, d, 270, 90)
+            GDIp.AddPathArc(oPath, eX + eW - d, eY + eH - d, d, d, 0, 90)
+            GDIp.AddPathArc(oPath, eX, eY + eH - d, d, d, 90, 90)
+            GDIp.ClosePathFigure(oPath)
+            oPath.DrawPath(pen)
+         }
+      }
+   }
+   /**
     * Draw the unturned body shape at X/Y & W/H (in the graphics' current transform)
     */
    _DrawBody(G, X, Y, W, H) {
@@ -153,6 +227,10 @@ Class BodyShape extends commonShape {
             ; retired square one (saved snips convert it on open).
             radius := (this.Shape = Shapes.SHAPE_RORECT) ? Min(W, H) * 0.05 * (this.Roundness ?? 0) : 0
             GDIp.DrawRectangle(G, this.pGrab, X, Y, W, H) ; so we can grab corners
+            If (this._SeeThrough) {
+               this._DrawApart(G, X, Y, W, H, radius)
+               Return
+            }
             If (radius < 0.5) {
                GDIp.FillRectangle(G, this.fBrush, X, Y, W, H) ; zero upper/left corner always
                If (this.pOutline) {
@@ -185,6 +263,10 @@ Class BodyShape extends commonShape {
          Case Shapes.SHAPE_ELLIPSE:
             ; If I want handles I need to fill in a dim rectangle
             GDIp.DrawRectangle(G, this.pGrab, X, Y, W, H)
+            If (this._SeeThrough) {
+               this._DrawApart(G, X, Y, W, H)
+               Return
+            }
             GDIp.FillEllipse(G, this.fBrush, X, Y, W, H) ; zero upper/left corner always
             If (this.pOutline) {
                If (this.Dashed) {

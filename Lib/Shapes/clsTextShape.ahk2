@@ -139,7 +139,7 @@ Class TextShape extends CommonShape {
     * @param {String} [Text] - Text content to display
     * @param {String} [FontName] - Font family name
     * @param {String} [Alignment] - Horizontal alignment: "Left", "Center", or "Right"
-    * @param {String} [Style] - Font style: "Normal", "Bold", "Italic", "BoldItalic", "Underline", or "Strikeout"
+    * @param {String} [Style] - Font style: "Normal", or the parts that apply, e.g. "BoldUnderline" (StyleParts)
     * @param {Integer} [Color] - ARGB font color value
     * @param {Integer} [BGColor] - RGB background fill color value
     */
@@ -199,7 +199,7 @@ Class TextShape extends CommonShape {
       set => this._Alignment := Value
    }
    /**
-    * Get or set the font style ("Normal", "Bold", "Italic", "BoldItalic", "Underline", or "Strikeout")
+    * Get or set the font style: "Normal", or the parts that apply, e.g. "BoldUnderline" (StyleParts)
     * @type {String}
     */
    FontStyle {
@@ -614,14 +614,49 @@ Class TextShape extends CommonShape {
       rgb := (bdColor >= 0) ? (bdColor & 0xFFFFFF) : BlackOrWhite(fontColor & 0xFFFFFF)
       Return (bdOpacity << 24) | (rgb & 0xFFFFFF)
    }
+   ; What a font style is made of. A style's name is the parts that apply, in this order
+   ; and without spaces ("BoldUnderline"), or "Normal" for none. Saved in snip files, and
+   ; read by Snipper (Mac): don't rename.
+   Static StyleParts := ["Normal", "Bold", "Italic", "Underline", "Strikeout"]
    /**
     * GDI+ font style code of a style name
-    * @param {String} style - "Normal", "Bold", "Italic", "BoldItalic", "Underline" or "Strikeout"
+    * @param {String} style - parts of StyleParts, e.g. "Normal", "Bold", "BoldItalicUnderline"
     * @returns {Integer} style code (0 = Normal for an unknown name)
     */
    Static StyleCode(style) {
-      Static StyleIndex := Map("Normal", 0, "Bold", 1, "Italic", 2, "BoldItalic", 3, "Underline", 4, "Strikeout", 8)
-      Return StyleIndex.Get(style, 0)
+      Return (InStr(style, "Bold") ? 1 : 0) | (InStr(style, "Italic") ? 2 : 0)
+           | (InStr(style, "Underline") ? 4 : 0) | (InStr(style, "Strikeout") ? 8 : 0)
+   }
+   /**
+    * Style name of a GDI+ font style code (StyleCode the other way round)
+    * @param {Integer} code - 1 bold + 2 italic + 4 underline + 8 strikeout
+    * @returns {String} e.g. "BoldUnderline", "Normal" for 0
+    */
+   Static StyleName(code) {
+      name := ""
+      For part in this.StyleParts
+         If (code & this.StyleCode(part))
+            name .= part
+      Return name = "" ? "Normal" : name
+   }
+   /**
+    * True if a style has a part; "Normal" when it has none of the others
+    * @param {String} style - style name
+    * @param {String} part - one of StyleParts
+    * @returns {Integer}
+    */
+   Static HasStylePart(style, part) {
+      code := this.StyleCode(style)
+      Return (part = "Normal") ? code = 0 : (code & this.StyleCode(part)) != 0
+   }
+   /**
+    * Turn one part of a style on or off. "Normal" turns all of them off.
+    * @param {String} style - style name
+    * @param {String} part - one of StyleParts
+    * @returns {String} the new style name
+    */
+   Static ToggleStylePart(style, part) {
+      Return (part = "Normal") ? "Normal" : this.StyleName(this.StyleCode(style) ^ this.StyleCode(part))
    }
    /**
     * Fill a plain tag's circle (no callout tail) and draw its border ring, from half a
@@ -2424,12 +2459,22 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
    ; Make the dropdown list a bit wider (need to DPI scale)
    PostMessage(0x0160, Round(ddlWidth * 2 * Scale), 0, oFonts.hWnd)  ; raw pixels, make it 2x the width of the entry box
 
-   ; List of Styles
-   oStyle := textGui.AddDropDownList("YP W80" ctrlBG, ["Normal", "Bold", "Italic", "BoldItalic", "Underline", "Strikeout"])
-   oStyle.OnEvent("Change", StyleChange)
-   oStyle.text := ShapeObj.FontStyle
    ; Get control height and use that moving forward
-   oStyle.GetPos(,,,&butH)
+   oFonts.GetPos(,,,&butH)
+
+   ; Style: a button that stays down for each part (check boxes that look like buttons);
+   ; none down = Normal
+   oStyles := Map()
+   looks := Map("Bold", "bold", "Italic", "italic", "Underline", "underline", "Strikeout", "strike")
+   For part in TextShape.StyleParts {
+      If (part = "Normal")
+         Continue
+      textGui.SetFont("norm " looks[part])
+      oStyles[part] := textGui.AddCheckbox((part = "Bold" ? "YP" : "YP X+2") " +0x1000 W" butH " H" butH ctrlBG, SubStr(part, 1, 1))   ; BS_PUSHLIKE
+      oStyles[part].Value := TextShape.HasStylePart(ShapeObj.FontStyle, part)
+      oStyles[part].OnEvent("Click", StyleChange)
+   }
+   textGui.SetFont("norm")
 
    ; UpDown List of font sizes
    oFontVal  := textGui.AddEdit("YP W50 H" butH ctrlBG)
@@ -2482,7 +2527,7 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
    eHeight := ShapeObj.EditHeight ?? editDesiredHeight
    oEdit := textGui.AddEdit('+Wrap +' oAlign.text . ctrlBG . ' W' . eWidth . ' XM Y+M h' . eHeight . ' WantTab T4 Multi VScroll HScroll -E0x200 Border', InitText)
    oEdit.SetFont('s' ShapeObj.FontSize, ShapeObj.FontName)
-   SetEditFontStyle(oStyle.text)
+   SetEditFontStyle(StyleShown())
 
    oCancel   := textGui.AddButton('XM Y+M' ctrlBG, 'Cancel')
    oAccept   := textGui.AddButton('XM YP WP HP Default' ctrlBG, 'OK') 
@@ -2587,17 +2632,17 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
       Switch typeMap[oType.text] {
          Case Shapes.SHAPE_TEXT, Shapes.SHAPE_FILLTEXT , Shapes.SHAPE_LEFTARROWTEXT, Shapes.SHAPE_RIGHTARROWTEXT:
             TextShape.FillFontName  := oFonts.text
-            TextShape.FillFontStyle := oStyle.text
+            TextShape.FillFontStyle := StyleShown()
             TextShape.FillAlignment := oAlign.text
             TextShape.FillFontSize  := oFontVal.text
          Case Shapes.SHAPE_OLTEXT:
             TextShape.OLFontName   := oFonts.text
-            TextShape.OLFontStyle  := oStyle.text
+            TextShape.OLFontStyle  := StyleShown()
             TextShape.OLAlignment  := oAlign.text
             TextShape.OLFontSize   := oFontVal.text
          Case Shapes.SHAPE_TAG:
             TextShape.TagFontName  := oFonts.text
-            TextShape.TagFontStyle := oStyle.text
+            TextShape.TagFontStyle := StyleShown()
             TextShape.TagFontSize  := oFontVal.text
          Default:
 
@@ -2618,7 +2663,7 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
          Data.Alignment  := oAlign.text
          Data.Font       := oFonts.text
          Data.Size       := oFontVal.text
-         Data.FontStyle  := oStyle.text
+         Data.FontStyle  := StyleShown()
          Data.Shape      := typeMap[oType.text]
          Data.Color      := Color
          ; Empty text is still "OK": editing a shape deletes it, a new one isn't added
@@ -2650,10 +2695,20 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
    ColorChange(*) {
    }
    /**
-    * Update the edit control's font style when the style dropdown changes
+    * Style name of the style buttons that are down
+    * @returns {String} e.g. "BoldUnderline", "Normal" for none
+    */
+   StyleShown() {
+      code := 0
+      For part, btn in oStyles
+         code |= btn.Value ? TextShape.StyleCode(part) : 0
+      Return TextShape.StyleName(code)
+   }
+   /**
+    * Update the edit control's font style when a style button is clicked
     */
    StyleChange(*) {
-      SetEditFontStyle(oStyle.text)
+      SetEditFontStyle(StyleShown())
    }
    /**
     * Update the live TextShape type when the type dropdown changes
@@ -2669,7 +2724,7 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
       ControlFocus(activeEdit)
       EditPaste("`r`n", activeEdit)
    }
-   ; A drop-down list of the dialog (font, style, alignment...) is open
+   ; A drop-down list of the dialog (font, alignment...) is open
    ListOpen() {
       Try {
          h := ControlGetFocus("ahk_id " activeHwnd)
@@ -2679,25 +2734,14 @@ TextInputBox(ShapeObj, Prompt := '', Title := '', InitText := '') {
    }
    /**
     * Apply the selected style string to the edit control's font
-    * @param {String} style - Style name: "Bold", "Italic", "BoldItalic", "Normal", "Strikeout", or "Underline"
+    * @param {String} style - style name, e.g. "Normal" or "BoldUnderline" (TextShape.StyleParts)
     */
    SetEditFontStyle(style) {
-      Switch style {
-         Case "Bold":
-            oEdit.SetFont("norm bold")
-         Case "Italic":
-            oEdit.SetFont("norm italic")
-         Case "BoldItalic":
-            oEdit.SetFont("bold italic")
-         Case "Normal":
-            oEdit.SetFont("norm")
-         Case "Strikeout":
-            oEdit.SetFont("norm strike")
-         Case "Underline":
-            oEdit.SetFont("norm underline")
-         Default:
-            oEdit.SetFont("norm")
-      }
+      opts := "norm"
+      For part, opt in looks
+         If TextShape.HasStylePart(style, part)
+            opts .= " " opt
+      oEdit.SetFont(opts)
    }
    /**
     * Update the edit control's font size when the size spin control or edit changes

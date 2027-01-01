@@ -26,13 +26,11 @@ Class StylePics {
    ; Picture popups (ShapeStyles Show "Gallery"), by Param: columns, cell size in the popup
    ; and the bar cell's width (96 DPI). Line width in the popup: Pen (x scale).
    Static Gallery := Map(
-      "ArrowStyle", { Cols: 3, W: 76, H: 30, BarW: 74, Pen: 3 },
+      "ArrowStyle", { Cols: 4, W: 76, H: 30, BarW: 74, Pen: 3 },
       "TagForm",    { Cols: 3, W: 44, H: 40, BarW: 50, Pen: 2 },
       "LineType",   { Cols: 1, W: 100, H: 24, BarW: 78, Pen: 2.5 },
       "FontStyle",  { Cols: 1, W: 130, H: 30, BarW: 56, Pen: 0 },
       "FontName",   { Cols: 2, W: 186, H: 28, BarW: 124, Pen: 0 })
-   ; Font style flags (GdipCreateFont) by FontStyle value, as TextShape uses them
-   Static FontFlags := Map("Normal", 0, "Bold", 1, "Italic", 2, "BoldItalic", 3, "Underline", 4, "Strikeout", 8)
    Static _extra := 0   ; Draw's extra argument, for the drawer it calls
    Static _families := 0   ; font name -> font family while CacheFonts is on, else 0
    /**
@@ -129,7 +127,7 @@ Class StylePics {
     * @param {Number} pw - line width
     */
    Static _ArrowStyle(G, d, value, rc, argb, scale, pw) {
-      ; a head is 4 pen widths across: keep it inside the cell
+      ; a head is up to 4.8 pen widths across: keep it inside the cell
       pw := Min(pw, rc.H / 4.5)
       cy := rc.Y + rc.H / 2
       x1 := rc.X + pw * 2, x2 := rc.X + rc.W - pw
@@ -300,7 +298,7 @@ Class StylePics {
    Static _FontStyle(G, d, value, rc, argb, scale, pw) {
       name   := (this._extra AND (this._extra.Font ?? "") != "") ? this._extra.Font : "Segoe UI"
       family := this._Family(name, &owned)
-      flags := this.FontFlags.Get(value, 0)
+      flags := TextShape.StyleCode(value)
       big   := GDIpText.FontCreate(family, rc.H * 0.62, flags, 2)   ; pixels
       fmt   := GDIpText.StringFormatCreate(0x1000)
       GDIpText.GdipSetStringFormatLineAlign(fmt, 1)
@@ -315,7 +313,7 @@ Class StylePics {
          small := GDIpText.FontCreate(family, rc.H * 0.42, flags, 2)
          x0 := rc.X + rc.H * 0.25 + aaW
          GDIp.CreateRectF(&rcF, x0, rc.Y, rc.X + rc.W - x0, rc.H)
-         GDIpText.DrawString(G, value = "BoldItalic" ? "Bold Italic" : value, small, fmt, brush, &rcF)
+         GDIpText.DrawString(G, RegExReplace(value, "(?<=[a-z])(?=[A-Z])", " "), small, fmt, brush, &rcF)
          GDIpText.DeleteFont(small)
       }
       GDIp.DeleteBrush(brush)
@@ -349,6 +347,13 @@ Class StylePics {
       If (owned)
          GDIpText.DeleteFontFamily(family)
    }
+   /**
+    * Parts a property's value is made of, each turned on or off on its own (check boxes in
+    * the picture popup, check marks in the right-click list), or 0 when one value is picked
+    * @param {Object} d - style definition
+    * @returns {Array|Integer}
+    */
+   Static PartsOf(d) => (d.Param = "FontStyle") ? TextShape.StyleParts : 0
    /**
     * True if a property picks from a picture popup (Show "Gallery" and a gallery layout)
     * @param {Object} d - style definition

@@ -70,7 +70,7 @@ See [Snipping Overview](UserGuide.md#-snipping-overview).
 
 **Annotating**
 
-- Arrows (outlined, tapered, arc, with 19 arrow styles picked from pictures and an adjustable head size), lines, connectors, brackets and braces, rectangles, ellipses, polygons and connected lines, with
+- Arrows (outlined, tapered, arc, with 29 arrow styles picked from pictures and an adjustable head size), lines, connectors, brackets and braces, rectangles, ellipses, polygons and connected lines, with
   dashed and dotted line types.
 - Freehand pens and markers, with smoothing, line types, and convert to line, rectangle or ellipse. An arc arrow can be converted to an arrow with curve points to drag. The round cursor shows the size and color of the stroke, and the mouse wheel sets its thickness.
 - Highlighters that adapt to light and dark backgrounds and can straighten your strokes, and a magnifier with an optional callout.

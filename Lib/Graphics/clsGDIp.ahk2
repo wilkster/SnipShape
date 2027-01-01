@@ -2404,18 +2404,18 @@ Class GDIp {
       Return res
    }
    /**
-    * Create a custom line cap from fill and stroke paths
-    * @param fillPath Path used to fill the cap shape
-    * @param strokePath Path used to stroke the cap outline
-    * @param baseCap Base line cap type the custom cap extends
-    * @param baseInset Distance between end of line and base of cap
-    * @param customCap Receives the handle to the new custom cap
-    * @returns {Integer} GDI+ status code
+    * Create a custom line cap from a fill or a stroke path. In the path's coordinates the
+    * line's end is at 0, 0, the line goes forward along +y, and 1 is a pen width.
+    * @param {Ptr|GDIp.Path} fillPath - path filled as the cap (must cross the negative y axis), or 0
+    * @param {Ptr|GDIp.Path} [strokePath=0] - path stroked as the cap, or 0
+    * @param {Integer} [baseCap=0] - cap used when the custom one can't be (LineCap, 0 = flat)
+    * @param {Number} [baseInset=0] - how far before its end the line stops, in pen widths
+    * @returns {Ptr} the cap (free it with DeleteCustomLineCap; a pen keeps its own copy), 0 on failure
     */
-   Static CreateCustomLineCap(fillPath, strokePath, baseCap, baseInset, customCap) {
-      if (res := DllCall('Gdiplus\GdipCreateCustomLineCap', 'ptr', fillPath, 'ptr', strokePath, 'uint', baseCap, 'int', baseInset, 'ptr', customCap, 'uint'))
+   Static CreateCustomLineCap(fillPath, strokePath := 0, baseCap := 0, baseInset := 0) {
+      if (res := DllCall('Gdiplus\GdipCreateCustomLineCap', 'ptr', fillPath, 'ptr', strokePath, 'uint', baseCap, 'float', baseInset, 'ptr*', &pCap := 0, 'uint'))
          Warning("GDI+ Error " GDIp.TranslateErrorCode(res))
-      Return res
+      Return pCap
    }
 
    /**
