@@ -27,16 +27,17 @@
  */
 Class BMShape extends commonShape {
    /**
-    * Load a picture file as picture shapes do. A file LoadPicture can't read (WebP, AVIF:
-    * GDI+ has no codec) is loaded through WIC (GDIp.CreateBitmapFromFileWIC). A BMP is read
-    * by GDI+: LoadPicture keeps a 32-bit one's unused alpha bytes (0), so it isn't opaque.
+    * Load a picture file as picture shapes do. The usual types are read by GDI+
+    * (GDIp.CreateBitmapFromFile), which applies a color profile in the file: LoadPicture
+    * doesn't, and keeps a 32-bit BMP's unused alpha bytes (0), so it isn't opaque. Others
+    * (icons, cursors) are read by LoadPicture, and what that can't read (WebP, AVIF) through WIC.
     * @param {String} path - picture file
     * @returns {Integer} HBITMAP (32-bit DIB, premultiplied alpha), the caller's to delete; 0 if unreadable
     */
    Static LoadFile(path) {
-      isBmp := path ~= "i)\.(bmp|dib|rle)$"
-      hBm   := isBmp ? 0 : LoadPicture(path)
-      If (NOT hBm AND (pBitmap := isBmp ? GDIp.CreateBitmapFromFile(path) : GDIp.CreateBitmapFromFileWIC(path))) {
+      useGDIp := path ~= "i)\.(bmp|dib|rle|png|jpg|jpeg|jpe|gif|tif|tiff)$"
+      hBm     := useGDIp ? 0 : LoadPicture(path)
+      If (NOT hBm AND (pBitmap := useGDIp ? GDIp.CreateBitmapFromFile(path) : GDIp.CreateBitmapFromFileWIC(path))) {
          hBm := GDIp.CreateARGBHBITMAPFromBitmap(pBitmap, GDIp.FORMAT_PARGB)
          GDIp.DisposeImage(pBitmap)
       }

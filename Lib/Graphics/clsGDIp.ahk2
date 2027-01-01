@@ -1463,14 +1463,16 @@ Class GDIp {
    /**
     * Create a GDI+ bitmap by loading an image file from disk. GDI+ has no WebP or AVIF
     * codec: a .webp or .avif file, or any file GDI+ can't read, is loaded through WIC
-    * (CreateBitmapFromFileWIC)
-    * @param sFile Path to the image file
-    * @returns {Ptr} Handle to the GDI+ bitmap, 0 on failure
+    * (CreateBitmapFromFileWIC). A color profile in the file is applied (the ICM call), so a
+    * picture from a Mac or a camera, in Display P3 or a monitor's own colors, gets the sRGB
+    * values used everywhere here. Not for WebP and AVIF: those come from browsers, in sRGB
+    * @param {String} sFile - path to the image file
+    * @returns {Integer} GDI+ bitmap (caller disposes), 0 on failure
     */
    Static CreateBitmapFromFile(sFile) {
       If (sFile ~= "i)\.(webp|avif)$")
          Return this.CreateBitmapFromFileWIC(sFile)
-      if (res := DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", sFile, "Ptr*", &pBitmap:=0)) {
+      if (res := DllCall("gdiplus\GdipCreateBitmapFromFileICM", "WStr", sFile, "Ptr*", &pBitmap:=0)) {
          ; A format GDI+ can't read may still have a WIC decoder installed
          If (pBitmap := this.CreateBitmapFromFileWIC(sFile))
             Return pBitmap
