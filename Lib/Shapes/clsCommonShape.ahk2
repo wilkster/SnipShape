@@ -226,6 +226,12 @@ Class commonShape extends Gui.Pic {
     */
    ShapeLayer => Shapes.RedactBelow ? Shapes.LowLayers.Get(this.Shape, 2) : 2
    /**
+    * Whether the shape is a highlighter (pen or block), whatever Shapes.RedactBelow says.
+    * An existing one keeps its place in the Z-order when it is clicked, moved or resized.
+    * @returns {Integer}
+    */
+   IsHighlighter => Shapes.LowLayers.Get(this.Shape, 2) = 0
+   /**
     * Whether the shape can go down in the Z-order: a visible shape of its own layer is
     * just under it (Send to Back, Send Backwards)
     * @returns {Integer}
@@ -301,8 +307,11 @@ Class commonShape extends Gui.Pic {
    /**
     * Bring this shape to the top of the Z-order (a click on it). Can be undone; nothing is
     * posted when it already was on top, so a click that only selects keeps the redo history.
+    * A highlighter stays where it is: it goes up only when a shape over it is sent down.
     */
    RaiseToTop() {
+      If (this.IsHighlighter)
+         Return
       this._ZChange(() => ShapeOnTop(this))
    }
    /**

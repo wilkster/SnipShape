@@ -863,17 +863,17 @@ Some defaults are shared by several kinds of shape:
   as Reset Picture Size does for one. One undo step.
 - **Reset Size / Reset Picture Size / Reset Font Size**: puts a pen stroke back to the size it was drawn at, a
   picture back to its own size and level (no turn), or a text shape back to its original font size. Undo puts it back.
-- **Send to Back / Send Backwards** (when the snip has other shapes): moves it below all the other shapes, or one
+- **Send to Back / Send Backwards**: moves it below all the other shapes, or one
   step down (the same as Alt-Click). Undo puts it back where it was. Shapes stack in three layers: highlighters
   at the very back, then redaction shapes (whiteout, smudge, Redact, Pixelate, Blur, Gaussian Blur), then all other
   shapes. So a highlight never shows text that is redacted, and a redaction never covers your arrows and text. These
-  move a shape only within its own layer, and a new or clicked shape goes to the top of its layer. Turn this off in
-  Settings, Obscure & Magnify, **Keep highlights, redaction at the back**, to stack shapes in any order. For a selected Redact, Pixelate, Blur,
-  Gaussian Blur, Magnify or block Highlight box these two are buttons on the bar instead, and it has no ⋯ menu. A selected
-  picture also has buttons instead of a ⋯ menu: Reset Picture Size, Send to Back, Send Backwards and Transparent
-  Background. So does a pen stroke (pen, marker, highlighter, whiteout, smudge): Reset Size, Send to Back and
-  Send Backwards. So do an Arrow (Send to Back, Send Backwards) and an arc arrow (Reset Size too), whose bars take
-  two rows anyway.
+  move a shape only within its own layer, and a new or clicked shape goes to the top of its layer. A highlighter is the
+  exception: clicking, moving or resizing it leaves it where it is, so it goes up only when you send a shape above it
+  down. That is so with the setting off too. Turn the layers off in
+  Settings, Obscure & Magnify, **Keep highlights, redaction at the back**, to stack shapes in any order. These two buttons
+  are on the bar of every selected shape, and do nothing when there is no shape for it to go under. Pictures also have
+  Reset Picture Size and Transparent Background as buttons, and pen strokes and arc arrows Reset Size.
+- **⋯** (text shapes): a menu with Reset Font Size and, for numbered tags, Renumber Tags and Tag Scheme.
 - **Renumber Tags** and **Tag Scheme** (numbered tags): see [Clicking on Shapes](#clicking-on-shapes).
 - **Transparent Background** (pictures): makes the picture's background color
   (the color around its edges) transparent, including partly see-through

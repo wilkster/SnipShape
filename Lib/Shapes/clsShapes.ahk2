@@ -1069,7 +1069,9 @@ Class Shapes {
          ; Update the shape window with a portion of the DIB to reduce any padding
          ;----------------------------------------------------------------------
          surfSource.UpdateShapeWindow(ShapeObj.hwnd, bndBx.X1, bndBx.Y1, bndBx.W, bndBx.H)
-         ShapeOnTop(ShapeObj)
+         ; A resized highlighter keeps its place in the Z-order (as RaiseToTop)
+         If (newShape OR NOT ShapeObj.IsHighlighter)
+            ShapeOnTop(ShapeObj)
          SnipObj.Dirty++
 
          ;----------------------------------------------------------------------
@@ -1216,7 +1218,8 @@ Class Shapes {
          Return
       }
 
-      ; Latest control clicked will be on top of others (shapes are always over bitmaps for some reason)
+      ; Latest control clicked will be on top of others (shapes are always over bitmaps for some reason),
+      ; except a highlighter, which keeps its place
       SnipObj := ShapeObj.Gui
       ShapeObj.RaiseToTop()   ; posts a SHAPE_ZORDER undo only if it wasn't on top
       MouseGetWindowPos(SnipObj.hWnd, &mouseStart.X, &mouseStart.Y)

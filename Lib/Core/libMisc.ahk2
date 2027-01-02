@@ -472,32 +472,6 @@ ExcludeOwnWindowsFromCapture(restore?) {
 ; Shape windows: Z-order on a snip
 ;======================================================================
 /**
- * Count the number of layered (WS_EX_LAYERED + WS_VISIBLE) sibling child windows
- * @param {commonShape} shapeObj - Shape object whose parent GUI is enumerated
- * @returns {Integer} Number of visible layered peer windows
- */
-PeerCount(shapeObj) {
-   WinCount := 0
-   CWCB := CallbackCreate(SiblingList, "Fast", 2)
-   try
-      EnumChildWindows(shapeObj.Gui.hWnd, CWCB, 1)
-   finally
-      CallbackFree(CWCB)
-   Return WinCount
-
-   SiblingList(hWnd, Cont) {
-      try {
-         ex := WinGetExStyle(hWnd) & 0x00080000
-         vs := WinGetStyle(hWnd)   & 0x10000000
-      } catch
-         Return true ; window vanished during enumeration, skip it
-      If (ex AND vs) {
-         WinCount++
-      }
-      Return true
-   }
-}
-/**
  * Move a layered shape window one position lower in the Z-order
  * among its visible layered siblings
  * @param {commonShape} shapeObj - Shape object to push down

@@ -470,17 +470,14 @@ Class ShapeBar extends DrawnBar {
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "flipVert.ico", Tip: "Flip top/bottom", Action: this._RotateFlip.Bind(this, SelObj, 0, 1) })
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shadow.ico", Tip: "Drop shadow on/off", On: (*) => SelObj.Shadow ? 1 : 0, Action: this._Shadow.Bind(this, SelObj) })
          }
-         more := this._MoreActions(SelObj)
-         If (this._IsRedactBox(SelObj) OR SelObj.Source = "File" OR SelObj.Source = "Clip" OR this._IsPen(SelObj)
-             OR this._IsTwoEndArrow(SelObj)) {
-            ; Redact boxes are often pushed under other shapes, and z-order is all their
-            ; ... menu would hold; pictures, pens and arrows (two rows anyway) have room for
-            ; reset, z-order (and transparent background): their items are buttons instead
-            For a in more
-               cells.Push({ Kind: "Button", Def: 0, W: bW, File: a.Icon, Tip: a.Text, Action: a.Action })
-         } Else If (more.Length) {
+         ; Reset, z-order and transparent background are buttons, the same on every bar. Text
+         ; has the longest bars: its other actions stay in the ... menu
+         isText := (SelObj.Source = "Text")
+         more   := this._MoreActions(SelObj)
+         For a in isText ? this._ZActions(SelObj) : more
+            cells.Push({ Kind: "Button", Def: 0, W: bW, File: a.Icon, Tip: a.Text, Action: a.Action })
+         If (isText)
             cells.Push({ Kind: "Button", Def: 0, W: bW, Glyph: "⋯", Tip: "More: " this._MoreTip(more), Action: this.ShowMore.Bind(this, SelObj) })
-         }
          If (SelObj.HasProp("CanSnapShape") AND SelObj.CanSnapShape)
             cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Shapes Menu.png", Tip: SelObj.Shape = Shapes.SHAPE_ARCARROW ? this.ArcConvertTip : this.SnapConvertTip, Action: this._SnapConvert.Bind(this, [SelObj]) })
          cells.Push({ Kind: "Button", Def: 0, W: bW, File: "Duplicate.ico", Tip: "Duplicate selected shape (Ctrl-D)", Action: this._Duplicate.Bind(this, SelObj) })
@@ -950,9 +947,20 @@ Class ShapeBar extends DrawnBar {
       Return icon
    }
    /**
-    * The occasional actions of a selected shape, for the ... menu: reset (pictures, pen
-    * strokes, text), z-order (as the shape menu: to the back when there are other shapes,
-    * one step back when there are at least two others), transparent background (pictures)
+    * The z-order actions of a selected shape: buttons on every shape's bar. Always both: the
+    * bar isn't laid out again when the shapes under this one change, so they would come and
+    * go. They do nothing when no shape of its own layer is under it
+    * @param {commonShape} ShapeObj
+    * @returns {Array} of {Text, Icon, Action}
+    */
+   Static _ZActions(ShapeObj) => [
+      { Text: "Send to Back", Icon: "MoveBottom.ico", Action: this._ZOrder.Bind(this, ShapeObj, true) },
+      { Text: HotKeys.Label("Send Backwards ({!LButton})"), Icon: "MoveBack.ico", Action: this._ZOrder.Bind(this, ShapeObj, false) }
+   ]
+   /**
+    * The occasional actions of a selected shape: reset (pictures, pen strokes, text),
+    * z-order (_ZActions), transparent background (pictures), tag numbering. Buttons on the
+    * bar; for text the ... menu, without the z-order (its bar has those as buttons)
     * @param {commonShape} ShapeObj
     * @returns {Array} of {Text, Icon, Action}
     */
@@ -963,12 +971,8 @@ Class ShapeBar extends DrawnBar {
          Case "FreeHand":     list.Push({ Text: "Reset Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, ShapeObj) })
          Case "Text":         list.Push({ Text: "Reset Font Size", Icon: "Reset.ico", Action: this._ResetSize.Bind(this, ShapeObj) })
       }
-      ; Only when a shape of its own layer is under it (highlighters stay lowest, then redaction)
-      peers := ShapeObj.CanPushDown() ? PeerCount(ShapeObj) : 0
-      If (peers > 1)
-         list.Push({ Text: "Send to Back", Icon: "MoveBottom.ico", Action: this._ZOrder.Bind(this, ShapeObj, true) })
-      If (peers > 2)
-         list.Push({ Text: HotKeys.Label("Send Backwards ({!LButton})"), Icon: "MoveBack.ico", Action: this._ZOrder.Bind(this, ShapeObj, false) })
+      If (ShapeObj.Source != "Text")
+         list.Push(this._ZActions(ShapeObj)*)
       If (ShapeObj.Source = "File" OR ShapeObj.Source = "Clip") {
          ; +/-90 and the flips are buttons on the bar, free turns use the rotate handle
          list.Push({ Text: "Transparent Background", Icon: "Transparent.ico", Action: this._Transparent.Bind(this, ShapeObj) })
@@ -984,33 +988,6 @@ Class ShapeBar extends DrawnBar {
       }
       Return list
    }
-   /**
-    * Redact, Pixelate, Blur, Gaussian Blur, Magnifier and block highlight boxes: their ... menu actions
-    * (z-order) go on the bar as buttons
-    * @param {commonShape} ShapeObj
-    * @returns {Boolean}
-    */
-   Static _IsRedactBox(ShapeObj) {
-      Switch ShapeObj.Shape {
-         Case Shapes.SHAPE_REDAC, Shapes.SHAPE_PIXELATE, Shapes.SHAPE_BLUR, Shapes.SHAPE_GAUS_BLUR, Shapes.SHAPE_MAGNIFY, Shapes.SHAPE_HILITE:
-            Return true
-      }
-      Return false
-   }
-   /**
-    * Pens, highlighters, whiteout and smudge (free-hand strokes other than the arc arrow):
-    * a short bar, so their ... menu actions go on it as buttons
-    * @param {commonShape} ShapeObj
-    * @returns {Boolean}
-    */
-   Static _IsPen(ShapeObj) => (ShapeObj.Source = "FreeHand" AND ShapeObj.Shape != Shapes.SHAPE_ARCARROW)
-   /**
-    * Arrow and arc arrow (the arrow styles with two ends): their bar takes two rows, so their ...
-    * menu actions go on it as buttons
-    * @param {commonShape} ShapeObj
-    * @returns {Boolean}
-    */
-   Static _IsTwoEndArrow(ShapeObj) => (ShapeObj.Shape = Shapes.SHAPE_OARROW OR ShapeObj.Shape = Shapes.SHAPE_ARCARROW)
    ; Tooltip of the ... button: what is in its menu
    Static _MoreTip(list) {
       s := ""
@@ -1020,8 +997,8 @@ Class ShapeBar extends DrawnBar {
    }
    /**
     * The ... menu under its button (shown as the value lists are: the snip ignores the
-    * menu's activation). Built when it opens, not at layout: the tag scheme check mark and
-    * the z-order items follow changes made since the bar was laid out.
+    * menu's activation). Built when it opens, not at layout: the tag scheme check mark
+    * follows changes made since the bar was laid out.
     * @param {commonShape} ShapeObj - the selected shape
     */
    Static ShowMore(ShapeObj, *) {
@@ -2585,10 +2562,6 @@ Class ShapeBar extends DrawnBar {
       focusBorder.ShowSelected(true)   ; the border fits the new size (a rotate swaps W/H)
    }
    /**
-    * Send the selected shape to the back, or one step back (as the shape menu; no undo yet)
-    * @param {Integer} toBottom - true: to the back, false: one step
-    */
-   /**
     * Renumber the snip's tags (scheme "") or give them all a label scheme (own undo)
     * @param {commonShape} ShapeObj
     */
@@ -2601,14 +2574,16 @@ Class ShapeBar extends DrawnBar {
       this.Redraw()
    }
    /**
+    * Send the selected shape to the back of its layer, or one step back. Its undo step and
+    * the snip's Dirty count are set only if it moved (commonShape._ZChange)
     * @param {commonShape} ShapeObj
+    * @param {Integer} toBottom - true: to the back, false: one step
     */
    Static _ZOrder(ShapeObj, toBottom, *) {
       If (toBottom)
          ShapeObj.PushToBottom()
       Else
          ShapeObj.PushDown()
-      ShapeObj.Gui.Dirty++
       focusBorder.ShowSelected(true)
    }
    /**
