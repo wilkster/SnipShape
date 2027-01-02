@@ -922,9 +922,11 @@ The Smudge Pen (gray) and the Whiteout Pen (faint orange) have one too, in a fix
 
 The Tag tool's cursor is the next tag itself: its number (or letter) in the tag color, shape, font and border, at the size it
 will be drawn and centred where it will land. It shows the next number of the snip under the mouse, moves on as you
-place tags, and doubles while Alt is held.
+place tags, and doubles while Alt is held. Turn the **mouse wheel** over the snip to make it bigger or smaller, 1 pt of
+font size a notch (6 to 72 pt); the next tags are placed at that size. It is the same setting as **Font Size** on the
+shape bar, so it is kept for later tags. Tags already placed don't change.
 
-With one of these five pens on, turn the **mouse wheel** over the snip to make new strokes thicker or
+With one of the five pens on, turn the **mouse wheel** over the snip to make new strokes thicker or
 thinner. The cursor and the shape bar follow. Strokes already drawn don't change.
 
 ### Snip Hotkeys to create shapes

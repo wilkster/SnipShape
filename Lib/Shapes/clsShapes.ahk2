@@ -1746,8 +1746,9 @@ Class Shapes {
       Return true
    }
    /**
-    * The pen tool (Pen, Wide Pen, Highlighter, Whiteout, Smudge) whose thickness the wheel
-    * should change now: it is on, no button is down and the mouse is over the active snip
+    * The tool whose size the wheel should change now, a pen (Pen, Wide Pen, Highlighter,
+    * Whiteout, Smudge: thickness) or the Tag tool (font size): it is on, no button is
+    * down and the mouse is over the active snip
     * @type {Integer} shape type number, 0 = none
     */
    Static WheelPen {
@@ -1755,7 +1756,7 @@ Class Shapes {
          If (NOT (SnipObj := Snips.GetGuiObj()) OR GetKeyState("LButton", "P"))
             Return 0
          Switch SnipObj.DrawMode {
-            Case this.SHAPE_PEN, this.SHAPE_WIDEPEN, this.SHAPE_HILITER, this.SHAPE_WHITEOUT, this.SHAPE_SMUDGE:
+            Case this.SHAPE_PEN, this.SHAPE_WIDEPEN, this.SHAPE_HILITER, this.SHAPE_WHITEOUT, this.SHAPE_SMUDGE, this.SHAPE_TAG:
                MouseGetPos(, , &over)
                Return over = SnipObj.hWnd ? SnipObj.DrawMode : 0
          }
@@ -1763,15 +1764,17 @@ Class Shapes {
       }
    }
    /**
-    * Wheel with a pen tool on: thickness of new strokes one notch up or down, in the shape
-    * bar's steps and limits. Strokes already drawn keep theirs.
-    * @param {Integer} dir - +1 thicker, -1 thinner
-    * @param {Integer} [mode] - shape type number of the pen; default: the pen in use
+    * Wheel with a pen or the Tag tool on: thickness of new strokes, or font size of new
+    * tags, one notch up or down, in the shape bar's steps and limits. The live cursor and
+    * the shape bar follow. Strokes and tags already drawn keep theirs.
+    * @param {Integer} dir - +1 bigger, -1 smaller
+    * @param {Integer} [mode] - shape type number of the tool; default: the one in use
     */
    Static StepPen(dir, mode := this.WheelPen) {
       Critical("On")
+      param := (mode = this.SHAPE_TAG) ? "FontSize" : "Thickness"
       For d in ShapeStyles.DefsFor(mode) {
-         If (d.Param != "Thickness")
+         If (d.Param != param)
             Continue
          ShapeStyles.SetDefault(d.Key, ShapeBar.Nudge(d, ShapeStyles.GetDefault(d.Key), dir))
          ShapeBar.Redraw()
